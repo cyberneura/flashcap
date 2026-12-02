@@ -597,7 +597,8 @@ Reopening that image from the sidebar or with Open With restores the base image 
   annotation still writes the plain base back.
 - **While a restored image is untouched (`isUntouchedRestore`), write-backs (`saveCompositeToFile`: switching, copy, drag, shell commands) are
   skipped** — the file already is that composite, and rewriting would re-bake blur / mosaic with the current Preferences or overwrite an edit
-  another app made meanwhile. An explicit ⌘S still writes.
+  another app made meanwhile. An explicit ⌘S still writes. "Untouched" also compares the export settings (blur / mosaic size / spotlight
+  darkness), and **any successful write clears it** (after ⌘S + Undo the annotations match the restore again, but the file does not).
 - **The PNG and the project always describe the same edit**: the state is noted before rendering (`renderedState`) and the project is only sent
   if nothing changed until the write (`projectFor`); otherwise the write goes out without a project (= the old one is removed, the image reopens flat).
 - OCR on a restored image reads the base image, i.e. text under masks too. That is the same as OCR during the original editing session

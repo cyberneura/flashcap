@@ -1105,7 +1105,7 @@
     // modified so that removing every annotation still writes the plain base back
     imageModified = restored !== null;
     restoredState = restored
-      ? { generation: imageGeneration, base, signature: annotationSignature() }
+      ? { generation: imageGeneration, base, signature: annotationSignature(), settings: exportSettingsSignature() }
       : null;
     bumpImageRevision();
   }
@@ -1113,12 +1113,26 @@
   // The state right after an editable project was restored (CYBERNEURA-DEV-1403). While nothing has
   // changed since, the file on disk already is this composite, so write-backs (switching images, copy,
   // drag) skip it: rewriting would re-bake blur / mosaic with the current Preferences and could overwrite
-  // an edit another app made in the meantime. An explicit ⌘S still writes
-  let restoredState: { generation: number; base: string; signature: string } | null = null;
+  // an edit another app made in the meantime. An explicit ⌘S still writes.
+  // Cleared by any successful write: after that the file holds whatever was written, so getting back to
+  // the restored annotations (e.g. by Undo) no longer means memory and file match
+  let restoredState: { generation: number; base: string; signature: string; settings: string } | null = null;
+
+  // Settings that change the exported picture without touching the annotation arrays
+  // (the same ones editRevision watches)
+  function exportSettingsSignature(): string {
+    return JSON.stringify([maskSettings.blurRadius, maskSettings.mosaicBlockSize, shapeSettings.spotlightDarkness]);
+  }
 
   function isUntouchedRestore(): boolean {
     const r = restoredState;
-    return r !== null && r.generation === imageGeneration && r.base === imageBase64 && r.signature === annotationSignature();
+    return (
+      r !== null &&
+      r.generation === imageGeneration &&
+      r.base === imageBase64 &&
+      r.signature === annotationSignature() &&
+      r.settings === exportSettingsSignature()
+    );
   }
 
   // What a composite is drawn from. A project is only sent when the state did not change between
@@ -1912,6 +1926,7 @@
     if (imageGeneration !== generation) return;
     const project = compositeBytes && !rendered ? null : projectFor(state);
     const warning = await invoke<string | null>("write_image_to_file", { path, dataBase64, project });
+    if (imageGeneration === generation) restoredState = null;
     sidebarRefresh++;
     warnProjectNotKept(warning);
   }
@@ -1956,6 +1971,7 @@
     const project = projectFor(state);
     try {
       const warning = await invoke<string | null>("write_image_to_file", { path, dataBase64, project });
+      if (imageGeneration === generation) restoredState = null;
       sidebarRefresh++;
       warnProjectNotKept(warning);
       invoke("show_notification", {
