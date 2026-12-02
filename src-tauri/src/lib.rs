@@ -8,6 +8,7 @@ mod licenses;
 mod menu_bar;
 mod ocr;
 mod ocr_lines;
+mod projects;
 mod region_capture;
 mod share_image;
 mod share_scale;
@@ -1060,12 +1061,20 @@ fn write_image_to_file(
     opened: tauri::State<'_, OpenedImages>,
     path: String,
     data_base64: String,
-) -> Result<(), String> {
+    project: Option<projects::ProjectInput>,
+) -> Result<Option<String>, String> {
     // 注釈済み画像もスクリーンショットと同じ中身なので、撮影と同じ経路で用意する。
     // 併せて、保存先がまだ無い場合に canonicalize が失敗して書き出せない問題も消える
     let save_dir = dunce::canonicalize(prepare_save_directory(&app)?)
         .map_err(|e| format!("Failed to resolve save directory: {}", e))?;
-    write_image_within(&save_dir, &opened.snapshot(), &path, &data_base64)
+    let target = write_image_within(&save_dir, &opened.snapshot(), &path, &data_base64)?;
+    // Editable reopen (CYBERNEURA-DEV-1403): keep / drop the project of an image directly inside
+    // the save folder. A failure here does not fail the save; it comes back as a warning
+    Ok(projects::after_image_write(
+        &save_dir,
+        &target,
+        project.as_ref(),
+    ))
 }
 
 /// 保存先ディレクトリの中、またはユーザーが開いた画像に限って base64 の画像を書き出す
@@ -1078,7 +1087,7 @@ fn write_image_within(
     opened: &[PathBuf],
     path: &str,
     data_base64: &str,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let target = dunce::canonicalize(path)
         .or_else(|_| {
             // ファイルが未作成の場合、親ディレクトリで検証
@@ -1117,7 +1126,7 @@ fn write_image_within(
     // truncate は残す — 注釈済み画像で元ファイルを上書きするのは正常系。
     write_without_following_symlinks(&target, &bytes)
         .map_err(|e| format!("Failed to write file: {}", e))?;
-    Ok(())
+    Ok(target)
 }
 
 /// JPEG で書き戻す時の品質 (image crate の既定は 75)
@@ -1673,6 +1682,9 @@ pub fn run() {
         .setup(|app| {
             // 前回の共有用の縮小画像 ($TMPDIR/flashcap/share) は要らないので消す
             share_image::cleanup_share_dir();
+            // Editable projects that can no longer be restored (image gone / changed / older than 30 days).
+            // Off the main thread: the save folder can be a slow or network folder
+            std::thread::spawn(projects::cleanup_current_save_dir);
 
             // macOS ネイティブメニュー
             #[cfg(target_os = "macos")]
@@ -1816,7 +1828,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update_check::check_for_updates, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, share_image::make_share_image])
+        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update_check::check_for_updates, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, share_image::make_share_image, projects::load_image_project])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {

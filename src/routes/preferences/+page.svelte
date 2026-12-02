@@ -7,6 +7,7 @@
   import { isWindows } from "$lib/platform";
   import { flushConfig, loadConfig, rememberConfig, setConfig, setConfigDebounced } from "$lib/config";
   import { collapseHome } from "$lib/homePath";
+  import { EDITABLE_REOPEN_KEY } from "$lib/editableProject";
   import {
     SHELL_COMMANDS_KEY,
     SHELL_PRESETS,
@@ -27,6 +28,8 @@
   let showInMenuBar = $state(false);
   // 共有に回す画像 (コピー / ドラッグ / 自動コピー) だけ Retina の 2 倍を等倍に縮める (CYBERNEURA-DEV-1211)
   let shareScaleDown = $state(false);
+  // CYBERNEURA-DEV-1403: keep a project (base image + annotations) to reopen saved images editable
+  let editableReopen = $state(false);
   let blurRadius = $state(5);
   let mosaicBlockSize = $state(7);
   let shellCommands = $state<ShellCommand[]>([]);
@@ -63,6 +66,7 @@
     if (typeof config.exclude_shadow === "boolean") excludeShadow = config.exclude_shadow;
     showInMenuBar = config.show_in_menu_bar === true;
     shareScaleDown = config.share_scale_down === true;
+    editableReopen = config[EDITABLE_REOPEN_KEY] === true;
     if (typeof config.blur_radius === "number") blurRadius = config.blur_radius;
     if (typeof config.mosaic_block_size === "number") mosaicBlockSize = config.mosaic_block_size;
     shellCommands = parseShellCommands(config[SHELL_COMMANDS_KEY]);
@@ -129,6 +133,12 @@
     if (!loaded) return;
     shareScaleDown = value;
     if (!(await saveSetting("share_scale_down", value))) shareScaleDown = !value;
+  }
+
+  async function onEditableReopenChange(value: boolean) {
+    if (!loaded) return;
+    editableReopen = value;
+    if (!(await saveSetting(EDITABLE_REOPEN_KEY, value))) editableReopen = !value;
   }
 
   async function onShowInMenuBarChange(value: boolean) {
@@ -322,6 +332,25 @@
         <div class="text-xs text-gray-500 mt-0.5">
           Downscale Retina (2x) captures when copying the image, dragging it to another app, or
           auto-copying the image after a capture. Saved files keep the full size.
+        </div>
+      </div>
+    </label>
+
+    <label class="flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer hover:bg-[#2d2d2d] transition-colors">
+      <input
+        type="checkbox"
+        checked={editableReopen}
+        onchange={(e) => onEditableReopenChange((e.target as HTMLInputElement).checked)}
+        class="accent-blue-600"
+      />
+      <div>
+        <div class="text-sm font-medium">Keep annotations editable</div>
+        <div class="text-xs text-gray-500 mt-0.5">
+          When you reopen a saved image from the sidebar or a file, the annotations can be moved again.
+          The original image and the annotations are kept in the "flashcap-projects" folder inside the
+          save location — <strong>without masks</strong>, so anything you hid is still readable there.
+          A project is deleted when the image is changed by another app or removed, and 30 days after
+          the last save.
         </div>
       </div>
     </label>

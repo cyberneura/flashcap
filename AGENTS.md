@@ -10,7 +10,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / duplicate / tool-shortcuts / arrow-shape / stroke (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 
 The same operations are also listed in `j-menu.yaml` (pick them with `j`).
@@ -467,6 +467,7 @@ multiplies the thickness, white outline, shadow, text and step size by it **only
   Unlike `should_scale_down`, it does not compare against the logical size (small Retina area selections are drawn at 2x too).
 - Images opened by paste / from a file / from the sidebar are always 1 (the capture scale is unknown. The PNGs Flashcap writes back
   have no pHYs, so using pHYs on a reopened image would not be consistent).
+  Exception: a reopened image whose editable project is restored takes the scale saved in the project (see Editable reopen).
 
 ## Downscaling for sharing (src-tauri/src/share_image.rs + share_scale.rs)
 
@@ -571,6 +572,48 @@ The request said "the far left of the menu bar", but we read it as the in-app to
   HTML5 drag events are not used. When dragging the image that is currently open, it writes back first, the same as the toolbar drag.
   **A drop onto our own window is treated the same as a click**
   (identified by `sidebarDragPath`. Routing it to a plain `loadImageFile` would replace the image without writing back).
+
+## Editable reopen (src-tauri/src/projects.rs + src/lib/editableProject.ts, CYBERNEURA-DEV-1403)
+
+"Keep annotations editable" in the Save Location section of Preferences (`editable_reopen` in the config file, **default OFF** — human decision).
+When ON, writing an image that sits **directly inside the save folder** (⌘S, and every `saveCompositeToFile()` = write-back before switching,
+copy, drag, shell commands) also keeps a *project*: the base image without annotations (`imageBase64`, after any crop) and the annotations as JSON.
+Reopening that image from the sidebar or with Open With restores the base image + movable annotations (and `annotationScale`).
+
+- **Where**: `<save folder>/flashcap-projects/<image file name>/` with `original.png` and `project.json` (human decision: a subfolder
+  of the configured save folder, not `~/.config`). The folders are created 0700 on Unix, and **an existing folder that is not ours or is open to
+  group / other is refused, not chmod-ed** (the project is not kept and a toast says why). On Windows they inherit the save folder's ACL (residual
+  risk for a shared custom folder). `project.json` is written last (temporary file + rename) and is the commit marker. A symlinked
+  `flashcap-projects` or project folder is never followed (save fails with a warning, cleanup skips it).
+- **Only folders that hold nothing but Flashcap's own files** (`project.json`, `original.png` and their `.tmp`) are ever written into or
+  deleted, and deletion is file by file + `remove_dir` (no recursive delete). A folder the user put under `flashcap-projects` is left alone.
+- **The base image is kept without masks / "Redact sensitive text"**, so anything hidden in the shared PNG stays readable in the project folder.
+  That is why it is OFF by default and the Preferences text says so.
+- **Restore only when the PNG is what Flashcap wrote**: size + mtime (ns) recorded right after the write must match the file, and the base image
+  must have the PNG's dimensions. Otherwise (edited by another app, replaced, expired, broken JSON, annotations that do not validate in
+  `parseProjectAnnotations`) the image opens flat as before. The match is checked by Rust (`load_image_project`); the frontend checks the
+  dimensions and the annotation shapes (`restoreProject`).
+- After a restore `imageModified` is true: the base in memory differs from the file (which has the annotations burned in), so deleting every
+  annotation still writes the plain base back.
+- **While a restored image is untouched (`isUntouchedRestore`), write-backs (`saveCompositeToFile`: switching, copy, drag, shell commands) are
+  skipped** — the file already is that composite, and rewriting would re-bake blur / mosaic with the current Preferences or overwrite an edit
+  another app made meanwhile. An explicit ⌘S still writes. "Untouched" also compares the export settings (blur / mosaic size / spotlight
+  darkness), and **any successful write clears it** (after ⌘S + Undo the annotations match the restore again, but the file does not).
+- **The PNG and the project always describe the same edit**: the state is noted before rendering (`renderedState`) and the project is only sent
+  if nothing changed until the write (`projectFor`); otherwise the write goes out without a project (= the old one is removed, the image reopens flat).
+- OCR on a restored image reads the base image, i.e. text under masks too. That is the same as OCR during the original editing session
+  (see "Automatic redaction of secrets": the OCR input is `imageBase64`).
+- **Retention**: a project is removed when (a) its image is gone or no longer matches, (b) it is older than 30 days since its last save
+  (`projects::MAX_AGE`), (c) the image is written without a project (no annotations left, or the setting is OFF), or (d) the folder has no valid
+  `project.json` (half-written). Cleanup runs at startup for the current save folder (also when the setting is OFF, so old projects still expire),
+  after every project save and on every reopen with the setting ON. Projects in a save folder you switched away from are only cleaned once it is the save folder again.
+  There is no disk-size cap beyond this.
+- Images outside the save folder (opened elsewhere and overwritten with ⌘S) and images in subfolders get no project.
+- The thumbnail browser lists only regular files directly inside the save folder and `saved_image_thumbnail` refuses subfolders, so the project
+  folder never appears there (`thumbnails::tests::ignores_the_editable_projects_folder`).
+- `write_image_to_file` takes an optional `project` and returns a warning string (or null) when the project could not be kept; the image itself is
+  saved either way and the frontend shows a toast. `load_image_project` is in `APP_COMMANDS` in `build.rs` and `capabilities/default.json`.
+- Tests: `projects::tests` (read / write, match check, expiry, cleanup, symlinks) and `tests/editable-project.test.mts` (validation, building the input).
 
 ## Auto-copy after capture (src-tauri/src/auto_copy.rs + src/lib/Toolbar.svelte)
 

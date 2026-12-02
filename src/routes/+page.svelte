@@ -78,6 +78,14 @@
   let textOverlayRef = $state<ReturnType<typeof TextOverlay> | null>(null);
   let stepOverlayRef = $state<ReturnType<typeof StepOverlay> | null>(null);
   import { DEFAULT_ARROW_HEAD, hasArrowHead, parseArrowHead } from "$lib/arrowShape";
+  import {
+    EDITABLE_REOPEN_KEY,
+    buildProjectInput,
+    restoreProject,
+    type ImageProject,
+    type ProjectInput,
+    type RestoredProject,
+  } from "$lib/editableProject";
   import type { Arrow, ArrowHead, ArrowSettings, AutoCopyMode, Stroke, CropRect, MaskRect, MaskSettings, Shape, ShapeSettings, ShapeType, Step, StepSettings, TextAnnotation, TextSettings } from "$lib/types";
 
   interface ScreenshotResult {
@@ -127,11 +135,12 @@
   // 共有用の縮小の設定キー (詳細は下の shareScaleDown)
   const SHARE_SCALE_DOWN_KEY = "share_scale_down";
   // Preferences ウインドウが書くキー。変わったら読み直す
-  const PREFERENCE_KEYS = ["timer_delay", "blur_radius", "mosaic_block_size", AUTO_COPY_KEY, SHELL_COMMANDS_KEY, SHARE_SCALE_DOWN_KEY];
+  const PREFERENCE_KEYS = ["timer_delay", "blur_radius", "mosaic_block_size", AUTO_COPY_KEY, SHELL_COMMANDS_KEY, SHARE_SCALE_DOWN_KEY, EDITABLE_REOPEN_KEY];
 
   function applyPreferences(config: ConfigValues) {
     if (typeof config.timer_delay === "number") timerDelay = config.timer_delay;
     shareScaleDown = config[SHARE_SCALE_DOWN_KEY] === true;
+    editableReopen = config[EDITABLE_REOPEN_KEY] === true;
     if (typeof config.blur_radius === "number") maskSettings.blurRadius = config.blur_radius;
     if (typeof config.mosaic_block_size === "number") maskSettings.mosaicBlockSize = config.mosaic_block_size;
     autoCopyMode = parseAutoCopyMode(config[AUTO_COPY_KEY]);
@@ -226,6 +235,9 @@
   // 設定ファイルの `share_scale_down`。Preferences が書き、ここは読むだけ。
   // 縮めるのは撮影で得た画像だけ (貼り付け / ファイルから開いた画像は撮影倍率が分からない)
   let shareScaleDown = $state(false);
+  // Keep annotations editable when a saved image is reopened (CYBERNEURA-DEV-1403, `editable_reopen`,
+  // default OFF). Preferences writes it; Rust checks it again before writing or restoring a project
+  let editableReopen = $state(false);
   // 今の画像が撮影で得たものか (貼り付け / ファイル / サイドバーから開いたものなら false)
   let imageFromCapture = $state(false);
   // 注釈の線の太さ・文字の大きさに掛ける倍率 (CYBERNEURA-DEV-1237)。Retina の撮影なら 2、それ以外は 1。
@@ -634,6 +646,9 @@
     cropSnapLines = null;
     cropSnapLinesRevision = -1;
     await waitForImageDecode();
+    // Replacing the image with the same data URL (e.g. reopening the image that is already shown) does
+    // not fire the <img> load event, so the dimensions reset by applyScreenshotResult would stay 0
+    if (naturalWidth === 0 || naturalHeight === 0) onImageLoad();
     imageRevision++;
   }
 
@@ -1055,38 +1070,126 @@
   }
 
   // ScreenshotResult を画面に反映し、注釈・履歴・寸法キャッシュをリセットする
-  function applyScreenshotResult(result: ScreenshotResult, source: "capture" | "paste" | "file") {
+  // `restored`: the editable project of a reopened image (CYBERNEURA-DEV-1403). The base image and the
+  // annotations come from it instead of the flat file
+  function applyScreenshotResult(
+    result: ScreenshotResult,
+    source: "capture" | "paste" | "file",
+    restored: RestoredProject | null = null,
+  ) {
     imageGeneration++;
     imageFromCapture = source === "capture";
-    annotationScale = result.annotation_scale;
+    annotationScale = restored ? restored.annotationScale : result.annotation_scale;
     // 画像を表示する際は動画モードを解除する
     videoMode = false;
     videoUrl = null;
     videoPath = null;
-    imageBase64 = result.data;
-    imageUrl = `data:image/png;base64,${result.data}`;
+    const base = restored ? restored.data : result.data;
+    imageBase64 = base;
+    imageUrl = `data:image/png;base64,${base}`;
     filePath = result.file_path;
     // A line being drawn on the previous image must not be committed onto this one on mouseup
     strokeOverlayRef?.cancelGesture();
-    arrows = [];
-    strokes = [];
-    masks = [];
-    shapes = [];
-    textAnnotations = [];
-    steps = [];
+    arrows = restored ? restored.annotations.arrows : [];
+    strokes = restored ? restored.annotations.strokes : [];
+    masks = restored ? restored.annotations.masks : [];
+    shapes = restored ? restored.annotations.shapes : [];
+    textAnnotations = restored ? restored.annotations.texts : [];
+    steps = restored ? restored.annotations.steps : [];
     clearEditHistory(editHistory);
     naturalWidth = 0;
     naturalHeight = 0;
     cropToolActive = false;
     cropRect = null;
-    imageModified = false;
+    // A restored base image differs from the file (the file has the annotations burned in). Mark it
+    // modified so that removing every annotation still writes the plain base back
+    imageModified = restored !== null;
+    restoredState = restored
+      ? { generation: imageGeneration, base, signature: annotationSignature(), settings: exportSettingsSignature() }
+      : null;
     bumpImageRevision();
   }
 
+  // The state right after an editable project was restored (CYBERNEURA-DEV-1403). While nothing has
+  // changed since, the file on disk already is this composite, so write-backs (switching images, copy,
+  // drag) skip it: rewriting would re-bake blur / mosaic with the current Preferences and could overwrite
+  // an edit another app made in the meantime. An explicit ⌘S still writes.
+  // Cleared by any successful write: after that the file holds whatever was written, so getting back to
+  // the restored annotations (e.g. by Undo) no longer means memory and file match
+  let restoredState: { generation: number; base: string; signature: string; settings: string } | null = null;
+
+  // Settings that change the exported picture without touching the annotation arrays
+  // (the same ones editRevision watches)
+  function exportSettingsSignature(): string {
+    return JSON.stringify([maskSettings.blurRadius, maskSettings.mosaicBlockSize, shapeSettings.spotlightDarkness]);
+  }
+
+  function isUntouchedRestore(): boolean {
+    const r = restoredState;
+    return (
+      r !== null &&
+      r.generation === imageGeneration &&
+      r.base === imageBase64 &&
+      r.signature === annotationSignature() &&
+      r.settings === exportSettingsSignature()
+    );
+  }
+
+  // What a composite is drawn from. A project is only sent when the state did not change between
+  // starting the render and writing, so the PNG and the project always describe the same edit
+  interface RenderedState {
+    base: string | null;
+    signature: string;
+  }
+
+  function renderedState(): RenderedState {
+    return { base: imageBase64, signature: annotationSignature() };
+  }
+
+  function projectFor(state: RenderedState): ProjectInput | null {
+    if (state.base !== imageBase64 || state.signature !== annotationSignature()) return null;
+    return currentProjectInput();
+  }
+
+  // The editable project of a just-loaded image, if the setting is ON and the file is still what
+  // Flashcap wrote (Rust checks size + mtime). Any failure opens the image flat as before
+  async function loadEditableProject(result: ScreenshotResult): Promise<RestoredProject | null> {
+    if (!editableReopen) return null;
+    try {
+      const project = await invoke<ImageProject | null>("load_image_project", { path: result.file_path });
+      return restoreProject(project, result.width, result.height);
+    } catch (e) {
+      console.error("Failed to read the editable project:", e);
+      return null;
+    }
+  }
+
+  // The project to keep with the next write (null = none; Rust then removes any old one)
+  function currentProjectInput(): ProjectInput | null {
+    return buildProjectInput(editableReopen, imageBase64, naturalWidth, naturalHeight, annotationScale, {
+      arrows: $state.snapshot(arrows),
+      strokes: $state.snapshot(strokes),
+      masks: $state.snapshot(masks),
+      shapes: $state.snapshot(shapes),
+      texts: $state.snapshot(textAnnotations),
+      steps: $state.snapshot(steps),
+    });
+  }
+
+  function warnProjectNotKept(warning: string | null) {
+    if (warning) toast.warning("Saved, but the annotations will not be editable later", { description: warning, duration: 10000 });
+  }
+
+  // Open With / argv / drop: when several opens overlap, only the last one requested replaces the image
+  let fileOpenSeq = 0;
+
   async function loadImageFile(path: string) {
+    const seq = ++fileOpenSeq;
     try {
       const result = await invoke<ScreenshotResult>("load_image_file", { path });
-      applyScreenshotResult(result, "file");
+      const restored = await loadEditableProject(result);
+      if (seq !== fileOpenSeq) return;
+      applyScreenshotResult(result, "file", restored);
     } catch (e) {
       console.error("Failed to load image:", e);
     }
@@ -1804,12 +1907,16 @@
   // 合成画像をファイルに書き出す（注釈やトリミングでファイルと食い違う場合のみ）
   // メモリ上の元画像 (imageBase64) はそのまま保持する
   // compositeBytes が渡された場合は再レンダリングをスキップする
-  async function saveCompositeToFile(compositeBytes?: Uint8Array) {
+  // `rendered`: the state compositeBytes was drawn from (renderedState() taken before rendering).
+  // Without it, passed bytes are written without a project
+  async function saveCompositeToFile(compositeBytes?: Uint8Array, rendered?: RenderedState) {
     if (!filePath || !imageBase64 || !needsFileWrite) return;
+    if (isUntouchedRestore()) return;
     // 描画を待つ間に撮影・貼り付け等で画像が差し替わると、filePath は新しい画像を指すのに
     // 描いたのは古い画像になる。始めた時のパスと世代を控え、変わっていたら書かない
     const path = filePath;
     const generation = imageGeneration;
+    const state = rendered ?? renderedState();
     // 注釈が無ければ imageBase64 をそのまま渡し、base64 → bytes → base64 の往復を避ける
     const dataBase64 = compositeBytes
       ? uint8ToBase64(compositeBytes)
@@ -1817,8 +1924,11 @@
         ? uint8ToBase64(await renderComposite())
         : imageBase64;
     if (imageGeneration !== generation) return;
-    await invoke("write_image_to_file", { path, dataBase64 });
+    const project = compositeBytes && !rendered ? null : projectFor(state);
+    const warning = await invoke<string | null>("write_image_to_file", { path, dataBase64, project });
+    if (imageGeneration === generation) restoredState = null;
     sidebarRefresh++;
+    warnProjectNotKept(warning);
   }
 
   async function copyImage() {
@@ -1828,13 +1938,14 @@
     const generation = imageGeneration;
     const path = filePath;
     const captured = imageFromCapture;
+    const rendered = renderedState();
 
     const bytes = hasAnnotations
       ? await renderComposite()
       : base64ToUint8(imageBase64);
     if (imageGeneration !== generation) return;
 
-    await saveCompositeToFile(bytes);
+    await saveCompositeToFile(bytes, rendered);
     if (imageGeneration !== generation) return;
     // 設定が ON で Retina の 2 倍の撮影なら、クリップボードには等倍に縮めたものを入れる
     // (ファイルは上で原寸を書いた)。縮める元は今の bytes で、ファイルは読み直さない
@@ -1848,12 +1959,21 @@
   // 注釈をラスタライズして保存フォルダ(元ファイルパス)に書き出す
   async function saveImage() {
     if (!filePath || !imageBase64) return;
+    // Pin the target: if a capture / open replaces the image while rendering, do not write the old
+    // picture (or its project) over the new file
+    const path = filePath;
+    const generation = imageGeneration;
+    const state = renderedState();
     // 注釈がある場合のみ再レンダリング。無ければ元の base64 をそのまま渡し、
     // base64 → Uint8Array → base64 の無駄な往復を避ける
     const dataBase64 = hasAnnotations ? uint8ToBase64(await renderComposite()) : imageBase64;
+    if (imageGeneration !== generation) return;
+    const project = projectFor(state);
     try {
-      await invoke("write_image_to_file", { path: filePath, dataBase64 });
+      const warning = await invoke<string | null>("write_image_to_file", { path, dataBase64, project });
+      if (imageGeneration === generation) restoredState = null;
       sidebarRefresh++;
+      warnProjectNotKept(warning);
       invoke("show_notification", {
         title: "Flashcap",
         body: "Saved",
@@ -2269,9 +2389,11 @@
     let edits = editRevision;
     if (!(await writeBackBeforeSwitching())) return;
     let result: ScreenshotResult;
+    let restored: RestoredProject | null;
     try {
       await sidebarConfigWrite;
       result = await invoke<ScreenshotResult>("load_image_file", { path, deferResize: true });
+      restored = await loadEditableProject(result);
     } catch (e) {
       toast.error("Could not open the image", { description: String(e), duration: 15000 });
       // 消されていた等。一覧を今の中身に合わせる
@@ -2294,7 +2416,7 @@
       if (!(await writeBackBeforeSwitching())) return;
       if (imageGeneration !== generation) return;
     }
-    applyScreenshotResult(result, "file");
+    applyScreenshotResult(result, "file", restored);
     invoke("fit_window_to_image", { width: result.width, height: result.height }).catch((e) =>
       console.error("Failed to resize the window:", e)
     );

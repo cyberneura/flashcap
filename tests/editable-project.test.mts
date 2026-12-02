@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import {
+  buildProjectInput,
+  hasAnyAnnotation,
+  parseProjectAnnotations,
+  restoreProject,
+  type ImageProject,
+  type ProjectAnnotations,
+} from "../src/lib/editableProject.ts";
+
+let failures = 0;
+function check(name: string, fn: () => void) {
+  try {
+    fn();
+    console.log(`ok - ${name}`);
+  } catch (e) {
+    failures++;
+    console.error(`not ok - ${name}`);
+    console.error(e);
+  }
+}
+
+const arrow = {
+  id: "a1", startX: 1, startY: 2, endX: 30, endY: 40,
+  color: "#ff0000", thickness: 4, whiteStroke: true, dropShadow: false, head: "none",
+};
+const stroke = { id: "p1", points: [{ x: 1, y: 1 }, { x: 5, y: 5 }], color: "#000", thickness: 2, whiteStroke: false, dropShadow: false };
+const mask = { id: "m1", x: 0, y: 0, width: 10, height: 10, mode: "fill", color: "#000000" };
+const shape = { id: "s1", type: "highlight", x: 0, y: 0, width: 10, height: 5, color: "#f00", thickness: 3, whiteStroke: false, dropShadow: false };
+const text = { id: "t1", x: 3, y: 4, text: "hi", fontSize: 20, color: "#fff", bold: false, italic: true, whiteStroke: true, dropShadow: true };
+const step = { id: "n1", x: 9, y: 9, number: 1, color: "#f00", size: 32, whiteStroke: true, dropShadow: true };
+
+const full = { arrows: [arrow], strokes: [stroke], masks: [mask], shapes: [shape], texts: [text], steps: [step] };
+
+function project(overrides: Partial<ImageProject> = {}): ImageProject {
+  return { data: "iVBORw0KGgo=", width: 40, height: 30, annotation_scale: 2, annotations: full, ...overrides };
+}
+
+check("parses every annotation kind", () => {
+  assert.deepEqual(parseProjectAnnotations(full), full);
+});
+
+check("missing kinds read as empty (an older project without strokes)", () => {
+  const parsed = parseProjectAnnotations({ arrows: [arrow] });
+  assert.ok(parsed);
+  assert.deepEqual(parsed.strokes, []);
+  assert.deepEqual(parsed.steps, []);
+});
+
+check("an arrow without head reads as the arrow shape (head is optional)", () => {
+  const { head: _head, ...noHead } = arrow;
+  assert.ok(parseProjectAnnotations({ arrows: [noHead] }));
+});
+
+check("anything that is not a drawable annotation rejects the whole project", () => {
+  assert.equal(parseProjectAnnotations(null), null);
+  assert.equal(parseProjectAnnotations([]), null);
+  assert.equal(parseProjectAnnotations({ arrows: "x" }), null);
+  assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, id: "" }] }), null);
+  assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, startX: "1" }] }), null);
+  assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, head: "both" }] }), null);
+  assert.equal(parseProjectAnnotations({ masks: [{ ...mask, mode: "pixelate" }] }), null);
+  assert.equal(parseProjectAnnotations({ shapes: [{ ...shape, type: "star" }] }), null);
+  assert.equal(parseProjectAnnotations({ strokes: [{ ...stroke, points: [] }] }), null);
+  assert.equal(parseProjectAnnotations({ strokes: [{ ...stroke, points: [{ x: 1 }] }] }), null);
+  assert.equal(parseProjectAnnotations({ texts: [{ ...text, fontSize: Infinity }] }), null);
+  assert.equal(parseProjectAnnotations({ steps: [null] }), null);
+  assert.equal(parseProjectAnnotations({ arrows: [arrow], masks: null }), null);
+});
+
+check("restores only a project matching the loaded image", () => {
+  const restored = restoreProject(project(), 40, 30);
+  assert.ok(restored);
+  assert.equal(restored.annotationScale, 2);
+  assert.equal(restored.data, "iVBORw0KGgo=");
+  assert.deepEqual(restored.annotations, full);
+
+  assert.equal(restoreProject(null, 40, 30), null);
+  assert.equal(restoreProject(project(), 41, 30), null);
+  assert.equal(restoreProject(project({ data: "" }), 40, 30), null);
+  assert.equal(restoreProject(project({ annotation_scale: 0 }), 40, 30), null);
+  assert.equal(restoreProject(project({ annotation_scale: 1.5 }), 40, 30), null);
+  assert.equal(restoreProject(project({ annotations: { arrows: [] } }), 40, 30), null);
+  assert.equal(restoreProject(project({ annotations: { arrows: [{ id: "x" }] } }), 40, 30), null);
+});
+
+const empty: ProjectAnnotations = { arrows: [], strokes: [], masks: [], shapes: [], texts: [], steps: [] };
+
+check("builds a project only when ON and there is something to keep", () => {
+  const annotations = parseProjectAnnotations(full)!;
+  assert.deepEqual(buildProjectInput(true, "b64", 40, 30, 2, annotations), {
+    originalBase64: "b64", width: 40, height: 30, annotationScale: 2, annotations,
+  });
+  assert.equal(buildProjectInput(false, "b64", 40, 30, 2, annotations), null);
+  assert.equal(buildProjectInput(true, null, 40, 30, 2, annotations), null);
+  assert.equal(buildProjectInput(true, "b64", 0, 30, 2, annotations), null);
+  assert.equal(buildProjectInput(true, "b64", 40, 30, 2, empty), null);
+  assert.equal(hasAnyAnnotation(empty), false);
+});
+
+if (failures > 0) {
+  console.error(`${failures} test(s) failed`);
+  process.exit(1);
+}

@@ -48,6 +48,7 @@ const APP_COMMANDS: &[&str] = &[
     "list_saved_images",
     "saved_image_thumbnail",
     "make_share_image",
+    "load_image_project",
 ];
 
 fn main() {

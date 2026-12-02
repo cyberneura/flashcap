@@ -228,6 +228,25 @@ mod tests {
     }
 
     #[test]
+    fn ignores_the_editable_projects_folder() {
+        // CYBERNEURA-DEV-1403: <save>/flashcap-projects/<name>/original.png holds the base images
+        // (unmasked). They must not appear in the sidebar or be readable as thumbnails
+        let dir = TempDir::new("projects");
+        write_png(&dir.0.join("shot.png"), 2, 2);
+        let project = dir
+            .0
+            .join(crate::projects::PROJECTS_DIR_NAME)
+            .join("shot.png");
+        std::fs::create_dir_all(&project).unwrap();
+        write_png(&project.join("original.png"), 2, 2);
+
+        let images = list_images_in(&dir.0, 10).unwrap();
+        let names: Vec<_> = images.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["shot.png"]);
+        assert!(resolve_within(&dir.0, &project.join("original.png").to_string_lossy()).is_err());
+    }
+
+    #[test]
     fn falls_back_to_name_order_for_the_same_timestamp_and_respects_the_limit() {
         // 作成日時 (birth time) を取れない環境では更新日時で並ぶ。どちらでも
         // 同じ時刻のものは名前の逆順になることだけを確かめる
