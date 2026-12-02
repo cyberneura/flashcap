@@ -131,6 +131,10 @@ fails, install them with `xcode-select --install`.
 - Saved-images sidebar (toggle at the left end of the toolbar): thumbnails of the save folder,
   newest first. Click one to save the current image and open it; drag one to another app like a
   file from Finder
+- "Keep annotations editable" (Preferences, off by default): reopening a saved image from the sidebar
+  or a file brings back the original image with movable annotations. The original (without masks)
+  and the annotations are kept in `flashcap-projects` inside the save folder, and are deleted when
+  the image is changed by another app or removed, and 30 days after the last save
 - Screen recording (macOS only)
 - Configurable save location (tmp / OS default / custom folder)
 - Restyle placed annotations: select an arrow, pen line, shape, highlighter, text, step marker or mask and
@@ -282,6 +286,7 @@ src-tauri/                    # Rust backend (Tauri)
   src/lib.rs                  # Tauri commands & app setup
   src/licenses.rs             # Embeds THIRD-PARTY-NOTICES.txt
   src/thumbnails.rs           # Lists the save folder and makes thumbnails for the sidebar
+  src/projects.rs             # Editable projects (original image + annotations) for reopening
 ```
 
 ## License
