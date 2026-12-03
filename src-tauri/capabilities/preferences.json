@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "preferences",
-  "description": "Preferences window. No clipboard/drag/opener, and no capture or shell execution: settings, the save-folder picker, and opening the log folder / licenses and the manual update check only",
+  "description": "Preferences window. No clipboard/drag/opener, and no capture or shell execution: settings, the save-folder picker, and opening the log folder / licenses, the manual update check, and the About lines (version and build time) only",
   "windows": ["preferences"],
   "permissions": [
     "core:default",
@@ -12,6 +12,7 @@
     "allow-open-shell-log-dir",
     "allow-sync-menu-bar",
     "allow-open-third-party-licenses",
-    "allow-check-for-updates"
+    "allow-check-for-updates",
+    "allow-about-info"
   ]
 }

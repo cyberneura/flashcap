@@ -8,6 +8,7 @@
   import { flushConfig, loadConfig, rememberConfig, setConfig, setConfigDebounced } from "$lib/config";
   import { collapseHome } from "$lib/homePath";
   import { EDITABLE_REOPEN_KEY } from "$lib/editableProject";
+  import AboutLines from "$lib/AboutLines.svelte";
   import {
     SHELL_COMMANDS_KEY,
     SHELL_PRESETS,
@@ -544,6 +545,11 @@
     <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">
       About
     </h3>
+    <!-- バージョンとビルド日時の 2 行 (CYBERNEURA-DEV-1463)。Windows にはアプリメニューの About が無いので、ここが About になる -->
+    <div class="px-3 py-2.5">
+      <div class="text-sm font-medium">Flashcap</div>
+      <AboutLines class="text-xs text-gray-400 mt-0.5 leading-relaxed select-text" />
+    </div>
     <div class="flex items-center gap-3 px-3 py-2.5">
       <div class="flex-1">
         <div class="text-sm font-medium">Open source licenses</div>
