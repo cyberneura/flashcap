@@ -21,6 +21,7 @@ const APP_COMMANDS: &[&str] = &[
     "third_party_notices",
     "open_third_party_licenses",
     "check_for_updates",
+    "about_info",
     "take_screenshot_interactive",
     "take_screenshot_timer",
     "write_image_to_file",
@@ -52,9 +53,40 @@ const APP_COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    emit_build_time();
     tauri_build::try_build(
         tauri_build::Attributes::new()
             .app_manifest(tauri_build::AppManifest::new().commands(APP_COMMANDS)),
     )
     .expect("failed to run tauri-build");
+}
+
+/// About に出すビルド日時を `FLASHCAP_BUILT_AT` (Unix 秒、UTC) として埋め込む (CYBERNEURA-DEV-1463)。
+/// 整形済みの文字列ではなく数値にするのは、表示するマシンのタイムゾーンで出すため
+/// (リリースは GitHub Actions = UTC でビルドされる)。
+fn emit_build_time() {
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    /// 9999-12-30 00:00:00 UTC。これより後はどのタイムゾーン (最大 UTC+14) でも About の 4 桁の年に
+    /// 収まるとは限らず、はるか先の値ではページの `Date` / `Intl` が例外を投げる
+    const LATEST_SHOWABLE: u64 = 253_402_128_000;
+    // 再現可能なビルドの慣習: 設定されていればそれをビルド日時とする
+    println!("cargo:rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    let built_at = std::env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        // 出せない値は読めない値と同じく無視して時計を使う
+        .filter(|&value| value <= LATEST_SHOWABLE)
+        .unwrap_or_else(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs())
+        });
+    println!("cargo:rustc-env=FLASHCAP_BUILT_AT={built_at}");
+    // tauri-build は設定ファイル等にしか rerun-if-changed を出さないので、ソースだけを変えたビルドでは
+    // build.rs が再実行されず古い日時が残る。存在しないパスを監視させてリリースビルドでは毎回走らせる。
+    // 開発ビルドでは出さない (毎回再コンパイルになるため。日時は古いことがある)
+    if std::env::var("PROFILE").is_ok_and(|profile| profile == "release") {
+        println!("cargo:rerun-if-changed=rerun-on-every-release-build");
+    }
 }

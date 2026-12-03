@@ -1,6 +1,7 @@
 // objc 0.2 の msg_send! マクロ展開時に出る unexpected_cfgs(cargo-clippy)警告を抑制
 #![allow(unexpected_cfgs)]
 
+mod about;
 mod auto_copy;
 mod cli_install;
 mod config;
@@ -1505,6 +1506,16 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
         Some("CmdOrCtrl+,"),
     )?;
 
+    // 標準の About パネル (PredefinedMenuItem::about) は "Version X (Y)" の 1 行しか出せず、
+    // ビルド日時の行を置けないので、自前の About ウインドウを開く (about.rs)
+    let about = MenuItem::with_id(
+        handle,
+        about::MENU_ID,
+        format!("About {}", handle.package_info().name),
+        true,
+        None::<&str>,
+    )?;
+
     let third_party_licenses = MenuItem::with_id(
         handle,
         licenses::MENU_ID,
@@ -1535,7 +1546,7 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
         handle.package_info().name.clone(),
         true,
         &[
-            &PredefinedMenuItem::about(handle, None, None)?,
+            &about,
             &third_party_licenses,
             &check_for_updates,
             &install_cli,
@@ -1693,6 +1704,8 @@ pub fn run() {
             app.on_menu_event(move |app, event| {
                 if event.id() == "preferences" {
                     let _ = open_preferences_window(app);
+                } else if event.id() == about::MENU_ID {
+                    let _ = about::open_window(app);
                 } else if event.id() == licenses::MENU_ID {
                     let _ = licenses::open_window(app);
                 } else if event.id() == update_check::MENU_ID {
@@ -1828,7 +1841,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update_check::check_for_updates, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, share_image::make_share_image, projects::load_image_project])
+        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update_check::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, share_image::make_share_image, projects::load_image_project])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -2782,6 +2795,7 @@ mod app_command_acl_tests {
             include_str!("../capabilities/default.json"),
             include_str!("../capabilities/preferences.json"),
             include_str!("../capabilities/licenses.json"),
+            include_str!("../capabilities/about.json"),
             include_str!("../capabilities/region-selector.json"),
             include_str!("../capabilities/capture-region.json"),
         ];
@@ -2827,19 +2841,22 @@ mod app_command_acl_tests {
         assert!(allowed("start_video_recording", "region-selector-0"));
         assert!(allowed("capture_region_finish", "capture-region-0"));
         assert!(allowed("third_party_notices", "licenses"));
+        assert!(allowed("about_info", "about"));
+        assert!(allowed("about_info", "preferences"));
         // シェルの実行はメインウインドウだけ。設定の書き換えはメインと Preferences だけ
         for window in [
             "preferences",
             "region-selector-0",
             "capture-region-0",
             "licenses",
+            "about",
         ] {
             assert!(
                 !allowed("run_shell_command", window),
                 "{window} から run_shell_command を呼べる"
             );
         }
-        for window in ["region-selector-0", "capture-region-0", "licenses"] {
+        for window in ["region-selector-0", "capture-region-0", "licenses", "about"] {
             assert!(
                 !allowed("config_set", window),
                 "{window} から config_set を呼べる"
@@ -2847,7 +2864,7 @@ mod app_command_acl_tests {
         }
 
         let access = expected_access();
-        assert_eq!(access.len(), 5, "{access:?}");
+        assert_eq!(access.len(), 6, "{access:?}");
         let commands = manifest_commands();
         for (label, expected) in &access {
             for command in &commands {

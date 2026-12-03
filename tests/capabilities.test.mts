@@ -16,12 +16,13 @@ const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
 
 // ウインドウのラベル (capability の windows) → そのウインドウが開くページ。
 // ラベルと URL は Rust 側で決めている: main は tauri.conf.json、preferences は lib.rs の
-// open_preferences、licenses は licenses.rs、region-selector-<n> は video.rs、
+// open_preferences、licenses は licenses.rs、about は about.rs、region-selector-<n> は video.rs、
 // capture-region-<n> は region_capture.rs。ウインドウを足したらここにも足すこと。
 const WINDOW_PAGES: Record<string, string> = {
   main: "src/routes/+page.svelte",
   preferences: "src/routes/preferences/+page.svelte",
   licenses: "src/routes/licenses/+page.svelte",
+  about: "src/routes/about/+page.svelte",
   "region-selector-*": "src/routes/region-select/+page.svelte",
   "capture-region-*": "src/routes/capture-region/+page.svelte",
 };
