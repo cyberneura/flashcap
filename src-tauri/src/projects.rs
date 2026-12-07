@@ -52,7 +52,7 @@ pub(crate) struct ProjectInput {
     pub width: u32,
     pub height: u32,
     pub annotation_scale: u32,
-    /// `{ arrows, strokes, masks, shapes, texts, steps }`. Validated by the frontend when restoring
+    /// `{ arrows, strokes, masks, shapes, texts, steps, magnifiers }`. Validated by the frontend when restoring
     pub annotations: serde_json::Value,
 }
 

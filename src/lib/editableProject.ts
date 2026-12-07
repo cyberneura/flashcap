@@ -4,8 +4,9 @@
 // "the base image + the annotations" (a project) in `<save folder>/flashcap-projects/<file name>/`.
 // Reopening the image restores them so the annotations can be moved again.
 // This module holds the pure parts: validating what comes back from disk and building what is sent.
-import type { Arrow, MaskRect, Shape, Step, Stroke, TextAnnotation } from "./types.ts";
+import type { Arrow, Magnifier, MaskRect, Shape, Step, Stroke, TextAnnotation } from "./types.ts";
 import { withTextBackgroundDefaults } from "./textBox.ts";
+import { MAX_MAGNIFIER_ZOOM, MIN_MAGNIFIER_ZOOM } from "./magnify.ts";
 
 /** Config key (bool, missing = OFF). Same spelling as `projects::ENABLED_KEY` in Rust */
 export const EDITABLE_REOPEN_KEY = "editable_reopen";
@@ -17,6 +18,7 @@ export interface ProjectAnnotations {
   shapes: Shape[];
   texts: TextAnnotation[];
   steps: Step[];
+  magnifiers: Magnifier[];
 }
 
 /** What `load_image_project` returns (snake_case like ScreenshotResult) */
@@ -76,6 +78,15 @@ const SCHEMAS: Record<keyof ProjectAnnotations, Record<string, FieldKind>> = {
     x: "number", y: "number", number: "number", color: "string", size: "number",
     whiteStroke: "boolean", dropShadow: "boolean",
   },
+  // CYBERNEURA-DEV-1482. Missing list (older projects) = none. Sizes must be positive and the zoom in range:
+  // a zero-size source or a zoom of 0 / 1000 is not something the overlay can draw
+  magnifiers: {
+    sx: "number", sy: "number", tx: "number", ty: "number",
+    sw: (v) => isNum(v) && v > 0, sh: (v) => isNum(v) && v > 0,
+    zoom: (v) => isNum(v) && v >= MIN_MAGNIFIER_ZOOM && v <= MAX_MAGNIFIER_ZOOM,
+    shape: (v) => v === "circle" || v === "rect",
+    connector: "boolean", color: "string", thickness: "number", whiteStroke: "boolean", dropShadow: "boolean",
+  },
 };
 
 function fieldOk(kind: FieldKind, value: unknown): boolean {
@@ -116,7 +127,7 @@ export function parseProjectAnnotations(value: unknown): ProjectAnnotations | nu
 }
 
 export function hasAnyAnnotation(a: ProjectAnnotations): boolean {
-  return a.arrows.length + a.strokes.length + a.masks.length + a.shapes.length + a.texts.length + a.steps.length > 0;
+  return a.arrows.length + a.strokes.length + a.masks.length + a.shapes.length + a.texts.length + a.steps.length + a.magnifiers.length > 0;
 }
 
 /**

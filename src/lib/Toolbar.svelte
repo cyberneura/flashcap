@@ -2,6 +2,7 @@
   import type {
     ArrowSettings,
     AutoCopyMode,
+    MagnifierSettings,
     CropRect,
     MaskSettings,
     ShapeSettings,
@@ -13,6 +14,10 @@
   import { isWindows, shortcutLabel } from "$lib/platform";
   import { toolShortcutLabel } from "$lib/toolShortcuts";
   import { SPOTLIGHT_DARKNESS_OPTIONS } from "$lib/spotlight";
+  import { MAGNIFIER_ZOOMS } from "$lib/magnify";
+
+  /** The magnifier's own settings plus the frame's (the rectangle tool's values, or the selected magnifier's) */
+  type MagnifierPanel = MagnifierSettings & Pick<ShapeSettings, "color" | "thickness" | "whiteStroke" | "dropShadow">;
   import ShellCommandMenu from "$lib/ShellCommandMenu.svelte";
   import type { ShellCommand } from "$lib/shellCommands";
 
@@ -23,6 +28,10 @@
     shapeToolActive,
     textToolActive,
     stepToolActive,
+    magnifierToolActive,
+    magnifierPanel,
+    onToggleMagnifierTool,
+    onUpdateMagnifierSetting,
     cropToolActive,
     cropRect,
     cropSnapEnabled,
@@ -89,6 +98,10 @@
     shapeToolActive: boolean;
     textToolActive: boolean;
     stepToolActive: boolean;
+    magnifierToolActive: boolean;
+    magnifierPanel: MagnifierPanel;
+    onToggleMagnifierTool: () => void;
+    onUpdateMagnifierSetting: <K extends keyof MagnifierPanel>(key: K, value: MagnifierPanel[K], continuous?: boolean) => void;
     cropToolActive: boolean;
     cropRect: CropRect | null;
     cropSnapEnabled: boolean;
@@ -144,7 +157,7 @@
      * 選択中の注釈の種類。あればツールが有効でなくてもその種類の設定を出し、値は選択中の注釈のもの
      * (`arrowSettings` などは +page.svelte が選択中の注釈の値に差し替えて渡す)
      */
-    selectionKind: "arrow" | "stroke" | "shape" | "mask" | "text" | "step" | null;
+    selectionKind: "arrow" | "stroke" | "shape" | "mask" | "text" | "step" | "magnifier" | null;
     /** 選択中の図形の種別 (矩形・楕円・蛍光ペン・スポットライトで出す設定が違う) */
     selectedShapeType: ShapeType | null;
     highlightCapture: boolean;
@@ -508,6 +521,97 @@
         class="tool-btn"
         class:active={stepSettings.dropShadow}
         onclick={() => onUpdateStepSetting("dropShadow", !stepSettings.dropShadow)}
+        aria-label="Drop shadow"
+        data-tooltip="Drop shadow"
+      >
+        <i class="bi bi-shadows"></i>
+      </button>
+    </div>
+  {/if}
+
+  <button
+    class="tool-btn"
+    class:active={magnifierToolActive}
+    onclick={onToggleMagnifierTool}
+    aria-label="Magnify tool"
+    data-tooltip="Magnify tool (enlarged callout) ({toolShortcutLabel('magnifier')})"
+  >
+    <i class="bi bi-zoom-in"></i>
+  </button>
+
+  {#if magnifierToolActive || selectionKind === "magnifier"}
+    <div class="tool-settings">
+      <input
+        type="color"
+        class="color-picker"
+        value={magnifierPanel.color}
+        oninput={(e) => onUpdateMagnifierSetting("color", colorOf(e), true)}
+        onchange={onEndStyleEdit}
+        data-tooltip="Frame color"
+      />
+
+      <i class="bi bi-border-width text-neutral-400 text-xs"></i>
+      <select
+        class="bg-neutral-700 text-neutral-300 border border-neutral-600 rounded px-1.5 py-1 text-xs cursor-pointer"
+        value={magnifierPanel.thickness}
+        onchange={(e) => onUpdateMagnifierSetting("thickness", numberOf(e))}
+        data-tooltip="Frame thickness"
+      >
+        <option value={2}>Thin</option>
+        <option value={4}>Medium</option>
+        <option value={6}>Thick</option>
+        <option value={8}>Extra thick</option>
+      </select>
+
+      <select
+        class="bg-neutral-700 text-neutral-300 border border-neutral-600 rounded px-1.5 py-1 text-xs cursor-pointer"
+        value={magnifierPanel.zoom}
+        onchange={(e) => onUpdateMagnifierSetting("zoom", numberOf(e))}
+        data-tooltip="Zoom"
+      >
+        {#each MAGNIFIER_ZOOMS as z}
+          <option value={z}>{z}x</option>
+        {/each}
+        {#if !MAGNIFIER_ZOOMS.includes(magnifierPanel.zoom)}
+          <!-- A lens resized with its handle has a zoom that is not one of the choices -->
+          <option value={magnifierPanel.zoom}>{Math.round(magnifierPanel.zoom * 10) / 10}x</option>
+        {/if}
+      </select>
+
+      <select
+        class="bg-neutral-700 text-neutral-300 border border-neutral-600 rounded px-1.5 py-1 text-xs cursor-pointer"
+        value={magnifierPanel.shape}
+        onchange={(e) => onUpdateMagnifierSetting("shape", (e.target as HTMLSelectElement).value === "circle" ? "circle" : "rect")}
+        data-tooltip="Lens shape"
+      >
+        <option value="rect">Rounded</option>
+        <option value="circle">Circle</option>
+      </select>
+
+      <button
+        class="tool-btn"
+        class:active={magnifierPanel.connector}
+        onclick={() => onUpdateMagnifierSetting("connector", !magnifierPanel.connector)}
+        aria-label="Connector line"
+        data-tooltip="Connector line (from the area to the lens)"
+      >
+        <i class="bi bi-bezier2"></i>
+      </button>
+
+      <button
+        class="tool-btn"
+        class:active={magnifierPanel.whiteStroke}
+        onclick={() => onUpdateMagnifierSetting("whiteStroke", !magnifierPanel.whiteStroke)}
+        aria-label="White border"
+        data-tooltip="White border"
+      >
+        <i class="bi bi-border-outer"></i>
+      </button>
+
+      <button
+        class="tool-btn"
+        class:active={magnifierPanel.dropShadow}
+        onclick={() => onUpdateMagnifierSetting("dropShadow", !magnifierPanel.dropShadow)}
         aria-label="Drop shadow"
         data-tooltip="Drop shadow"
       >

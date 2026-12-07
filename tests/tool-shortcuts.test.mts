@@ -41,6 +41,10 @@ check("each key selects its tool", () => {
   assert.equal(toolForKey(key("e"), body, ready), "ellipse");
   assert.equal(toolForKey(key("h"), body, ready), "highlight");
   assert.equal(toolForKey(key("n"), body, ready), "step");
+  assert.equal(toolForKey(key("z"), body, ready), "magnifier");
+  // ⌘Z / Ctrl+Z stay Undo: a modifier never selects the magnifier
+  assert.equal(toolForKey(key("z", { metaKey: true }), body, ready), null);
+  assert.equal(toolForKey(key("z", { ctrlKey: true }), body, ready), null);
   assert.equal(toolForKey(key("t"), body, ready), "text");
   assert.equal(toolForKey(key("m"), body, ready), "mask");
   assert.equal(toolForKey(key("c"), body, ready), "crop");
@@ -54,11 +58,11 @@ check("the table has no duplicate keys or tools, and keys are single lowercase l
 
 check("the keys do not collide with the letters of the mod-key shortcuts being typed alone", () => {
   // Cmd/Ctrl + C / V / S / Z / Y exist, but only with the modifier; the plain letters are free.
-  // "c" (crop) and "s" (spotlight) are used on purpose; with the modifier they must still fall
-  // through (next test).
+  // "c" (crop), "s" (spotlight) and "z" (magnifier, CYBERNEURA-DEV-1482) are used on purpose; with the
+  // modifier they must still fall through (next test).
   assert.equal(toolForKey(key("v"), body, ready), null);
   assert.equal(toolForKey(key("s"), body, ready), "spotlight");
-  assert.equal(toolForKey(key("z"), body, ready), null);
+  assert.equal(toolForKey(key("z"), body, ready), "magnifier");
 });
 
 check("keys with a modifier fall through to the existing shortcuts", () => {
@@ -121,6 +125,7 @@ check("toolShortcutLabel gives the uppercase key for tooltips", () => {
   assert.equal(toolShortcutLabel("ellipse"), "E");
   assert.equal(toolShortcutLabel("highlight"), "H");
   assert.equal(toolShortcutLabel("step"), "N");
+  assert.equal(toolShortcutLabel("magnifier"), "Z");
   assert.equal(toolShortcutLabel("text"), "T");
   assert.equal(toolShortcutLabel("mask"), "M");
   assert.equal(toolShortcutLabel("crop"), "C");
