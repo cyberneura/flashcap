@@ -10,7 +10,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 
 The same operations are also listed in `j-menu.yaml` (pick them with `j`).
@@ -342,6 +342,31 @@ These are not app-wide global hotkeys, only keydown while the window has focus.
   all decided by these boxes, so they are written in a form that needs neither the DOM nor a mouse, and can be called directly from the tests (`tests/text-hit.test.mts`).
   **Do not measure the actually rendered glyphs** — `getBBox()` only answers after rendering, and calling it on every mouse move would trigger a layout recalculation every frame.
 
+### Text background (src/lib/textBox.ts, CYBERNEURA-DEV-1481)
+
+`TextAnnotation.background` / `backgroundColor` (also in `text_settings`; default OFF / `#FFFFFF`) put one rounded box behind all the lines.
+
+- **The screen and the export draw the same box**: `textBackgroundBox(textLayout(t, k), measureTextLines(ctx, t, k))`.
+  The widths and the font ascent / descent come from a canvas 2D context set to `textFont()` — TextOverlay keeps its own
+  measuring canvas, `renderComposite` uses its own context. Same font string → same numbers. The screen draws `<rect rx>`,
+  the export `roundedRectPath` (arcTo; the radius is clamped in `textBackgroundBox` so both corners match).
+  Each font + text is measured once (TextOverlay caches the measurement), so moving / hovering only redoes arithmetic.
+  A boxed text is hit on `textHit.ts`'s box **or** its background box, and the selection frame covers both.
+- **Both paths put the lines on the alphabetic baseline `y + fontPx + i * lineHeight`** (`textLayout`). Until 0.25.0 the
+  export used `textBaseline = "top"` at `y + i * lineHeight` while the SVG used the baseline, so exported text sat
+  about 0.1–0.2 em higher than on screen. The export now matches the screen for every text annotation, not only boxed ones.
+- **The export draws arrows after masks, shapes and text** (the screen order: `ArrowOverlay` is above `MaskOverlay` /
+  `ShapeOverlay` / `TextOverlay`). Until 0.25.0 arrows were drawn first, so a mask blurred / covered an arrow in the export only,
+  and a background box would have hidden arrows that are on top on screen.
+- The background color is only `#rgb` / `#rrggbb` (`parseTextBackgroundColor`, for `text_settings` and editable projects): SVG and the
+  canvas disagree on invalid colors (SVG draws nothing; the canvas ignores the assignment and keeps the previous `fillStyle`).
+- The toolbar while re-editing a text (double-click) shows the settings, not that text's values — the same as the other text attributes
+  (see "Changing the look of the selected annotation": text being typed affects both).
+- Padding (0.3 em / 0.15 em), radius (0.25 em) and the shadow scale with the drawn font size, i.e. with `annotationScale`.
+  With the background on, the white border is not drawn and the shadow goes on the box (the shape's shadow numbers: blur 4, offset 2, 0.5).
+- Older editable projects without the fields read as OFF (`parseProjectAnnotations` → `withTextBackgroundDefaults`); a present value of the
+  wrong type rejects the project like any other field. Tests are in `tests/text-box.test.mts`.
+
 ## Toolbar icons (src/lib/Toolbar.svelte)
 
 Icons are unified on Bootstrap Icons (the `bootstrap-icons` package, with the CSS font imported in `app.css`)
@@ -359,6 +384,7 @@ images = saved images, image = this image).
 | Spotlight | `bi-brightness-high` | Darkens outside the area (a type of the shape tool). The darkness picker is `bi-moon` |
 | White outline / shadow | `bi-border-outer` / `bi-shadows` | Outline / shadow (shared by the four tools) |
 | Bold / italic | `bi-type-bold` / `bi-type-italic` | |
+| Text background | `bi-card-text` | Rounded box behind the text (the color picker next to it appears only while it is on) |
 | Mask | `bi-eye-slash` | Hide. Modes are `bi-grid-3x3-gap-fill` (mosaic) / `bi-droplet-half` (blur) / `bi-paint-bucket` (fill) |
 | Redact sensitive text | `bi-incognito` | Automatically hide secrets (macOS) |
 | Crop / snap | `bi-crop` / `bi-magnet` | |

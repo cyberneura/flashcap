@@ -100,6 +100,9 @@ export interface TextAnnotation {
   italic: boolean;
   whiteStroke: boolean;
   dropShadow: boolean;
+  /** Rounded box behind the text (CYBERNEURA-DEV-1481, src/lib/textBox.ts). Older saved annotations without it read as false */
+  background: boolean;
+  backgroundColor: string;
 }
 
 export interface TextSettings {
@@ -109,6 +112,8 @@ export interface TextSettings {
   italic: boolean;
   whiteStroke: boolean;
   dropShadow: boolean;
+  background: boolean;
+  backgroundColor: string;
 }
 
 /** トリミング範囲。座標・寸法は画像の自然解像度ピクセル */

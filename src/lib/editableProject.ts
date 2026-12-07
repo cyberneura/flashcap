@@ -5,6 +5,7 @@
 // Reopening the image restores them so the annotations can be moved again.
 // This module holds the pure parts: validating what comes back from disk and building what is sent.
 import type { Arrow, MaskRect, Shape, Step, Stroke, TextAnnotation } from "./types.ts";
+import { withTextBackgroundDefaults } from "./textBox.ts";
 
 /** Config key (bool, missing = OFF). Same spelling as `projects::ENABLED_KEY` in Rust */
 export const EDITABLE_REOPEN_KEY = "editable_reopen";
@@ -67,6 +68,9 @@ const SCHEMAS: Record<keyof ProjectAnnotations, Record<string, FieldKind>> = {
   texts: {
     x: "number", y: "number", text: "string", fontSize: "number", color: "string",
     bold: "boolean", italic: "boolean", whiteStroke: "boolean", dropShadow: "boolean",
+    // Added by CYBERNEURA-DEV-1481. Missing (older projects) = no background (`withTextBackgroundDefaults`)
+    background: (v) => v === undefined || typeof v === "boolean",
+    backgroundColor: (v) => v === undefined || typeof v === "string",
   },
   steps: {
     x: "number", y: "number", number: "number", color: "string", size: "number",
@@ -106,7 +110,7 @@ export function parseProjectAnnotations(value: unknown): ProjectAnnotations | nu
     const list = record[key] === undefined ? [] : record[key];
     if (!Array.isArray(list)) return null;
     if (!list.every((item) => itemOk(item, SCHEMAS[key]))) return null;
-    result[key] = list;
+    result[key] = key === "texts" ? list.map((t) => withTextBackgroundDefaults(t as Partial<TextAnnotation>)) : list;
   }
   return result as unknown as ProjectAnnotations;
 }

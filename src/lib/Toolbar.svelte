@@ -589,6 +589,27 @@
       >
         <i class="bi bi-shadows"></i>
       </button>
+
+      <button
+        class="tool-btn"
+        class:active={textSettings.background}
+        onclick={() => onUpdateTextSetting("background", !textSettings.background)}
+        aria-label="Background"
+        data-tooltip="Background (a rounded box behind the text)"
+      >
+        <i class="bi bi-card-text"></i>
+      </button>
+
+      {#if textSettings.background}
+        <input
+          type="color"
+          class="color-picker"
+          value={textSettings.backgroundColor}
+          oninput={(e) => onUpdateTextSetting("backgroundColor", colorOf(e), true)}
+          onchange={onEndStyleEdit}
+          data-tooltip="Background color"
+        />
+      {/if}
     </div>
   {/if}
 

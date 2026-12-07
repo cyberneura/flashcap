@@ -27,7 +27,7 @@ const arrow = {
 const stroke = { id: "p1", points: [{ x: 1, y: 1 }, { x: 5, y: 5 }], color: "#000", thickness: 2, whiteStroke: false, dropShadow: false };
 const mask = { id: "m1", x: 0, y: 0, width: 10, height: 10, mode: "fill", color: "#000000" };
 const shape = { id: "s1", type: "highlight", x: 0, y: 0, width: 10, height: 5, color: "#f00", thickness: 3, whiteStroke: false, dropShadow: false };
-const text = { id: "t1", x: 3, y: 4, text: "hi", fontSize: 20, color: "#fff", bold: false, italic: true, whiteStroke: true, dropShadow: true };
+const text = { id: "t1", x: 3, y: 4, text: "hi", fontSize: 20, color: "#fff", bold: false, italic: true, whiteStroke: true, dropShadow: true, background: false, backgroundColor: "#FFFFFF" };
 const step = { id: "n1", x: 9, y: 9, number: 1, color: "#f00", size: 32, whiteStroke: true, dropShadow: true };
 
 const full = { arrows: [arrow], strokes: [stroke], masks: [mask], shapes: [shape], texts: [text], steps: [step] };
