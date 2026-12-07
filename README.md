@@ -103,7 +103,9 @@ fails, install them with `xcode-select --install`.
 - Spotlight tool: drag a rectangle to dim everything outside it (50% darker by default; 30–85%
   from the toolbar). Several spotlights all stay bright. Moves, resizes and undoes like a rectangle;
   arrows, text and other annotations stay on top of the dimming
-- Text tool (color, size, bold, italic, white stroke, drop shadow). Text can span multiple lines:
+- Text tool (color, size, bold, italic, white stroke, drop shadow, background). Turn on the background
+  to put the text on a rounded box (white by default, any color) so it stays readable on photos and busy UI.
+  Text can span multiple lines:
   Enter adds a line, ⌘+Enter (Ctrl+Enter on Windows) finishes. Double-click a text annotation to
   edit it again
 - Step tool: numbered markers (1, 2, 3…) placed with a click for step-by-step instructions

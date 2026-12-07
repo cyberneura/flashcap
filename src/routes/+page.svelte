@@ -31,6 +31,7 @@
   import { toolForKey, type ShortcutTool } from "$lib/toolShortcuts";
   import { DUPLICATE_OFFSET, isDuplicateKey, offsetArrowCopy, offsetCopy, stepsWithDuplicate } from "$lib/duplicate";
   import { offsetStrokeCopy, strokePath } from "$lib/stroke";
+  import { DEFAULT_TEXT_BACKGROUND_COLOR, measureTextLines, parseTextBackgroundColor, roundedRectPath, textBackgroundBox, textFont, textLayout } from "$lib/textBox";
   import {
     DEFAULT_HIGHLIGHT_COLOR,
     highlightPaint,
@@ -229,6 +230,8 @@
     italic: false,
     whiteStroke: true,
     dropShadow: true,
+    background: false,
+    backgroundColor: DEFAULT_TEXT_BACKGROUND_COLOR,
   });
 
   // 共有に回す画像 (画像のコピー / ドラッグ) だけ Retina の 2 倍を等倍に縮める設定 (CYBERNEURA-DEV-1211)。
@@ -960,6 +963,8 @@
       textSettings.italic = pick(text, "italic", textSettings.italic);
       textSettings.whiteStroke = pick(text, "whiteStroke", textSettings.whiteStroke);
       textSettings.dropShadow = pick(text, "dropShadow", textSettings.dropShadow);
+      textSettings.background = pick(text, "background", textSettings.background);
+      if ("backgroundColor" in text) textSettings.backgroundColor = parseTextBackgroundColor(text.backgroundColor);
     }
     const step = config[STEP_SETTINGS_KEY];
     if (isRecord(step)) {
@@ -997,9 +1002,9 @@
   });
 
   $effect(() => {
-    const { fontSize, color, bold, italic, whiteStroke, dropShadow } = textSettings;
+    const { fontSize, color, bold, italic, whiteStroke, dropShadow, background, backgroundColor } = textSettings;
     if (!configLoaded) return;
-    setConfigDebounced(TEXT_SETTINGS_KEY, { fontSize, color, bold, italic, whiteStroke, dropShadow });
+    setConfigDebounced(TEXT_SETTINGS_KEY, { fontSize, color, bold, italic, whiteStroke, dropShadow, background, backgroundColor });
   });
 
   $effect(() => {
@@ -1547,7 +1552,7 @@
           arrows.some((a) => a.dropShadow) ||
           strokes.some((st) => st.dropShadow) ||
           shapes.some((s) => s.dropShadow) ||
-          textAnnotations.some((t) => t.dropShadow && t.whiteStroke) ||
+          textAnnotations.some((t) => t.dropShadow && t.whiteStroke && !t.background) ||
           steps.some((s) => s.dropShadow);
         if (needsOffscreen) {
           offCanvas = document.createElement("canvas");
@@ -1569,93 +1574,6 @@
           ctx.shadowBlur = 0;
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 0;
-        }
-
-        for (const arrow of arrows) {
-          const sx = arrow.startX;
-          const sy = arrow.startY;
-          const ex = arrow.endX;
-          const ey = arrow.endY;
-          const t = arrow.thickness * k;
-          const hs = t * 4;
-
-          const dx = sx - ex;
-          const dy = sy - ey;
-          const len = Math.sqrt(dx * dx + dy * dy);
-          if (len === 0) continue;
-
-          const ux = dx / len;
-          const uy = dy / len;
-          // 直線 (頭なし) は頭を描かず、線を始点から引く (CYBERNEURA-DEV-1402。画面は ArrowOverlay.svelte)
-          const withHead = hasArrowHead(arrow);
-
-          // 矢印頭の50%まで入り込ませてシームを防ぐ
-          const lsX = withHead ? sx - ux * hs * 0.5 : sx;
-          const lsY = withHead ? sy - uy * hs * 0.5 : sy;
-
-          const perpX = -uy;
-          const perpY = ux;
-          const halfW = hs * 0.4;
-          const bX = sx - ux * hs;
-          const bY = sy - uy * hs;
-
-          // 描画ヘルパー: 白枠を指定コンテキストに描画
-          function drawWhiteStroke(c: CanvasRenderingContext2D) {
-            c.strokeStyle = "white";
-            c.lineWidth = t + 4 * k;
-            c.lineCap = "round";
-            c.beginPath();
-            c.moveTo(lsX, lsY);
-            c.lineTo(ex, ey);
-            c.stroke();
-            if (!withHead) return;
-
-            c.fillStyle = "white";
-            c.lineJoin = "round";
-            c.beginPath();
-            c.moveTo(sx, sy);
-            c.lineTo(bX + perpX * halfW, bY + perpY * halfW);
-            c.lineTo(bX - perpX * halfW, bY - perpY * halfW);
-            c.closePath();
-            c.fill();
-            c.lineWidth = 4 * k;
-            c.stroke();
-          }
-
-          // 描画ヘルパー: 矢印本体を指定コンテキストに描画
-          function drawArrowBody(c: CanvasRenderingContext2D) {
-            c.strokeStyle = arrow.color;
-            c.lineWidth = t;
-            c.lineCap = "round";
-            c.beginPath();
-            c.moveTo(lsX, lsY);
-            c.lineTo(ex, ey);
-            c.stroke();
-            if (!withHead) return;
-
-            c.fillStyle = arrow.color;
-            c.beginPath();
-            c.moveTo(sx, sy);
-            c.lineTo(bX + perpX * halfW, bY + perpY * halfW);
-            c.lineTo(bX - perpX * halfW, bY - perpY * halfW);
-            c.closePath();
-            c.fill();
-          }
-
-          if (arrow.dropShadow && offCtx) {
-            offCtx.clearRect(0, 0, offCanvas!.width, offCanvas!.height);
-            if (arrow.whiteStroke) {
-              drawWhiteStroke(offCtx);
-              transferWithShadow("rgba(0,0,0,0.5)", 4, 2, 2);
-              drawArrowBody(ctx);
-            } else {
-              drawArrowBody(offCtx);
-              transferWithShadow("rgba(0,0,0,0.5)", 4, 2, 2);
-            }
-          } else {
-            if (arrow.whiteStroke) drawWhiteStroke(ctx);
-            drawArrowBody(ctx);
-          }
         }
 
         for (const mask of masks) {
@@ -1751,35 +1669,53 @@
           }
         }
 
-        // Text annotations
+        // Text annotations. Lines sit on the alphabetic baseline from `textLayout` (the same y as the SVG <text>
+        // in TextOverlay), and the background box comes from `textBackgroundBox` measured with the same font
         for (const t of textAnnotations) {
           if (!t.text) continue;
-          const fontStyle = t.italic ? "italic" : "";
-          const fontWeight = t.bold ? "900" : "normal";
-          const fontPx = t.fontSize * k;
-          const textX = t.x + 4 * k;
-          const fontStr = `${fontStyle} ${fontWeight} ${fontPx}px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif`.trim();
-          const lineHeight = fontPx * 1.3;
-          const lines = t.text.split("\n");
+          const layout = textLayout(t, k);
+          const fontStr = textFont(t, k);
+          const { lines, textX, baselines } = layout;
 
-          if (t.dropShadow && t.whiteStroke && offCtx) {
+          if (t.background) {
+            // Background box (CYBERNEURA-DEV-1481): the shadow goes on the box, no white border
+            const box = textBackgroundBox(layout, measureTextLines(ctx, t, k));
+            ctx.save();
+            if (t.dropShadow) {
+              ctx.shadowColor = "rgba(0,0,0,0.5)";
+              ctx.shadowBlur = 4 * k;
+              ctx.shadowOffsetX = 2 * k;
+              ctx.shadowOffsetY = 2 * k;
+            }
+            ctx.beginPath();
+            roundedRectPath(ctx, box);
+            ctx.fillStyle = t.backgroundColor;
+            ctx.fill();
+            ctx.restore();
+            ctx.font = fontStr;
+            ctx.textBaseline = "alphabetic";
+            ctx.fillStyle = t.color;
+            for (let i = 0; i < lines.length; i++) {
+              ctx.fillText(lines[i], textX, baselines[i]);
+            }
+          } else if (t.dropShadow && t.whiteStroke && offCtx) {
             // 白枠をオフスクリーンに描画 → 影付きで転写
             offCtx.clearRect(0, 0, offCanvas!.width, offCanvas!.height);
             offCtx.font = fontStr;
-            offCtx.textBaseline = "top";
+            offCtx.textBaseline = "alphabetic";
             offCtx.strokeStyle = "white";
             offCtx.lineWidth = 3 * k;
             offCtx.lineJoin = "round";
             for (let i = 0; i < lines.length; i++) {
-              offCtx.strokeText(lines[i], textX, t.y + i * lineHeight);
+              offCtx.strokeText(lines[i], textX, baselines[i]);
             }
             transferWithShadow("rgba(0,0,0,0.6)", 3, 1, 1);
             // 本体は影なしで直接描画
             ctx.font = fontStr;
-            ctx.textBaseline = "top";
+            ctx.textBaseline = "alphabetic";
             ctx.fillStyle = t.color;
             for (let i = 0; i < lines.length; i++) {
-              ctx.fillText(lines[i], textX, t.y + i * lineHeight);
+              ctx.fillText(lines[i], textX, baselines[i]);
             }
           } else {
             ctx.save();
@@ -1790,9 +1726,9 @@
               ctx.shadowOffsetY = k;
             }
             ctx.font = fontStr;
-            ctx.textBaseline = "top";
+            ctx.textBaseline = "alphabetic";
             for (let i = 0; i < lines.length; i++) {
-              const ly = t.y + i * lineHeight;
+              const ly = baselines[i];
               if (t.whiteStroke) {
                 ctx.strokeStyle = "white";
                 ctx.lineWidth = 3 * k;
@@ -1803,6 +1739,96 @@
               ctx.fillText(lines[i], textX, ly);
             }
             ctx.restore();
+          }
+        }
+
+        // Arrows: after masks, shapes and text — the same stacking as on screen (ArrowOverlay sits above
+        // MaskOverlay / ShapeOverlay / TextOverlay). Until 0.25.0 they were drawn first, so a mask blurred / covered
+        // an arrow in the export while it stayed on top on screen, and a text background box would have hidden it
+        for (const arrow of arrows) {
+          const sx = arrow.startX;
+          const sy = arrow.startY;
+          const ex = arrow.endX;
+          const ey = arrow.endY;
+          const t = arrow.thickness * k;
+          const hs = t * 4;
+
+          const dx = sx - ex;
+          const dy = sy - ey;
+          const len = Math.sqrt(dx * dx + dy * dy);
+          if (len === 0) continue;
+
+          const ux = dx / len;
+          const uy = dy / len;
+          // 直線 (頭なし) は頭を描かず、線を始点から引く (CYBERNEURA-DEV-1402。画面は ArrowOverlay.svelte)
+          const withHead = hasArrowHead(arrow);
+
+          // 矢印頭の50%まで入り込ませてシームを防ぐ
+          const lsX = withHead ? sx - ux * hs * 0.5 : sx;
+          const lsY = withHead ? sy - uy * hs * 0.5 : sy;
+
+          const perpX = -uy;
+          const perpY = ux;
+          const halfW = hs * 0.4;
+          const bX = sx - ux * hs;
+          const bY = sy - uy * hs;
+
+          // 描画ヘルパー: 白枠を指定コンテキストに描画
+          function drawWhiteStroke(c: CanvasRenderingContext2D) {
+            c.strokeStyle = "white";
+            c.lineWidth = t + 4 * k;
+            c.lineCap = "round";
+            c.beginPath();
+            c.moveTo(lsX, lsY);
+            c.lineTo(ex, ey);
+            c.stroke();
+            if (!withHead) return;
+
+            c.fillStyle = "white";
+            c.lineJoin = "round";
+            c.beginPath();
+            c.moveTo(sx, sy);
+            c.lineTo(bX + perpX * halfW, bY + perpY * halfW);
+            c.lineTo(bX - perpX * halfW, bY - perpY * halfW);
+            c.closePath();
+            c.fill();
+            c.lineWidth = 4 * k;
+            c.stroke();
+          }
+
+          // 描画ヘルパー: 矢印本体を指定コンテキストに描画
+          function drawArrowBody(c: CanvasRenderingContext2D) {
+            c.strokeStyle = arrow.color;
+            c.lineWidth = t;
+            c.lineCap = "round";
+            c.beginPath();
+            c.moveTo(lsX, lsY);
+            c.lineTo(ex, ey);
+            c.stroke();
+            if (!withHead) return;
+
+            c.fillStyle = arrow.color;
+            c.beginPath();
+            c.moveTo(sx, sy);
+            c.lineTo(bX + perpX * halfW, bY + perpY * halfW);
+            c.lineTo(bX - perpX * halfW, bY - perpY * halfW);
+            c.closePath();
+            c.fill();
+          }
+
+          if (arrow.dropShadow && offCtx) {
+            offCtx.clearRect(0, 0, offCanvas!.width, offCanvas!.height);
+            if (arrow.whiteStroke) {
+              drawWhiteStroke(offCtx);
+              transferWithShadow("rgba(0,0,0,0.5)", 4, 2, 2);
+              drawArrowBody(ctx);
+            } else {
+              drawArrowBody(offCtx);
+              transferWithShadow("rgba(0,0,0,0.5)", 4, 2, 2);
+            }
+          } else {
+            if (arrow.whiteStroke) drawWhiteStroke(ctx);
+            drawArrowBody(ctx);
           }
         }
 

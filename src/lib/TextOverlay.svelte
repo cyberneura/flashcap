@@ -6,8 +6,8 @@
     hitsText,
     LINE_HEIGHT_RATIO,
     textBBox,
-    topmostTextAt,
   } from "./textHit";
+  import { measureTextLines, TEXT_FONT_FAMILY, textBackgroundBox, textFont, textLayout, type TextBackgroundBox, type TextMeasure } from "./textBox";
 
   interface Props {
     texts: TextAnnotation[];
@@ -52,7 +52,19 @@
   // 判定で決まるので、DOM もマウスも要らない形にしてテストから直接呼べる場所に
   // 置いてある。
   const getTextBBox = (t: TextAnnotation) => textBBox(t, annotationScale);
-  const hitTestText = (t: TextAnnotation, px: number, py: number) => hitsText(t, px, py, annotationScale);
+  // A text with a background is also hit on its box (the padding reaches left of / above the estimated box)
+  const hitTestText = (t: TextAnnotation, px: number, py: number) => {
+    if (hitsText(t, px, py, annotationScale)) return true;
+    const box = backgroundBox(t);
+    return !!box && px >= box.x && px <= box.x + box.width && py >= box.y && py <= box.y + box.height;
+  };
+  /** The frontmost text at the point (the last drawn is on top), with the background boxes included */
+  function topmostAt(px: number, py: number): TextAnnotation | null {
+    for (let i = texts.length - 1; i >= 0; i--) {
+      if (hitTestText(texts[i], px, py)) return texts[i];
+    }
+    return null;
+  }
 
   function handleMouseDown(e: MouseEvent) {
     // 編集中の input クリックは透過
@@ -64,7 +76,7 @@
     // Option / Alt を押しながら注釈を押した: 動かし始めたら複製して、複製の方を動かす
     // (CYBERNEURA-DEV-1321)。押しただけで離したら複製せずに選ぶだけ
     if (e.altKey && !editingId) {
-      const source = topmostTextAt(texts, pt.x, pt.y, annotationScale);
+      const source = topmostAt(pt.x, pt.y);
       if (source) {
         duplicateSource = source;
         dragging = "duplicate";
@@ -97,7 +109,7 @@
     // (handleDoubleClick) で、1 回のクリックでは入らない — 選んで動かすつもりの
     // クリックが編集を開くと、位置を直すたびにキーボードが割り込む
     // (CYBERNEURA-DEV-695)。
-    const hit = topmostTextAt(texts, pt.x, pt.y, annotationScale);
+    const hit = topmostAt(pt.x, pt.y);
     if (hit) {
       selectedId = hit.id;
       editingId = null;
@@ -126,6 +138,8 @@
       italic: settings.italic,
       whiteStroke: settings.whiteStroke,
       dropShadow: settings.dropShadow,
+      background: settings.background,
+      backgroundColor: settings.backgroundColor,
     };
     startEditing(id);
     selectedId = id;
@@ -204,7 +218,7 @@
 
     const pt = getSvgCoords(e);
     if (!pt) return;
-    const hit = topmostTextAt(texts, pt.x, pt.y, annotationScale);
+    const hit = topmostAt(pt.x, pt.y);
     if (!hit) return;
 
     e.preventDefault();
@@ -231,7 +245,7 @@
       }
     }
 
-    if (topmostTextAt(texts, pt.x, pt.y, annotationScale)) {
+    if (topmostAt(pt.x, pt.y)) {
       hoverCursor = "pointer";
       return;
     }
@@ -302,6 +316,37 @@
   // 表示用: テキスト一覧 (pending を含む)
   let allTexts = $derived(pendingText ? [...texts, pendingText] : texts);
 
+  // Canvas used only to measure the background box with the same font as the export (renderComposite).
+  // Each font + text is measured once (cached below), so mouse moves only redo arithmetic
+  let measureCtx: CanvasRenderingContext2D | null = null;
+  // Measurements by font + text: moving or hovering only changes x / y, so nothing is measured again
+  const measureCache = new Map<string, TextMeasure>();
+
+  function measure(t: TextAnnotation): TextMeasure | null {
+    const key = `${textFont(t, annotationScale)}\n${t.text}`;
+    const hit = measureCache.get(key);
+    if (hit) return hit;
+    measureCtx ??= document.createElement("canvas").getContext("2d");
+    if (!measureCtx) return null;
+    const m = measureTextLines(measureCtx, t, annotationScale);
+    if (measureCache.size > 200) measureCache.clear();
+    measureCache.set(key, m);
+    return m;
+  }
+
+  /** The rounded background box (CYBERNEURA-DEV-1481), or null when off / not measurable */
+  function backgroundBox(t: TextAnnotation): TextBackgroundBox | null {
+    if (!t.background || !t.text) return null;
+    const m = measure(t);
+    return m ? textBackgroundBox(textLayout(t, annotationScale), m) : null;
+  }
+
+  function unionBox(a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) {
+    const x = Math.min(a.x, b.x);
+    const y = Math.min(a.y, b.y);
+    return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+  }
+
   function focusOnMount(node: HTMLElement) {
     setTimeout(() => node.focus(), 100);
   }
@@ -341,6 +386,11 @@
     <filter id="text-shadow" x="-20%" y="-20%" width="140%" height="140%">
       <feDropShadow dx={annotationScale} dy={annotationScale} stdDeviation={1.5 * annotationScale} flood-opacity="0.6" />
     </filter>
+    <!-- Shadow of the background box: the same numbers as renderComposite (blur 4 = stdDeviation 2, offset 2) -->
+    <!-- Wide region: a one-letter label's box is barely larger than the blur + offset -->
+    <filter id="text-bg-shadow" x="-100%" y="-100%" width="300%" height="300%">
+      <feDropShadow dx={2 * annotationScale} dy={2 * annotationScale} stdDeviation={2 * annotationScale} flood-opacity="0.5" />
+    </filter>
   </defs>
 
   {#each allTexts as t (t.id)}
@@ -352,6 +402,8 @@
     {@const lineHeight = fontSize * LINE_HEIGHT_RATIO}
     {@const fontWeight = t.bold ? "900" : "normal"}
     {@const fontStyle = t.italic ? "italic" : "normal"}
+    {@const bgBox = isEditing ? null : backgroundBox(t)}
+    {@const selBox = bgBox ? unionBox(bbox, bgBox) : bbox}
 
     {#if isEditing}
       <foreignObject
@@ -371,7 +423,26 @@
       </foreignObject>
     {:else}
       {#if t.text}
-        {#if t.dropShadow && t.whiteStroke}
+        {#if bgBox}
+          <!-- Background box (CYBERNEURA-DEV-1481): shadow on the box, no white border -->
+          <rect
+            x={bgBox.x} y={bgBox.y} width={bgBox.width} height={bgBox.height}
+            rx={bgBox.radius} ry={bgBox.radius}
+            fill={t.backgroundColor}
+            filter={t.dropShadow ? "url(#text-bg-shadow)" : undefined}
+          />
+          {@const layout = textLayout(t, annotationScale)}
+          {#each layout.lines as line, i}
+            <text
+              x={layout.textX} y={layout.baselines[i]}
+              font-size={fontSize}
+              font-family={TEXT_FONT_FAMILY}
+              font-weight={fontWeight}
+              font-style={fontStyle}
+              fill={t.color}
+            >{line}</text>
+          {/each}
+        {:else if t.dropShadow && t.whiteStroke}
           <!-- 白枠のみに影を適用 -->
           <g filter="url(#text-shadow)">
             {#each t.text.split("\n") as line, i}
@@ -421,7 +492,7 @@
 
       {#if isSelected}
         <rect
-          x={bbox.x} y={bbox.y} width={bbox.width} height={bbox.height}
+          x={selBox.x} y={selBox.y} width={selBox.width} height={selBox.height}
           fill="none" stroke="#0066cc" stroke-width={2 / scale} stroke-dasharray="{4 / scale} {2 / scale}"
         />
       {/if}
