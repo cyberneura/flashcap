@@ -2,6 +2,7 @@
 #![allow(unexpected_cfgs)]
 
 mod about;
+mod pin;
 mod auto_copy;
 mod cli_install;
 mod config;
@@ -707,6 +708,9 @@ async fn take_screenshot_interactive(
     app: tauri::AppHandle,
 ) -> Result<ScreenshotResult, String> {
     let _capturing = CaptureInProgress::start();
+    // Pinned images must not end up in the capture (CYBERNEURA-DEV-1483)
+    let pins_hidden = pin::PinsHidden::start(&app);
+    pins_hidden.settle().await;
     let file_path = get_screenshot_path(&app)?;
 
     capture_screen_to(&app, &file_path, None).await?;
@@ -860,6 +864,9 @@ async fn take_screenshot_timer(
     app: tauri::AppHandle,
 ) -> Result<ScreenshotResult, String> {
     let _capturing = CaptureInProgress::start();
+    // Pinned images must not end up in the capture (CYBERNEURA-DEV-1483)
+    let pins_hidden = pin::PinsHidden::start(&app);
+    pins_hidden.settle().await;
     let file_path = get_screenshot_path(&app)?;
 
     capture_screen_to(&app, &file_path, Some(get_timer_delay())).await?;
@@ -1637,6 +1644,7 @@ pub fn run() {
         .manage(video::RecordingState::default())
         .manage(FrontendHandshake::default())
         .manage(OpenedImages::default())
+        .manage(pin::PinStore::default())
         .manage(region_capture::RegionCaptureState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -1714,7 +1722,7 @@ pub fn run() {
                     // macOS のアプリメニューにしか無い (set_app_menu)
                     #[cfg(target_os = "macos")]
                     install_cli(app.clone());
-                } else {
+                } else if !pin::handle_menu_event(app, event.id().as_ref()) {
                     menu_bar::handle_menu_event(app, event.id().as_ref());
                 }
             });
@@ -1840,8 +1848,17 @@ pub fn run() {
                     let _ = window.hide();
                 }
             }
+            // A closed pin window's image is no longer needed. When the main window itself is destroyed (closed
+            // without the menu bar icon), close the pins too: they would keep the app running with no editor
+            if let tauri::WindowEvent::Destroyed = event {
+                if window.label() == "main" {
+                    pin::close_all(window.app_handle());
+                } else {
+                    pin::forget(window.app_handle(), window.label());
+                }
+            }
         })
-        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update_check::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, share_image::make_share_image, projects::load_image_project])
+        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update_check::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -2798,6 +2815,7 @@ mod app_command_acl_tests {
             include_str!("../capabilities/about.json"),
             include_str!("../capabilities/region-selector.json"),
             include_str!("../capabilities/capture-region.json"),
+            include_str!("../capabilities/pin.json"),
         ];
         let mut access = Vec::new();
         for json in capabilities {
@@ -2864,7 +2882,7 @@ mod app_command_acl_tests {
         }
 
         let access = expected_access();
-        assert_eq!(access.len(), 6, "{access:?}");
+        assert_eq!(access.len(), 7, "{access:?}");
         let commands = manifest_commands();
         for (label, expected) in &access {
             for command in &commands {

@@ -50,6 +50,12 @@ const APP_COMMANDS: &[&str] = &[
     "saved_image_thumbnail",
     "make_share_image",
     "load_image_project",
+    "open_pin_window",
+    "pin_image",
+    "pin_start_drag",
+    "pin_zoom",
+    "pin_close",
+    "pin_show_menu",
 ];
 
 fn main() {

@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "pin",
+  "description": "Pinned image windows (Pin to Screen). Only the pin_* commands, which act on the calling window and its own image (src-tauri/src/pin.rs), plus listening for the opacity chosen in the menu. No core:default, no core:window:* or clipboard permissions (those take a target window / a file path), no config or shell commands",
+  "windows": ["pin-*"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "allow-pin-image",
+    "allow-pin-start-drag",
+    "allow-pin-zoom",
+    "allow-pin-close",
+    "allow-pin-show-menu"
+  ]
+}

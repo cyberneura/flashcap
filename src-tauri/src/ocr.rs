@@ -287,6 +287,9 @@ async fn screencapture_and_ocr(app: &tauri::AppHandle) -> Result<String, String>
     // 認識の間も数える: 呼び出し元 (ツールバーの ocrCaptureRegion() / メニューの OCR) は
     // 終わった後にメインウインドウを戻すので、その間に始まった撮影や範囲選択に写り込む
     let _capturing = crate::CaptureInProgress::start();
+    // Pinned images are hidden only while selecting (not during the OCR afterwards) (CYBERNEURA-DEV-1483)
+    let pins_hidden = crate::pin::PinsHidden::start(app);
+    pins_hidden.settle().await;
 
     let status = tokio::process::Command::new("screencapture")
         .arg("-i")
@@ -297,6 +300,7 @@ async fn screencapture_and_ocr(app: &tauri::AppHandle) -> Result<String, String>
         .status()
         .await
         .map_err(|e| format!("Failed to run screencapture: {}", e))?;
+    drop(pins_hidden);
 
     if !status.success() {
         return Err("Screenshot was cancelled".to_string());

@@ -63,6 +63,7 @@
     onToggleStepTool,
     onCopyPath,
     onCopyImage,
+    onPinToScreen,
     onOpenFolder,
     onCapture,
     onCaptureVideo,
@@ -134,6 +135,7 @@
     onToggleStepTool: () => void;
     onCopyPath: () => void;
     onCopyImage: () => void;
+    onPinToScreen: () => void;
     onOpenFolder: () => void;
     ocrSuccessButton: "full" | "region" | "capture" | null;
     ocrSelectionActive: boolean;
@@ -898,6 +900,14 @@
       {:else}
         <i class="bi bi-clipboard"></i>
       {/if}
+    </button>
+    <button
+      class="tool-btn"
+      onclick={onPinToScreen}
+      aria-label="Pin to screen"
+      data-tooltip="Pin to screen: keep this image on top of all windows ({shortcutLabel('P', { shift: true })})"
+    >
+      <i class="bi bi-pin-angle"></i>
     </button>
   {/if}
 
