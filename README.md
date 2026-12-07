@@ -135,6 +135,11 @@ fails, install them with `xcode-select --install`.
 - Optional menu bar icon (Preferences) to capture, record, and copy text on screen without opening the window
 - **New Image from Clipboard** (File menu, ⌘N, and the menu bar icon): saves the current image with its annotations and opens the image on the clipboard, just like launching Flashcap afresh and pasting
 - Drag & drop to external apps (e.g. Slack)
+- **Pin to Screen** (toolbar pin button, ⌘⇧P / Ctrl+Shift+P): opens the annotated image in a small frameless window that
+  stays on top of all windows. Drag it to move, scroll or drag an edge to resize, double-click or Esc to close; right-click to
+  copy the image, change the opacity (100 / 70 / 40%) or close. Pin as many as you like; a pin does not change with later edits.
+  Pins are hidden while Flashcap takes a screenshot so they do not show up in it (they do show up in screen recordings).
+  On macOS a pin floats over normal windows, not over apps in their own full-screen Space
 - Saved-images sidebar (toggle at the left end of the toolbar): thumbnails of the save folder,
   newest first. Click one to save the current image and open it; drag one to another app like a
   file from Finder
@@ -152,7 +157,7 @@ fails, install them with `xcode-select --install`.
   lower right and is selected), or Option+drag (Alt+drag on Windows) an annotation to drag out a
   copy. A copied step marker gets the next number. One undo step either way
 - Keyboard shortcuts (ESC to quit, Delete to remove selected annotation, ⌘Z to undo, ⌘⇧Z to redo,
-  ⌘V to paste an image, ⌘C / ⌘⇧C to copy the file path / image, ⌘S to save, ⌘D to duplicate the selected annotation; Ctrl instead of ⌘ on
+  ⌘V to paste an image, ⌘C / ⌘⇧C to copy the file path / image, ⌘S to save, ⌘D to duplicate the selected annotation, ⌘⇧P to pin the image to the screen; Ctrl instead of ⌘ on
   Windows, where Ctrl+Y also redoes)
 - Single-key tool shortcuts while an image is open: `A` arrow, `L` line, `P` pen, `R` rectangle, `E` ellipse,
   `H` highlighter, `S` spotlight, `N` step marker, `Z` magnifier, `T` text, `M` mask, `C` crop (press again to leave the tool;

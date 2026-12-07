@@ -10,7 +10,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 
 The same operations are also listed in `j-menu.yaml` (pick them with `j`).
@@ -423,6 +423,7 @@ images = saved images, image = this image).
 | Crop / snap | `bi-crop` / `bi-magnet` | |
 | Open save location | `bi-folder2-open` | |
 | Drag to hand over | `bi-box-arrow-up` | Share (the same arrow as macOS sharing) |
+| Pin to screen | `bi-pin-angle` | Keep this image on top of all windows (right after copy image) |
 | Copy path / copy image | `bi-link-45deg` / `bi-clipboard` | Path (reference) / image to the clipboard (`bi-image` is not used because its picture is easily confused with "this image". CYBERNEURA-DEV-1309) |
 | OCR: whole image / select an area / capture the screen | `bi-body-text` / `bi-textarea-t` / `bi-bounding-box` | Text / an area within the image / an area on screen |
 | Timer capture / capture / record | `bi-stopwatch` / `bi-camera` / `bi-record-circle` | |
@@ -926,6 +927,37 @@ Not available on Windows.
 - `/Applications/Flashcap.app/Contents/MacOS/flashcap --capture`, as registered in launchers, is not a symlink,
   so it does not take this path and works as before.
 
+## Pin to Screen (src-tauri/src/pin.rs + src/routes/pin/+page.svelte, CYBERNEURA-DEV-1483)
+
+Toolbar `bi-pin-angle` (right after copy image) or ⌘⇧P / Ctrl+Shift+P (JS keydown in `+page.svelte`; there is no native menu item).
+`pinToScreen()` renders the composite (`renderComposite`, annotations burned in; text being typed is committed first; a capture / paste that
+replaces the image meanwhile cancels it via `imageGeneration`) and calls `open_pin_window` with the PNG, the image size and `annotationScale`.
+
+- **Rust keeps the image** (`PinStore`, keyed by window label) and opens a frameless, always-on-top, transparent, taskbar-less `pin-<n>` window
+  (`/pin`). `open_pin_window` is **async** (creating a webview window from a sync command can deadlock on Windows). Size: the image's logical size
+  (`fit_size`: px / scale), at most 60% of the main window's monitor, at least 80 px on the short side but never past the limit; later pins cascade 24 px.
+  The image is dropped on the window's `Destroyed` (`pin::forget`). Pins never follow later edits.
+- **Every pin command acts on the calling window only**: `pin_image` (its own image), `pin_start_drag`, `pin_zoom` (one wheel step, `wheel_size`
+  keeps the image's aspect), `pin_close`, `pin_show_menu`. **`pin.json` has no `core:window:*` and no clipboard permission** — those commands take the
+  target window label / a file path as an argument, so a pin page could close or resize the main window or put any readable image file on the
+  clipboard. Only `core:event:allow-listen` / `allow-unlisten` (for the opacity event) besides the pin commands. `open_pin_window` is allowed only in `default.json` (main).
+- **The menu is native** (`pin_show_menu` → `popup_menu`; an HTML menu was clipped inside a small pin): Copy Image (the pin's own image, decoded off the main
+  thread), Opacity 100 / 70 / 40% (check marks from `PinEntry.opacity`; the page gets `pin-opacity` and sets the image's CSS opacity — the window is
+  transparent, `macOSPrivateApi` is already on, and the page clears app.css's dark html / body background), Close. Ids are `pin:<action>:<label>`,
+  routed from `app.on_menu_event` to `pin::handle_menu_event` before `menu_bar`.
+- **The pin page**: the window drag starts after the pointer moves `PIN_DRAG_SLOP` px (starting it on press gives the mouse to the OS and the second click
+  of the double-click-to-close is lost); wheel = `pin_zoom`; Esc / double-click = close. There is no resize grip: `startResizeDragging` is not supported
+  by tao on macOS; the OS edges of the resizable frameless window are used instead.
+- **Hidden during captures**: `PinsHidden` (held like `CaptureInProgress`) hides the visible pins in `take_screenshot_interactive` / `take_screenshot_timer`
+  for the whole capture and in `screencapture_and_ocr` only while selecting (not during recognition), waits 120 ms (`settle`) when it hid any, and shows
+  them again when the last running capture ends. A pin opened during a capture starts hidden and is shown with the others. **Window calls are never made
+  while holding the store's lock** (the main thread can be waiting for it in `forget` when a pin closes at the same moment). Recordings (`video.rs`) do not hide pins.
+- **When the main window is destroyed** (closed without the menu bar icon), `pin::close_all` closes the pins, so the app quits as before instead of being kept
+  alive by pins with no way back to the editor.
+- macOS full-screen Spaces: a pin floats over normal windows only (the same limit as the recording frame in `video.rs`). README says so.
+- Tests: `pin::tests` (labels, sizing, wheel, menu ids), `tests/pin.test.mts` (drag slop, opacity), and the ACL checks (`expected_access` includes `pin.json`;
+  `WINDOW_PAGES` has `pin-*`).
+
 ## Command ACL (src-tauri/build.rs + src-tauri/capabilities/)
 
 The app's own commands (`generate_handler!`) can also only be called if allowed by the per-window capability
@@ -941,7 +973,7 @@ with `config_set` + `run_shell_command`).
   Release builds do not show why a call was denied, so this is easy to miss.
 - Mapping of windows, pages and capabilities: `main` → `default.json`, `preferences` → `preferences.json`,
   `licenses` → `licenses.json`, `about` → `about.json`, `region-selector-*` (recording area selection) → `region-selector.json`,
-  `capture-region-*` (Windows capture area selection) → `capture-region.json`.
+  `capture-region-*` (Windows capture area selection) → `capture-region.json`, `pin-*` (Pin to Screen) → `pin.json`.
   **Do not allow commands that are not used** (do not hand config rewriting or shell execution to a transparent overlay).
   **Do not put several windows in one capability** — the permissions become their union and are granted to all of the windows
   (main and Preferences used to share one, and Preferences could reach `config_set` + `run_shell_command`).

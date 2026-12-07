@@ -25,6 +25,7 @@ const WINDOW_PAGES: Record<string, string> = {
   about: "src/routes/about/+page.svelte",
   "region-selector-*": "src/routes/region-select/+page.svelte",
   "capture-region-*": "src/routes/capture-region/+page.svelte",
+  "pin-*": "src/routes/pin/+page.svelte",
 };
 
 // コマンド名を変数で渡している invoke。ソースからは名前を読めないので、取りうる値を

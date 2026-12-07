@@ -37,6 +37,7 @@
     "allow-list-saved-images",
     "allow-saved-image-thumbnail",
     "allow-make-share-image",
-    "allow-load-image-project"
+    "allow-load-image-project",
+    "allow-open-pin-window"
   ]
 }

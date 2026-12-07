@@ -897,6 +897,10 @@
       } else if (isModKey(e) && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         copyImage();
+      } else if (isModKey(e) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "p") {
+        // ⌘⇧P / Ctrl+Shift+P: Pin to Screen (CYBERNEURA-DEV-1483)
+        e.preventDefault();
+        if (imageUrl != null && !videoMode && !isCapturing && !isRecording) void pinToScreen();
       } else if (isModKey(e) && e.key === "v") {
         const tag = (e.target as HTMLElement)?.tagName;
         const isEditable = (e.target as HTMLElement)?.isContentEditable;
@@ -2193,6 +2197,28 @@
     setTimeout(() => (copyImageSuccess = false), 3000);
   }
 
+  /**
+   * Pin to Screen (CYBERNEURA-DEV-1483): open the current composite (annotations burned in) in a frameless,
+   * always-on-top window (src-tauri/src/pin.rs). The pin keeps this picture; later edits do not change it.
+   * Text being typed is committed first so it is part of the picture
+   */
+  async function pinToScreen() {
+    if (!imageBase64 || !naturalWidth || !naturalHeight) return;
+    textOverlayRef?.deselect();
+    // Note the image now: if a capture / paste replaces it while the composite is drawn, do not pin a mix
+    const generation = imageGeneration;
+    const width = naturalWidth;
+    const height = naturalHeight;
+    const scale = annotationScale;
+    try {
+      const dataBase64 = hasAnnotations ? uint8ToBase64(await renderComposite()) : imageBase64;
+      if (imageGeneration !== generation) return;
+      await invoke("open_pin_window", { dataBase64, width, height, scale });
+    } catch (e) {
+      toast.error("Could not pin the image", { description: String(e), duration: 10000 });
+    }
+  }
+
   // 注釈をラスタライズして保存フォルダ(元ファイルパス)に書き出す
   async function saveImage() {
     if (!filePath || !imageBase64) return;
@@ -2730,6 +2756,7 @@
     {magnifierToolActive}
     {magnifierPanel}
     onToggleMagnifierTool={toggleMagnifierTool}
+    onPinToScreen={pinToScreen}
     onUpdateMagnifierSetting={updateMagnifierSetting}
     {cropToolActive}
     {cropRect}
