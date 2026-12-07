@@ -3,6 +3,8 @@
   import { exceedsDragSlop } from "./textHit";
 
   interface Props {
+    /** True while a new mask is being drawn (not yet in `masks`). The magnifier lenses go gray meanwhile (CYBERNEURA-DEV-1482) */
+    onDraftingChange?: (drafting: boolean) => void;
     masks: MaskRect[];
     settings: MaskSettings;
     toolActive: boolean;
@@ -16,7 +18,7 @@
     selectedId?: string | null;
   }
 
-  let { masks, settings, toolActive, interactive, scale, imageRevision, onMasksChange, onBeforeMutate, selectedId = $bindable(null) }: Props = $props();
+  let { onDraftingChange, masks, settings, toolActive, interactive, scale, imageRevision, onMasksChange, onBeforeMutate, selectedId = $bindable(null) }: Props = $props();
 
   let dragging = $state<"draw" | "move" | "resize" | "duplicate" | null>(null);
   /** Option / Alt+ドラッグで複製する元 (動き始めるまでは複製しない) */
@@ -280,6 +282,9 @@
   }
 
   let allMasks = $derived(drawingRect ? [...masks, drawingRect] : masks);
+  $effect(() => {
+    onDraftingChange?.(drawingRect !== null);
+  });
 
   /**
    * 画像の指定領域をピクセル化した data URL を返す。

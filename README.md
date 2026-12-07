@@ -110,6 +110,11 @@ fails, install them with `xcode-select --install`.
   edit it again
 - Step tool: numbered markers (1, 2, 3…) placed with a click for step-by-step instructions
   (color, size, white border, drop shadow). Deleting one renumbers the rest
+- Magnify tool (`Z`): drag over a small area to place an enlarged copy of it (1.5x / 2x / 3x) next to it,
+  as a rounded or round lens with an optional connector line. Drag the lens or the area's outline to move
+  them, the round handles to resize (the lens handle changes the zoom). The lens shows the image with the
+  masks applied, so anything you hid stays hidden in it. Frame color, thickness, white border and shadow
+  follow the rectangle tool's settings
 - Mask tool (mosaic, blur, fill) with resize/move handles
 - Redact sensitive text (macOS only): one click runs OCR and places masks over lines that
   contain an email address, an IPv4 address, an API key / token (`sk-`, `ghp_`, `xoxb-`,
@@ -139,7 +144,7 @@ fails, install them with `xcode-select --install`.
   the image is changed by another app or removed, and 30 days after the last save
 - Screen recording (macOS only)
 - Configurable save location (tmp / OS default / custom folder)
-- Restyle placed annotations: select an arrow, pen line, shape, highlighter, text, step marker or mask and
+- Restyle placed annotations: select an arrow, pen line, shape, highlighter, text, step marker, magnifier or mask and
   change its color, thickness, white border, shadow (text: size, bold, italic; mask: mode, fill
   color) from the toolbar. The change applies to that annotation only (one undo step; dragging
   the color picker counts as one) and does not change the settings for the next annotation
@@ -150,7 +155,7 @@ fails, install them with `xcode-select --install`.
   ⌘V to paste an image, ⌘C / ⌘⇧C to copy the file path / image, ⌘S to save, ⌘D to duplicate the selected annotation; Ctrl instead of ⌘ on
   Windows, where Ctrl+Y also redoes)
 - Single-key tool shortcuts while an image is open: `A` arrow, `L` line, `P` pen, `R` rectangle, `E` ellipse,
-  `H` highlighter, `S` spotlight, `N` step marker, `T` text, `M` mask, `C` crop (press again to leave the tool;
+  `H` highlighter, `S` spotlight, `N` step marker, `Z` magnifier, `T` text, `M` mask, `C` crop (press again to leave the tool;
   ignored while typing in a text annotation or any other field)
 - Shell commands (macOS only): register commands in Preferences and run them on the open image
   from the toolbar. The image path is passed as `$IMAGE_PATH` (write `"${IMAGE_PATH}"` with the

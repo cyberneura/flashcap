@@ -11,6 +11,7 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import ArrowOverlay from "$lib/ArrowOverlay.svelte";
   import StrokeOverlay from "$lib/StrokeOverlay.svelte";
+  import MagnifierOverlay from "$lib/MagnifierOverlay.svelte";
   import MaskOverlay from "$lib/MaskOverlay.svelte";
   import ShapeOverlay from "$lib/ShapeOverlay.svelte";
   import HighlightLayer from "$lib/HighlightLayer.svelte";
@@ -31,6 +32,16 @@
   import { toolForKey, type ShortcutTool } from "$lib/toolShortcuts";
   import { DUPLICATE_OFFSET, isDuplicateKey, offsetArrowCopy, offsetCopy, stepsWithDuplicate } from "$lib/duplicate";
   import { offsetStrokeCopy, strokePath } from "$lib/stroke";
+  import {
+    DEFAULT_MAGNIFIER_SETTINGS,
+    connectorSegment,
+    framePath,
+    lensRect,
+    offsetMagnifierCopy,
+    parseMagnifierShape,
+    parseMagnifierZoom,
+    sourceRect,
+  } from "$lib/magnify";
   import { DEFAULT_TEXT_BACKGROUND_COLOR, measureTextLines, parseTextBackgroundColor, roundedRectPath, textBackgroundBox, textFont, textLayout } from "$lib/textBox";
   import {
     DEFAULT_HIGHLIGHT_COLOR,
@@ -78,6 +89,7 @@
   let shapeOverlayRef = $state<ReturnType<typeof ShapeOverlay> | null>(null);
   let textOverlayRef = $state<ReturnType<typeof TextOverlay> | null>(null);
   let stepOverlayRef = $state<ReturnType<typeof StepOverlay> | null>(null);
+  let magnifierOverlayRef = $state<ReturnType<typeof MagnifierOverlay> | null>(null);
   import { DEFAULT_ARROW_HEAD, hasArrowHead, parseArrowHead } from "$lib/arrowShape";
   import {
     EDITABLE_REOPEN_KEY,
@@ -87,7 +99,7 @@
     type ProjectInput,
     type RestoredProject,
   } from "$lib/editableProject";
-  import type { Arrow, ArrowHead, ArrowSettings, AutoCopyMode, Stroke, CropRect, MaskRect, MaskSettings, Shape, ShapeSettings, ShapeType, Step, StepSettings, TextAnnotation, TextSettings } from "$lib/types";
+  import type { Arrow, ArrowHead, ArrowSettings, AutoCopyMode, Magnifier, MagnifierSettings, Stroke, CropRect, MaskRect, MaskSettings, Shape, ShapeSettings, ShapeType, Step, StepSettings, TextAnnotation, TextSettings } from "$lib/types";
 
   interface ScreenshotResult {
     width: number;
@@ -285,6 +297,13 @@
     dropShadow: true,
   });
 
+  // Magnifier tool state (CYBERNEURA-DEV-1482). The frame's color / thickness / white border / shadow are the
+  // rectangle tool's settings (shapeSettings); zoom / lens shape / connector are its own
+  let magnifierToolActive = $state(false);
+  let magnifiers = $state<Magnifier[]>([]);
+  const MAGNIFIER_SETTINGS_KEY = "magnifier_settings";
+  let magnifierSettings = $state<MagnifierSettings>({ ...DEFAULT_MAGNIFIER_SETTINGS });
+
   // Crop tool state
   const CROP_SNAP_KEY = "crop_snap";
 
@@ -303,7 +322,7 @@
   let imageGeneration = 0;
   $effect(() => {
     void imageBase64;
-    JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps]);
+    JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps, magnifiers]);
     // 書き出す絵に効く設定 (renderComposite が読むもの)。Preferences から変えられる
     void maskSettings.blurRadius;
     void maskSettings.mosaicBlockSize;
@@ -334,6 +353,7 @@
     shapes: Shape[];
     texts: TextAnnotation[];
     steps: Step[];
+    magnifiers: Magnifier[];
     // トリミングを巻き戻せるように土台画像もスナップショットに含める。
     // 画像データを複製せず同じ base64 文字列を保持するだけなので、
     // 注釈編集のたびに画像がコピーされるわけではない
@@ -353,6 +373,7 @@
       shapes: structuredClone($state.snapshot(shapes)),
       texts: structuredClone($state.snapshot(textAnnotations)),
       steps: structuredClone($state.snapshot(steps)),
+      magnifiers: structuredClone($state.snapshot(magnifiers)),
       image: imageBase64,
       width: naturalWidth,
       height: naturalHeight,
@@ -378,8 +399,9 @@
   let textSelectedId = $state<string | null>(null);
   let textEditingId = $state<string | null>(null);
   let stepSelectedId = $state<string | null>(null);
+  let magnifierSelectedId = $state<string | null>(null);
 
-  type SelectionKind = "arrow" | "stroke" | "shape" | "mask" | "text" | "step";
+  type SelectionKind = "arrow" | "stroke" | "shape" | "mask" | "text" | "step" | "magnifier";
 
   /** `keep` 以外のオーバーレイの選択を外す (Delete やツールバーの変更が 2 つに効かないように) */
   function deselectOthers(keep: SelectionKind) {
@@ -389,6 +411,7 @@
     if (keep !== "shape") shapeOverlayRef?.deselect();
     if (keep !== "text" && textSelectedId) textOverlayRef?.deselect();
     if (keep !== "step") stepOverlayRef?.deselect();
+    if (keep !== "magnifier") magnifierOverlayRef?.deselect();
   }
   $effect(() => { if (arrowSelectedId) untrack(() => deselectOthers("arrow")); });
   $effect(() => { if (strokeSelectedId) untrack(() => deselectOthers("stroke")); });
@@ -396,6 +419,7 @@
   $effect(() => { if (shapeSelectedId) untrack(() => deselectOthers("shape")); });
   $effect(() => { if (textSelectedId) untrack(() => deselectOthers("text")); });
   $effect(() => { if (stepSelectedId) untrack(() => deselectOthers("step")); });
+  $effect(() => { if (magnifierSelectedId) untrack(() => deselectOthers("magnifier")); });
 
   let selectedArrow = $derived(arrows.find((a) => a.id === arrowSelectedId) ?? null);
   let selectedStroke = $derived(strokes.find((st) => st.id === strokeSelectedId) ?? null);
@@ -406,8 +430,9 @@
     textEditingId ? null : (textAnnotations.find((t) => t.id === textSelectedId) ?? null),
   );
   let selectedStep = $derived(steps.find((st) => st.id === stepSelectedId) ?? null);
+  let selectedMagnifier = $derived(magnifiers.find((m) => m.id === magnifierSelectedId) ?? null);
   let selectionKind = $derived<SelectionKind | null>(
-    selectedArrow ? "arrow" : selectedStroke ? "stroke" : selectedShape ? "shape" : selectedMask ? "mask" : selectedText ? "text" : selectedStep ? "step" : null,
+    selectedArrow ? "arrow" : selectedStroke ? "stroke" : selectedShape ? "shape" : selectedMask ? "mask" : selectedText ? "text" : selectedStep ? "step" : selectedMagnifier ? "magnifier" : null,
   );
 
   // ツールバーに出す値。選択中の注釈があればその値、無ければ設定
@@ -506,6 +531,10 @@
       pushUndo();
       steps = stepsWithDuplicate(steps, selectedStep, d, d, id);
       stepSelectedId = id;
+    } else if (selectedMagnifier) {
+      pushUndo();
+      magnifiers = [...magnifiers, offsetMagnifierCopy(selectedMagnifier, d, d, id)];
+      magnifierSelectedId = id;
     }
   }
 
@@ -558,6 +587,7 @@
     shapes = entry.shapes;
     textAnnotations = entry.texts;
     steps = entry.steps;
+    magnifiers = entry.magnifiers;
     if (entry.image !== imageBase64) {
       imageBase64 = entry.image;
       imageUrl = entry.image ? `data:image/png;base64,${entry.image}` : null;
@@ -579,7 +609,7 @@
    * 土台画像は含めない (画像が変わるのはトリミングだけで、必ず pushUndo を通る)
    */
   function annotationSignature(): string {
-    return JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps]);
+    return JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps, magnifiers]);
   }
 
   function undo() {
@@ -612,12 +642,12 @@
 
   let noToolActive = $derived(
     !arrowToolActive && !penToolActive && !maskToolActive && !shapeToolActive && !textToolActive &&
-    !stepToolActive && !ocrSelectionActive && !cropToolActive
+    !stepToolActive && !magnifierToolActive && !ocrSelectionActive && !cropToolActive
   );
 
   let hasAnnotations = $derived(
     arrows.length > 0 || strokes.length > 0 || masks.length > 0 || shapes.length > 0 || textAnnotations.length > 0 ||
-    steps.length > 0
+    steps.length > 0 || magnifiers.length > 0
   );
 
   // メモリ上の画像がファイルと食い違っている可能性がある状態
@@ -973,11 +1003,17 @@
       stepSettings.whiteStroke = pick(step, "whiteStroke", stepSettings.whiteStroke);
       stepSettings.dropShadow = pick(step, "dropShadow", stepSettings.dropShadow);
     }
+    const magnifier = config[MAGNIFIER_SETTINGS_KEY];
+    if (isRecord(magnifier)) {
+      if ("zoom" in magnifier) magnifierSettings.zoom = parseMagnifierZoom(magnifier.zoom);
+      if ("shape" in magnifier) magnifierSettings.shape = parseMagnifierShape(magnifier.shape);
+      magnifierSettings.connector = pick(magnifier, "connector", magnifierSettings.connector);
+    }
     cropSnapEnabled = pick(config, CROP_SNAP_KEY, cropSnapEnabled);
     sidebarVisible = pick(config, THUMBNAIL_SIDEBAR_KEY, sidebarVisible);
     sidebarPersisted = sidebarVisible;
 
-    for (const key of [ARROW_SETTINGS_KEY, MASK_SETTINGS_KEY, SHAPE_SETTINGS_KEY, TEXT_SETTINGS_KEY, STEP_SETTINGS_KEY, CROP_SNAP_KEY, THUMBNAIL_SIDEBAR_KEY]) {
+    for (const key of [ARROW_SETTINGS_KEY, MASK_SETTINGS_KEY, SHAPE_SETTINGS_KEY, TEXT_SETTINGS_KEY, STEP_SETTINGS_KEY, MAGNIFIER_SETTINGS_KEY, CROP_SNAP_KEY, THUMBNAIL_SIDEBAR_KEY]) {
       rememberConfig(key, config[key]);
     }
   }
@@ -1011,6 +1047,12 @@
     const { color, size, whiteStroke, dropShadow } = stepSettings;
     if (!configLoaded) return;
     setConfigDebounced(STEP_SETTINGS_KEY, { color, size, whiteStroke, dropShadow });
+  });
+
+  $effect(() => {
+    const { zoom, shape, connector } = magnifierSettings;
+    if (!configLoaded) return;
+    setConfigDebounced(MAGNIFIER_SETTINGS_KEY, { zoom, shape, connector });
   });
 
   $effect(() => {
@@ -1074,6 +1116,42 @@
     restyle("step", sel, { [key]: value } as Partial<Step>, (u) => (steps = steps.map((st) => (st.id === u.id ? u : st))), continuous);
   }
 
+  // Magnifier settings. A selected magnifier is restyled (one Undo step); otherwise the settings change.
+  // Color / thickness / white border / shadow are the rectangle tool's settings when nothing is selected
+  type MagnifierPanel = MagnifierSettings & Pick<ShapeSettings, "color" | "thickness" | "whiteStroke" | "dropShadow">;
+  let magnifierPanel = $derived<MagnifierPanel>(
+    selectedMagnifier
+      ? {
+          zoom: selectedMagnifier.zoom,
+          shape: selectedMagnifier.shape,
+          connector: selectedMagnifier.connector,
+          color: selectedMagnifier.color,
+          thickness: selectedMagnifier.thickness,
+          whiteStroke: selectedMagnifier.whiteStroke,
+          dropShadow: selectedMagnifier.dropShadow,
+        }
+      : {
+          ...magnifierSettings,
+          color: shapeSettings.color,
+          thickness: shapeSettings.thickness,
+          whiteStroke: shapeSettings.whiteStroke,
+          dropShadow: shapeSettings.dropShadow,
+        },
+  );
+
+  function updateMagnifierSetting<K extends keyof MagnifierPanel>(key: K, value: MagnifierPanel[K], continuous = false) {
+    const sel = selectedMagnifier;
+    if (sel) {
+      restyle("magnifier", sel, { [key]: value } as Partial<Magnifier>, (u) => (magnifiers = magnifiers.map((m) => (m.id === u.id ? u : m))), continuous);
+      return;
+    }
+    if (key === "zoom" || key === "shape" || key === "connector") {
+      (magnifierSettings as unknown as Record<string, unknown>)[key] = value;
+    } else {
+      (shapeSettings as unknown as Record<string, unknown>)[key] = value;
+    }
+  }
+
   // ScreenshotResult を画面に反映し、注釈・履歴・寸法キャッシュをリセットする
   // `restored`: the editable project of a reopened image (CYBERNEURA-DEV-1403). The base image and the
   // annotations come from it instead of the flat file
@@ -1095,12 +1173,14 @@
     filePath = result.file_path;
     // A line being drawn on the previous image must not be committed onto this one on mouseup
     strokeOverlayRef?.cancelGesture();
+    magnifierOverlayRef?.cancelGesture();
     arrows = restored ? restored.annotations.arrows : [];
     strokes = restored ? restored.annotations.strokes : [];
     masks = restored ? restored.annotations.masks : [];
     shapes = restored ? restored.annotations.shapes : [];
     textAnnotations = restored ? restored.annotations.texts : [];
     steps = restored ? restored.annotations.steps : [];
+    magnifiers = restored ? restored.annotations.magnifiers : [];
     clearEditHistory(editHistory);
     naturalWidth = 0;
     naturalHeight = 0;
@@ -1178,6 +1258,7 @@
       shapes: $state.snapshot(shapes),
       texts: $state.snapshot(textAnnotations),
       steps: $state.snapshot(steps),
+      magnifiers: $state.snapshot(magnifiers),
     });
   }
 
@@ -1382,6 +1463,7 @@
       shapes = [];
       textAnnotations = [];
       steps = [];
+      magnifiers = [];
       clearEditHistory(editHistory);
       deactivateAllTools();
       imageGeneration++;
@@ -1483,6 +1565,113 @@
     }
   }
 
+  /**
+   * Masks burned into a canvas that already holds the base image. Shared by the export and the magnifier's
+   * masked base (`buildMaskedBase`), so the lens shows exactly what the exported masks show
+   */
+  function applyMasks(ctx: CanvasRenderingContext2D, masks: MaskRect[]) {
+    for (const mask of masks) {
+      // Clamp to the canvas: getImageData returns transparent black outside it, so a blur / mosaic over the
+      // edge would burn semi-transparent pixels in and let the original show through the mask
+      const x0 = Math.max(0, Math.round(mask.x));
+      const y0 = Math.max(0, Math.round(mask.y));
+      const x1 = Math.min(ctx.canvas.width, Math.round(mask.x) + Math.round(mask.width));
+      const y1 = Math.min(ctx.canvas.height, Math.round(mask.y) + Math.round(mask.height));
+      const mx = x0;
+      const my = y0;
+      const mw = x1 - x0;
+      const mh = y1 - y0;
+      if (mw <= 0 || mh <= 0) continue;
+
+      if (mask.mode === "fill") {
+        ctx.fillStyle = mask.color;
+        ctx.fillRect(mx, my, mw, mh);
+      } else if (mask.mode === "blur") {
+        // WebKit (Tauri WKWebView) は ctx.filter 非対応のため、
+        // box blur 3回適用で Gaussian blur を近似
+        const regionData = ctx.getImageData(mx, my, mw, mh);
+        boxBlur(regionData, maskSettings.blurRadius, 3);
+        ctx.putImageData(regionData, mx, my);
+      } else if (mask.mode === "mosaic") {
+        // Pixelate: scale down then scale up
+        const blockSize = maskSettings.mosaicBlockSize;
+        const regionData = ctx.getImageData(mx, my, mw, mh);
+        const small = document.createElement("canvas");
+        const sw = Math.max(1, Math.ceil(mw / blockSize));
+        const sh = Math.max(1, Math.ceil(mh / blockSize));
+        small.width = sw;
+        small.height = sh;
+        const sCtx = small.getContext("2d")!;
+        // Draw original at small size
+        const tmpCanvas = document.createElement("canvas");
+        tmpCanvas.width = mw;
+        tmpCanvas.height = mh;
+        const tmpCtx = tmpCanvas.getContext("2d")!;
+        tmpCtx.putImageData(regionData, 0, 0);
+        sCtx.drawImage(tmpCanvas, 0, 0, sw, sh);
+        // Scale back up with nearest-neighbor
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(small, 0, 0, sw, sh, mx, my, mw, mh);
+        ctx.imageSmoothingEnabled = true;
+      }
+    }
+  }
+
+  /**
+   * The base image with the masks applied (CYBERNEURA-DEV-1482): what a magnifier enlarges. Highlighters,
+   * spotlights and other annotations are not in it — the lens shows the image, not the annotations on it
+   */
+  function buildMaskedBase(img: HTMLImageElement): HTMLCanvasElement {
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0);
+    applyMasks(ctx, masks);
+    return canvas;
+  }
+
+  // What the magnifier lenses show on screen (CYBERNEURA-DEV-1482): the image itself when there are no masks,
+  // otherwise the masked base as a blob URL, rebuilt (debounced) when the image, the masks or the mask settings
+  // change. While it is being rebuilt the lenses are drawn gray — never the unmasked image
+  let magnifierImageHref = $state<string | null>(null);
+  let maskedBaseSeq = 0;
+  // A boolean, so moving a lens (a new magnifiers array) does not rebuild the masked base
+  let hasMagnifiers = $derived(magnifiers.length > 0);
+  // A mask being drawn is not in `masks` yet: the lenses are gray until it is committed
+  let maskDrafting = $state(false);
+
+  $effect(() => {
+    const url = imageUrl;
+    const needed = hasMagnifiers;
+    const drafting = maskDrafting;
+    const maskList = $state.snapshot(masks) as MaskRect[];
+    void maskSettings.blurRadius;
+    void maskSettings.mosaicBlockSize;
+    const seq = ++maskedBaseSeq;
+    untrack(() => {
+      magnifierImageHref = url && needed && !drafting && maskList.length === 0 ? url : null;
+    });
+    if (!url || !needed || drafting || maskList.length === 0) return;
+    const timer = setTimeout(() => {
+      const img = new Image();
+      img.onload = () => {
+        if (seq !== maskedBaseSeq) return;
+        // A data URL, not a blob: URL — the CSP's img-src allows data: only
+        buildMaskedBase(img).toBlob((blob) => {
+          if (seq !== maskedBaseSeq || !blob) return;
+          const reader = new FileReader();
+          reader.onload = () => {
+            if (seq === maskedBaseSeq && typeof reader.result === "string") magnifierImageHref = reader.result;
+          };
+          reader.readAsDataURL(blob);
+        }, "image/png");
+      };
+      img.src = url;
+    }, 150);
+    return () => clearTimeout(timer);
+  });
+
   // Render arrows onto a canvas and return PNG bytes
   function renderComposite(): Promise<Uint8Array> {
     return new Promise((resolve) => {
@@ -1576,45 +1765,7 @@
           ctx.shadowOffsetY = 0;
         }
 
-        for (const mask of masks) {
-          const mx = Math.round(mask.x);
-          const my = Math.round(mask.y);
-          const mw = Math.round(mask.width);
-          const mh = Math.round(mask.height);
-          if (mw <= 0 || mh <= 0) continue;
-
-          if (mask.mode === "fill") {
-            ctx.fillStyle = mask.color;
-            ctx.fillRect(mx, my, mw, mh);
-          } else if (mask.mode === "blur") {
-            // WebKit (Tauri WKWebView) は ctx.filter 非対応のため、
-            // box blur 3回適用で Gaussian blur を近似
-            const regionData = ctx.getImageData(mx, my, mw, mh);
-            boxBlur(regionData, maskSettings.blurRadius, 3);
-            ctx.putImageData(regionData, mx, my);
-          } else if (mask.mode === "mosaic") {
-            // Pixelate: scale down then scale up
-            const blockSize = maskSettings.mosaicBlockSize;
-            const regionData = ctx.getImageData(mx, my, mw, mh);
-            const small = document.createElement("canvas");
-            const sw = Math.max(1, Math.ceil(mw / blockSize));
-            const sh = Math.max(1, Math.ceil(mh / blockSize));
-            small.width = sw;
-            small.height = sh;
-            const sCtx = small.getContext("2d")!;
-            // Draw original at small size
-            const tmpCanvas = document.createElement("canvas");
-            tmpCanvas.width = mw;
-            tmpCanvas.height = mh;
-            const tmpCtx = tmpCanvas.getContext("2d")!;
-            tmpCtx.putImageData(regionData, 0, 0);
-            sCtx.drawImage(tmpCanvas, 0, 0, sw, sh);
-            // Scale back up with nearest-neighbor
-            ctx.imageSmoothingEnabled = false;
-            ctx.drawImage(small, 0, 0, sw, sh, mx, my, mw, mh);
-            ctx.imageSmoothingEnabled = true;
-          }
-        }
+        applyMasks(ctx, masks);
 
         // Shapes (rect / ellipse)。蛍光ペンとスポットライトは上で描いてある
         for (const shape of shapes) {
@@ -1863,6 +2014,66 @@
           }
         }
 
+        // Magnifiers (CYBERNEURA-DEV-1482): after the pen strokes and before the step badges — the same stacking
+        // as on screen (MagnifierOverlay sits between StrokeOverlay and StepOverlay). The lens enlarges the
+        // masked base (`buildMaskedBase`), so a mask's hidden pixels never show in it. drawImage(source → lens)
+        // is the same mapping as the SVG <image> transform (`lensImageTransform`). Retina images are enlarged
+        // from their own resolution
+        const maskedBase: CanvasImageSource | null =
+          magnifiers.length === 0 ? null : masks.length === 0 ? img : buildMaskedBase(img);
+        for (const m of magnifiers) {
+          if (!maskedBase) break;
+          const t = m.thickness * k;
+          const white = (m.thickness + 4) * k;
+          const src = sourceRect(m);
+          const lens = lensRect(m);
+          const strokeFrame = (r: typeof src, color: string, width: number) => {
+            ctx.beginPath();
+            framePath(ctx, m.shape, r, k);
+            ctx.strokeStyle = color;
+            ctx.lineWidth = width;
+            ctx.lineJoin = "round";
+            ctx.stroke();
+          };
+          const seg = m.connector ? connectorSegment(m) : null;
+          if (seg) {
+            const line = (color: string, width: number) => {
+              ctx.beginPath();
+              ctx.moveTo(seg.x1, seg.y1);
+              ctx.lineTo(seg.x2, seg.y2);
+              ctx.strokeStyle = color;
+              ctx.lineWidth = width;
+              ctx.lineCap = "round";
+              ctx.stroke();
+            };
+            if (m.whiteStroke) line("white", white);
+            line(m.color, t);
+          }
+          if (m.whiteStroke) strokeFrame(src, "white", white);
+          strokeFrame(src, m.color, t);
+          // The filled lens carries the shadow (same numbers as the screen's #magnifier-shadow)
+          ctx.save();
+          if (m.dropShadow) {
+            ctx.shadowColor = "rgba(0,0,0,0.5)";
+            ctx.shadowBlur = 4 * k;
+            ctx.shadowOffsetX = 2 * k;
+            ctx.shadowOffsetY = 2 * k;
+          }
+          ctx.beginPath();
+          framePath(ctx, m.shape, lens, k);
+          ctx.fillStyle = "white";
+          ctx.fill();
+          ctx.restore();
+          ctx.save();
+          ctx.beginPath();
+          framePath(ctx, m.shape, lens, k);
+          ctx.clip();
+          ctx.drawImage(maskedBase, m.sx, m.sy, m.sw, m.sh, lens.x, lens.y, lens.width, lens.height);
+          ctx.restore();
+          if (m.whiteStroke) strokeFrame(lens, "white", white);
+          strokeFrame(lens, m.color, t);
+        }
+
         // Step (numbered counter) badges: a filled circle (white rim when whiteStroke, shadow on
         // the outermost layer via the shared offscreen path) and the number centered in white.
         // Same geometry as StepOverlay.svelte (rim = 2px x k outside the circle)
@@ -2036,6 +2247,7 @@
     shapeToolActive = false;
     textToolActive = false;
     stepToolActive = false;
+    magnifierToolActive = false;
     ocrSelectionActive = false;
     cropToolActive = false;
     cropRect = null;
@@ -2045,6 +2257,7 @@
     shapeOverlayRef?.deselect();
     textOverlayRef?.deselect();
     stepOverlayRef?.deselect();
+    magnifierOverlayRef?.deselect();
   }
 
   // 縦横比を固定している時は、画像いっぱいではなくその比で取れる最大の枠を初期値にする
@@ -2173,6 +2386,7 @@
     shapes = shapes.map((s) => ({ ...s, x: s.x - cropX, y: s.y - cropY }));
     textAnnotations = textAnnotations.map((t) => ({ ...t, x: t.x - cropX, y: t.y - cropY }));
     steps = steps.map((s) => ({ ...s, x: s.x - cropX, y: s.y - cropY }));
+    magnifiers = magnifiers.map((m) => offsetMagnifierCopy(m, -cropX, -cropY, m.id));
     imageModified = true;
     cropToolActive = false;
     cropRect = null;
@@ -2230,6 +2444,7 @@
       case "highlight":
       case "spotlight": toggleShapeTool(tool); break;
       case "step": toggleStepTool(); break;
+      case "magnifier": toggleMagnifierTool(); break;
       case "text": toggleTextTool(); break;
       case "mask": toggleMaskTool(); break;
       case "crop": toggleCropTool(); break;
@@ -2246,6 +2461,12 @@
     const wasActive = stepToolActive;
     deactivateAllTools();
     stepToolActive = !wasActive;
+  }
+
+  function toggleMagnifierTool() {
+    const wasActive = magnifierToolActive;
+    deactivateAllTools();
+    magnifierToolActive = !wasActive;
   }
 
   async function ocrCopyAndNotify(text: string, button: "full" | "region" | "capture") {
@@ -2506,6 +2727,10 @@
     {shapeToolActive}
     {textToolActive}
     {stepToolActive}
+    {magnifierToolActive}
+    {magnifierPanel}
+    onToggleMagnifierTool={toggleMagnifierTool}
+    onUpdateMagnifierSetting={updateMagnifierSetting}
     {cropToolActive}
     {cropRect}
     {cropSnapEnabled}
@@ -2637,6 +2862,7 @@
           {imageRevision}
           onBeforeMutate={pushUndo}
           onMasksChange={(newMasks) => (masks = newMasks)}
+          onDraftingChange={(drafting) => (maskDrafting = drafting)}
         />
         <ShapeOverlay
           bind:this={shapeOverlayRef}
@@ -2690,6 +2916,23 @@
           onBeforeMutate={pushUndo}
           onStrokesChange={(newStrokes) => (strokes = newStrokes)}
         />
+        <!-- Magnifiers sit above the pen lines and below the steps, the same order renderComposite draws them -->
+        <MagnifierOverlay
+          bind:this={magnifierOverlayRef}
+          bind:selectedId={magnifierSelectedId}
+          {magnifiers}
+          settings={magnifierSettings}
+          frameSettings={shapeSettings}
+          toolActive={magnifierToolActive}
+          interactive={magnifierToolActive || (noToolActive && magnifiers.length > 0)}
+          scale={displayScale}
+          {annotationScale}
+          imageWidth={naturalWidth}
+          imageHeight={naturalHeight}
+          imageHref={magnifierImageHref}
+          onBeforeMutate={pushUndo}
+          onMagnifiersChange={(next) => (magnifiers = next)}
+        />
         <!-- Steps sit above the arrows in the preview, the same order renderComposite draws them
              (arrows first, step badges last), so the export matches what was composed -->
         <StepOverlay
@@ -2710,6 +2953,7 @@
             maskOverlayRef?.deselect();
             shapeOverlayRef?.deselect();
             textOverlayRef?.deselect();
+            magnifierOverlayRef?.deselect();
           }}
         />
         <OcrSelectionOverlay

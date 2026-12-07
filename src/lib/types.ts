@@ -172,3 +172,35 @@ export interface StepSettings {
   whiteStroke: boolean;
   dropShadow: boolean;
 }
+
+/** Lens shape of a magnifier: an ellipse or a rounded rectangle */
+export type MagnifierShape = "circle" | "rect";
+
+/**
+ * Magnifier (CYBERNEURA-DEV-1482, src/lib/magnify.ts). (sx, sy, sw, sh) is the source area of the image; the
+ * lens shows it `zoom` times larger with its top-left at (tx, ty). All in image natural-resolution px.
+ * The frame color / thickness / white border / shadow come from the rectangle tool's settings when placed
+ */
+export interface Magnifier {
+  id: string;
+  sx: number;
+  sy: number;
+  sw: number;
+  sh: number;
+  tx: number;
+  ty: number;
+  zoom: number;
+  shape: MagnifierShape;
+  /** Line from the source frame to the lens */
+  connector: boolean;
+  color: string;
+  thickness: number;
+  whiteStroke: boolean;
+  dropShadow: boolean;
+}
+
+export interface MagnifierSettings {
+  zoom: number;
+  shape: MagnifierShape;
+  connector: boolean;
+}

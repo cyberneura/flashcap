@@ -30,7 +30,12 @@ const shape = { id: "s1", type: "highlight", x: 0, y: 0, width: 10, height: 5, c
 const text = { id: "t1", x: 3, y: 4, text: "hi", fontSize: 20, color: "#fff", bold: false, italic: true, whiteStroke: true, dropShadow: true, background: false, backgroundColor: "#FFFFFF" };
 const step = { id: "n1", x: 9, y: 9, number: 1, color: "#f00", size: 32, whiteStroke: true, dropShadow: true };
 
-const full = { arrows: [arrow], strokes: [stroke], masks: [mask], shapes: [shape], texts: [text], steps: [step] };
+const magnifier = {
+  id: "z1", sx: 2, sy: 3, sw: 10, sh: 8, tx: 20, ty: 15, zoom: 2, shape: "circle", connector: true,
+  color: "#f00", thickness: 4, whiteStroke: true, dropShadow: true,
+};
+
+const full = { arrows: [arrow], strokes: [stroke], masks: [mask], shapes: [shape], texts: [text], steps: [step], magnifiers: [magnifier] };
 
 function project(overrides: Partial<ImageProject> = {}): ImageProject {
   return { data: "iVBORw0KGgo=", width: 40, height: 30, annotation_scale: 2, annotations: full, ...overrides };
@@ -45,6 +50,7 @@ check("missing kinds read as empty (an older project without strokes)", () => {
   assert.ok(parsed);
   assert.deepEqual(parsed.strokes, []);
   assert.deepEqual(parsed.steps, []);
+  assert.deepEqual(parsed.magnifiers, []);
 });
 
 check("an arrow without head reads as the arrow shape (head is optional)", () => {
@@ -66,6 +72,9 @@ check("anything that is not a drawable annotation rejects the whole project", ()
   assert.equal(parseProjectAnnotations({ texts: [{ ...text, fontSize: Infinity }] }), null);
   assert.equal(parseProjectAnnotations({ steps: [null] }), null);
   assert.equal(parseProjectAnnotations({ arrows: [arrow], masks: null }), null);
+  assert.equal(parseProjectAnnotations({ magnifiers: [{ ...magnifier, sw: 0 }] }), null);
+  assert.equal(parseProjectAnnotations({ magnifiers: [{ ...magnifier, zoom: 100 }] }), null);
+  assert.equal(parseProjectAnnotations({ magnifiers: [{ ...magnifier, shape: "star" }] }), null);
 });
 
 check("restores only a project matching the loaded image", () => {
@@ -84,7 +93,7 @@ check("restores only a project matching the loaded image", () => {
   assert.equal(restoreProject(project({ annotations: { arrows: [{ id: "x" }] } }), 40, 30), null);
 });
 
-const empty: ProjectAnnotations = { arrows: [], strokes: [], masks: [], shapes: [], texts: [], steps: [] };
+const empty: ProjectAnnotations = { arrows: [], strokes: [], masks: [], shapes: [], texts: [], steps: [], magnifiers: [] };
 
 check("builds a project only when ON and there is something to keep", () => {
   const annotations = parseProjectAnnotations(full)!;

@@ -10,7 +10,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 
 The same operations are also listed in `j-menu.yaml` (pick them with `j`).
@@ -305,10 +305,42 @@ The toolbar button is `bi-pencil`, right after the arrow, and the key is `P`.
 - When the image is replaced (`applyScreenshotResult`), `cancelGesture()` drops a line being drawn so it does not land on the new image.
 - Tests are in `tests/stroke.test.mts`.
 
+## Magnifier (src/lib/magnify.ts + src/lib/MagnifierOverlay.svelte, CYBERNEURA-DEV-1482)
+
+An enlarged callout: `Magnifier` holds the source area (`sx, sy, sw, sh`) and the lens (`tx, ty` + `zoom`; its size is the source size x zoom),
+all in image natural px, in its own array `magnifiers` in `+page.svelte`. Toolbar `bi-zoom-in` after the step tool, key `Z`
+(⌘Z / Ctrl+Z stay Undo: `toolForKey` ignores modified keys).
+
+- **Settings**: `magnifier_settings` = `zoom` (1.5 / 2 / 3 in the toolbar; 1–8 accepted, `parseMagnifierZoom`), `shape` (`rect` = rounded / `circle`)
+  and `connector`. **The frame's color / thickness / white border / shadow are the rectangle tool's `shape_settings`** (like the pen uses the arrow's),
+  copied into the magnifier when it is placed; with a magnifier selected, every field restyles only it (`updateMagnifierSetting`, selection kind `"magnifier"`).
+- **Placing**: drag the source (at least `MIN_MAGNIFIER_SOURCE` px both ways); `placeLens` puts the lens below-right with a gap, or left / above when it would
+  leave the image, or pushes it inside. Undo is pushed on mouseup, not on press.
+- **Editing**: the whole lens and the source's outline (not its inside, so annotations drawn on the source stay pressable) are hit areas (`magnifierAt`:
+  the last magnifier first and, within one, the lens before the source — the drawing order; the outline tolerance uses that magnifier's thickness).
+  Dragging the lens moves the lens, dragging the outline moves the source; the selected magnifier has a handle at each one's bottom-right
+  (lens handle = zoom, `zoomForLensHandle`; source handle = source size, `sourceForHandle`). Option+drag duplicates (source and lens together), ⌘D
+  duplicates (`offsetMagnifierCopy`), Delete removes, crop translates both. Pointer handling is StrokeOverlay's (the svg takes the pointer only while the tool is active).
+- **What the lens shows is the base image with the masks applied** — never the raw image, so a mask over the source stays a mask in the lens.
+  `applyMasks()` (the export's mask code, moved out of `renderComposite`) is shared: the export enlarges `buildMaskedBase(img)` with
+  `drawImage(source → lens)`, and the screen shows the same canvas as a blob URL in an SVG `<image>` (`lensImageTransform`) clipped to the lens.
+  The screen's copy is rebuilt 150 ms after the image / masks / mask settings change, and **the lens is gray while it is being rebuilt or while a new mask
+  is being drawn** (`MaskOverlay`'s `onDraftingChange`; the draft is not in `masks` yet) — never the stale or unmasked picture. It is a **data URL, not a
+  blob: URL** (the CSP's `img-src` has `data:` only). The rebuild depends on `hasMagnifiers` (a boolean), so moving a lens does not trigger it.
+  With no masks the screen uses the image URL and the export the decoded image directly. Highlighters, spotlights and other annotations are not in the lens.
+- `applyMasks` clamps each mask to the canvas before blurring / pixelating (outside the canvas `getImageData` is transparent, which used to burn
+  semi-transparent blocks in and let the original show through at the image edge — in the export too, before the magnifier).
+- **Stacking**: `MagnifierOverlay` sits between `StrokeOverlay` and `StepOverlay`, and the export draws magnifiers after the pen strokes and before the steps.
+  Per magnifier: connector, source frame, the filled lens (it carries the shadow), the clipped image, the lens frame. The connector runs between the two
+  outlines along the line between their centers and is omitted when they overlap (`connectorSegment`).
+- Thickness, white border (+4), corner radius (8) and shadow scale with `annotationScale`. Canvas frames use `framePath` (arcTo / ellipse), the SVG
+  uses `<rect rx>` / `<ellipse>` with the same `frameRadius`.
+- Editable projects carry `magnifiers` (missing = none; sizes must be positive and the zoom within 1–8). Tests are in `tests/magnify.test.mts`.
+
 ## Single-letter tool keys (src/lib/toolShortcuts.ts)
 
 A single letter with no modifier switches the annotation tool (CYBERNEURA-DEV-1265). `A` arrow / `L` line (the arrow tool with the line shape) / `P` pen / `R` rectangle / `E` ellipse /
-`H` highlighter / `S` spotlight / `N` step / `T` text / `M` mask / `C` crop. Same keys on macOS and Windows.
+`H` highlighter / `S` spotlight / `N` step / `Z` magnifier / `T` text / `M` mask / `C` crop. Same keys on macOS and Windows.
 These are not app-wide global hotkeys, only keydown while the window has focus.
 
 - The table `TOOL_SHORTCUTS` and the check `toolForKey` are pure functions (`tests/tool-shortcuts.test.mts`). The last branch of
@@ -380,6 +412,7 @@ images = saved images, image = this image).
 | Arrow / rectangle / ellipse / step / text | `bi-arrow-up-right` / `bi-square` / `bi-circle` / `bi-1-circle-fill` / `bi-fonts` | The shape of the thing being drawn |
 | Arrow shape: arrow / line | `bi-arrow-up-right` / `bi-slash-lg` | In the arrow tool's settings (with an arrowhead / a plain line) |
 | Pen | `bi-pencil` | Freehand line (next to the arrow) |
+| Magnify | `bi-zoom-in` | Enlarged callout of an area (after the step tool). The connector toggle is `bi-bezier2`; zoom and lens shape are selects |
 | Highlighter | `bi-highlighter` | Semi-transparent fill that makes text stand out (a type of the shape tool, like rectangle / ellipse) |
 | Spotlight | `bi-brightness-high` | Darkens outside the area (a type of the shape tool). The darkness picker is `bi-moon` |
 | White outline / shadow | `bi-border-outer` / `bi-shadows` | Outline / shadow (shared by the four tools) |
