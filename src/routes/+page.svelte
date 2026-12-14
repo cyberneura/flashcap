@@ -1464,6 +1464,10 @@
           isCapturing = false;
           return;
         }
+        // 書き戻しの間に打ち始めたテキストは、確定するまで editRevision に現れない。
+        // 比べる前に確定させる (しないと、その文字が撮影後の画像に載る)
+        textOverlayRef?.deselect();
+        await tick();
         if (editRevision === edits) break;
         if (round >= 5) {
           // 書き戻しのたびに編集が重なって追いつけない。撮ると最後の編集が失われるのでやめる
@@ -2229,15 +2233,15 @@
   // Without it, passed bytes are written without a project
   async function saveCompositeToFile(compositeBytes?: Uint8Array, rendered?: RenderedState) {
     if (!filePath || !imageBase64) return;
+    // 待つ間に撮影・貼り付け等で画像が差し替わると、filePath は新しい画像を指すのに、描いた
+    // (または渡された) のは古い画像になる。どの await よりも前にパスと世代を控え、変わっていたら書かない
+    const path = filePath;
+    const generation = imageGeneration;
     // Let writes in flight finish (and note what they wrote) before comparing
     await writeTail;
     await tick();
-    if (!filePath || !imageBase64) return;
+    if (imageGeneration !== generation || !imageBase64) return;
     if (fileIsCurrent()) return;
-    // 描画を待つ間に撮影・貼り付け等で画像が差し替わると、filePath は新しい画像を指すのに
-    // 描いたのは古い画像になる。始めた時のパスと世代を控え、変わっていたら書かない
-    const path = filePath;
-    const generation = imageGeneration;
     const state = rendered ?? renderedState();
     // 注釈が無ければ imageBase64 をそのまま渡し、base64 → bytes → base64 の往復を避ける
     const dataBase64 = compositeBytes
