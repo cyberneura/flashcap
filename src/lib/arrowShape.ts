@@ -170,10 +170,13 @@ export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, headSize:
   // stretch of curve it covers and its base sits on the curve. (The tangent at the start alone is
   // wrong when the control point is close to the start: the curve turns away within the head and
   // would leave it through the side, detached from the base.)
-  const toward = c ? quadPoint(s, c, e, curveParamAtDistance(s, c, e, headSize, 1)) : e;
+  // A loop shorter than the head (the ends on one point, a small bend) never gets a head length
+  // away: aim at its farthest point instead of at the end, which is the start itself.
+  const toward = c ? headTarget(s, c, e, headSize) : e;
   const len = Math.hypot(s.x - toward.x, s.y - toward.y);
   if (len === 0) {
-    // Everything on one point (an end dragged onto the other): a dot, as the round line caps draw it
+    // Everything on one point (an end dragged onto the other, no bend left): a dot, as the round
+    // line caps draw it
     return { shaft: `M ${s.x} ${s.y} L ${e.x} ${e.y}`, head: null };
   }
   const ux = (s.x - toward.x) / len;
@@ -210,6 +213,23 @@ const TRIM_STEPS = 64;
 function quadPoint(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, t: number): ArrowPoint {
   const u = 1 - t;
   return { x: u * u * s.x + 2 * u * t * c.x + t * t * e.x, y: u * u * s.y + 2 * u * t * c.y + t * t * e.y };
+}
+
+/** The point of the quadratic S-C-E the head aims at: one head length from S, or the farthest there is. */
+function headTarget(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, headSize: number): ArrowPoint {
+  const reached = quadPoint(s, c, e, curveParamAtDistance(s, c, e, headSize, 1));
+  if (Math.hypot(reached.x - s.x, reached.y - s.y) >= headSize - 1e-9) return reached;
+  let far = s;
+  let farD = 0;
+  for (let i = 1; i <= TRIM_STEPS; i++) {
+    const p = quadPoint(s, c, e, i / TRIM_STEPS);
+    const d = Math.hypot(p.x - s.x, p.y - s.y);
+    if (d > farD) {
+      far = p;
+      farD = d;
+    }
+  }
+  return far;
 }
 
 /**

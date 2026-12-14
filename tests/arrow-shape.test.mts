@@ -173,6 +173,13 @@ check("degenerate bends still give something to draw", () => {
   const loop = { startX: 5, startY: 5, endX: 5, endY: 5, bend: { x: 5, y: 25 } };
   assert.equal(arrowGeometry({ ...loop, head: "none" }, 20)!.shaft, "M 5 5 Q 5 45 5 5");
   assert.equal(arrowHeadPointsAttr(arrowGeometry({ ...loop, head: "start" }, 20)!.head!), "5,5 13,25 -3,25");
+  // a loop smaller than the head never gets a head length away from the start: it is still drawn,
+  // and the head aims at its farthest point (the bend) instead of collapsing everything into a dot
+  const small = { startX: 50, startY: 50, endX: 50, endY: 50, bend: { x: 50, y: 80 } };
+  assert.equal(arrowGeometry({ ...small, head: "none" }, 40)!.shaft, "M 50 50 Q 50 110 50 50");
+  const smallHead = arrowGeometry({ ...small, head: "start" }, 40)!;
+  assert.equal(arrowHeadPointsAttr(smallHead.head!), "50,50 66,90 34,90");
+  assert.ok(smallHead.shaft.includes(" Q "), smallHead.shaft);
   // everything on one point: only the loop of zero size, no head
   const dot = arrowGeometry({ startX: 5, startY: 5, endX: 5, endY: 5, bend: { x: 5, y: 5 }, head: "start" }, 20)!;
   assert.equal(dot.head, null);
