@@ -156,11 +156,12 @@ check("the shaft of a bent arrow is the same curve, started inside the head", ()
   assert.ok(slowFrom.x * axis.x + slowFrom.y * axis.y > 0, "on the head's side of the tip");
   // so the bend handle is still on the drawn line
   assert.ok(distToArrow(bent, 50, 60) < 1e-9);
-  // a short, sharp bend: the shaft never starts beyond the middle of the curve
+  // a short, sharp bend under a huge head: the shaft never starts beyond the middle of the curve,
+  // and not outside the head either (the head lies along the chord, x from 0, half as wide as 0.4 x)
   const tight = arrowGeometry({ startX: 0, startY: 0, endX: 2, endY: 0, bend: { x: 1, y: 1 }, head: "start" }, 400)!;
   const tightFrom = onShaft(tight.shaft, 0);
-  near(tightFrom.x, 1);
-  near(tightFrom.y, 1);
+  assert.ok(tightFrom.x >= 0 && tightFrom.x <= 1 + 1e-9, JSON.stringify(tightFrom));
+  assert.ok(Math.abs(tightFrom.y) <= 0.4 * tightFrom.x + 1e-9, JSON.stringify(tightFrom));
 });
 
 check("degenerate bends still give something to draw", () => {
@@ -173,6 +174,24 @@ check("degenerate bends still give something to draw", () => {
   const loop = { startX: 5, startY: 5, endX: 5, endY: 5, bend: { x: 5, y: 25 } };
   assert.equal(arrowGeometry({ ...loop, head: "none" }, 20)!.shaft, "M 5 5 Q 5 45 5 5");
   assert.equal(arrowHeadPointsAttr(arrowGeometry({ ...loop, head: "start" }, 20)!.head!), "5,5 13,25 -3,25");
+  // the curve does reach a head length away, but the interpolated point lands a hair short of it:
+  // that must not be read as "not reached" (the head would turn to the farthest point, the end)
+  const near25 = arrowGeometry({ startX: 0, startY: 0, endX: 100, endY: 0, bend: { x: 25, y: 20 }, head: "start" }, 20)!;
+  const [, na, nb] = near25.head!;
+  const nAxis = { x: (na.x + nb.x) / 2, y: (na.y + nb.y) / 2 };
+  assert.ok(nAxis.y > 10, `the head follows the curve upwards, got axis ${JSON.stringify(nAxis)}`);
+  // ... and wherever the bend is, the shaft starts inside the head (a tight bend leaves the triangle
+  // through its side early, so the shaft starts earlier too)
+  for (const bend of [{ x: 25, y: 20 }, { x: 25, y: 1 }, { x: 25, y: 40 }, { x: 10, y: 30 }, { x: 50, y: 60 }, { x: 90, y: -30 }]) {
+    const g2 = arrowGeometry({ startX: 0, startY: 0, endX: 100, endY: 0, bend, head: "start" }, 20)!;
+    const [fx, fy] = g2.shaft.match(/^M (\S+) (\S+) Q/)!.slice(1).map(Number);
+    const [t0, t1, t2] = g2.head!;
+    const side = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+      (fx - b.x) * (a.y - b.y) - (a.x - b.x) * (fy - b.y);
+    const d = [side(t0, t1), side(t1, t2), side(t2, t0)];
+    const inside = !(d.some((v) => v < -1e-6) && d.some((v) => v > 1e-6));
+    assert.ok(inside, `bend ${JSON.stringify(bend)}: shaft starts at ${fx},${fy}, outside ${JSON.stringify(g2.head)}`);
+  }
   // a loop smaller than the head never gets a head length away from the start: it is still drawn,
   // and the head aims at its farthest point (the bend) instead of collapsing everything into a dot
   const small = { startX: 50, startY: 50, endX: 50, endY: 50, bend: { x: 50, y: 80 } };

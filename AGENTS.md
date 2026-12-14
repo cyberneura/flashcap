@@ -291,7 +291,7 @@ double-clicking it (or dragging it back within `STRAIGHTEN_SNAP_PX` screen px of
   anywhere else.
 - The head points away from the point of the curve one head length along (its base sits on the curve) — not along the tangent at the
   start, which detaches the head when the bend is close to the start. The shaft starts half a head inside the head, like the
-  straight arrow; for a curve that is the same curve cut at the matching `t` (de Casteljau), so the middle stays on `bend`.
+  straight arrow (earlier when a tight bend leaves the triangle before that: the start is always inside the head); for a curve that is the same curve cut at the matching `t` (de Casteljau), so the middle stays on `bend`.
 - Hit testing uses the flattened curve (`distToArrow` / `arrowCurvePoints`, 16 segments), so a bent arrow is picked on the line the user sees.
 - Moving an end keeps the bend's offset from the middle of the straight line (`withArrowEnd`). `offsetArrowCopy` (⌘D, Option+drag, the
   shift after a crop) moves `bend` too. Straightening removes the key (`straightenedArrow`) rather than setting it to `undefined` — the

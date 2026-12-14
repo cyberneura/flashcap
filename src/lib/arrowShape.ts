@@ -200,7 +200,15 @@ export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, headSize:
     return { shaft: `M ${from.x} ${from.y} L ${e.x} ${e.y}`, head };
   }
   if (!withHead) return { shaft: `M ${s.x} ${s.y} Q ${c.x} ${c.y} ${e.x} ${e.y}`, head };
-  const t = curveParamAtDistance(s, c, e, headSize * 0.5, 0.5);
+  // Half a head along, or as far as the curve stays inside the head: a tight bend leaves the
+  // triangle through its side before that, and a shaft starting out there would not touch it
+  let t = curveParamAtDistance(s, c, e, headSize * 0.5, 0.5);
+  if (head) {
+    const tMax = t;
+    for (let i = TRIM_STEPS; i > 0 && !inTriangle(quadPoint(s, c, e, t), head); i--) {
+      t = (tMax * (i - 1)) / TRIM_STEPS;
+    }
+  }
   const u = 1 - t;
   const from = quadPoint(s, c, e, t);
   const control = { x: u * c.x + t * e.x, y: u * c.y + t * e.y };
@@ -215,10 +223,22 @@ function quadPoint(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, t: number): Arro
   return { x: u * u * s.x + 2 * u * t * c.x + t * t * e.x, y: u * u * s.y + 2 * u * t * c.y + t * t * e.y };
 }
 
+/** Whether p is inside (or on the edge of) the triangle. */
+function inTriangle(p: ArrowPoint, tri: readonly [ArrowPoint, ArrowPoint, ArrowPoint]): boolean {
+  const side = (a: ArrowPoint, b: ArrowPoint) => (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+  const d1 = side(tri[0], tri[1]);
+  const d2 = side(tri[1], tri[2]);
+  const d3 = side(tri[2], tri[0]);
+  const eps = 1e-9;
+  return !((d1 < -eps || d2 < -eps || d3 < -eps) && (d1 > eps || d2 > eps || d3 > eps));
+}
+
 /** The point of the quadratic S-C-E the head aims at: one head length from S, or the farthest there is. */
 function headTarget(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, headSize: number): ArrowPoint {
-  const reached = quadPoint(s, c, e, curveParamAtDistance(s, c, e, headSize, 1));
-  if (Math.hypot(reached.x - s.x, reached.y - s.y) >= headSize - 1e-9) return reached;
+  // Whether the curve gets that far is the search's own answer (a sample at or beyond the
+  // distance), not a comparison of the interpolated point, which lands a hair short of it
+  const t = firstParamAtDistance(s, c, e, headSize, 1);
+  if (t !== null) return quadPoint(s, c, e, t);
   let far = s;
   let farD = 0;
   for (let i = 1; i <= TRIM_STEPS; i++) {
@@ -239,6 +259,17 @@ function headTarget(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, headSize: numbe
  * close to the start (the curve is slow there and fast afterwards).
  */
 function curveParamAtDistance(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, distance: number, maxT: number): number {
+  return firstParamAtDistance(s, c, e, distance, maxT) ?? maxT;
+}
+
+/** As curveParamAtDistance, but null when the curve does not get `distance` away within 0 .. maxT. */
+function firstParamAtDistance(
+  s: ArrowPoint,
+  c: ArrowPoint,
+  e: ArrowPoint,
+  distance: number,
+  maxT: number,
+): number | null {
   if (distance <= 0) return 0;
   let prevT = 0;
   let prevD = 0;
@@ -250,7 +281,7 @@ function curveParamAtDistance(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, dista
     prevT = t;
     prevD = d;
   }
-  return maxT;
+  return null;
 }
 
 /**
