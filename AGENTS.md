@@ -686,6 +686,8 @@ the editor shows something else than the file holds.
 - Do not go back to "has annotations or was cropped" (`needsFileWrite` / `imageModified`, removed): after a write, removing every
   annotation left the file with the annotations burned in, and the next copy path / drag handed that file over.
 - Bytes written without the state they were drawn from set `fileState` to null (unknown → the next write-back writes).
+- A failed write also sets `fileState` to null (`writeImageFile`): the Rust writer truncates before it writes, so the old
+  contents may be gone. The next write-back writes again instead of trusting the file.
 - A shell command may rewrite the file; `fileState` is left as is, so an unchanged image is not written over the command's result.
 - **Paths that replace the image write back first** and keep the image when that fails: sidebar, New Image from Clipboard,
   and since DEV-1541 `captureScreen` (before the window is hidden) and `loadImageFile` (Open With / argv / drop). Text being

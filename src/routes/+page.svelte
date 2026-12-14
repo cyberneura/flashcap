@@ -1258,7 +1258,12 @@
     const run = writeTail.then(() => invoke<string | null>("write_image_to_file", { path, dataBase64, project }));
     writeTail = run.then(
       () => {},
-      () => {},
+      () => {
+        // The writer truncates the file before it writes, so a failed write (disk full ...) may have
+        // destroyed what was there. Forget what the file was known to hold -- before the queue is
+        // released -- so the next write-back writes again instead of trusting a damaged file
+        if (filePath === path) fileState = null;
+      },
     );
     return run;
   }
