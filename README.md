@@ -155,6 +155,10 @@ fails, install them with `xcode-select --install`.
   change its color, thickness, white border, shadow (text: size, bold, italic; mask: mode, fill
   color) from the toolbar. The change applies to that annotation only (one undo step; dragging
   the color picker counts as one) and does not change the settings for the next annotation
+- View zoom: ⌘+ / ⌘- zoom the editor in and out, ⌘0 fits the image to the window again and ⌘1 shows it at
+  100% (Ctrl on Windows); ⌘ / Ctrl + scroll or a pinch zooms at the pointer. While zoomed, scroll to move around or
+  hold Space and drag. The toolbar shows the current scale (click it to fit). This only changes how large the image
+  is shown: saved and copied images are always full size. A new image starts fitted to the window
 - Duplicate the selected annotation with ⌘D (Ctrl+D on Windows; the copy lands slightly to the
   lower right and is selected), or Option+drag (Alt+drag on Windows) an annotation to drag out a
   copy. A copied step marker gets the next number. One undo step either way

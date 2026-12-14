@@ -10,7 +10,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 
 The same operations are also listed in `j-menu.yaml` (pick them with `j`).
@@ -615,6 +615,36 @@ The goal is to display the image "at 1x + a 20px margin around it", and for that
 - The denominator of `displayScale` is the viewport's **content box**. `clientWidth` / `clientHeight` are
   dimensions including padding, so using them without subtracting overestimates by 40px, the image overflows the content box,
   and flex centering gets a negative margin → asymmetric "margin on the left / cut off on the right".
+
+## View zoom and pan (src/lib/viewZoom.ts, CYBERNEURA-DEV-1542)
+
+How large the editor shows the image. `viewZoom` in `+page.svelte` is `null` (fit the window: the default, and what
+every `applyScreenshotResult` resets to) or a scale; `displayScale = viewZoom ?? fitDisplayScale`. Nothing else changed
+for the overlays: they already take `scale={displayScale}` and convert pointer positions with it, annotations stay in image
+pixels, and `renderComposite` never reads the scale — so the saved / copied image is full size at any zoom.
+
+- **Keys**: ⌘+ / ⌘= in, ⌘- out (the stops in `ZOOM_STEPS`), ⌘0 fit, ⌘1 100% (Ctrl on Windows; `zoomActionForKey`, Shift is
+  not looked at because `+` / `=` need it on some layouts). They all need the modifier, so they do not collide with the
+  one-letter tool keys or with typing. There is no native menu item.
+- **⌘ / Ctrl + wheel** zooms at the pointer (`wheelZoom`; a Chromium pinch arrives as a wheel event with `ctrlKey`), and
+  WKWebView's pinch (`gesturestart` / `gesturechange`, cumulative `scale`) does the same. `setViewZoom` notes the image
+  pixel under the anchor, changes the scale, waits a `tick()` for the new scroll range and scrolls by `anchorScrollDelta`.
+  Keys and the toolbar anchor at the middle of the viewport.
+- **Range**: `ZOOM_MIN` 0.1 – `ZOOM_MAX` 8, except that a fit scale below 0.1 is the floor (`clampZoom(scale, fit)`), so
+  zooming out never stops above what "fit" shows.
+- **Layout**: the viewport is `overflow-hidden` + centered while fitted (as before), and `overflow-auto` with no
+  `justify-center` / `items-center` while zoomed — centering a larger child that way puts its left / top outside the
+  scrollable area. The outer box (`canvasEl`, `m-auto shrink-0`) has the scaled size; the natural-size wrapper inside is
+  scaled with `transform` as before. `fitDisplayScale` is still measured from the viewport's content box (see above).
+- **Space + drag pans** while zoomed: keydown Space arms it (`panArmed`; not in text entry, on a checkbox / radio / select, or in the sidebar, which uses
+  Space itself), and a capture-phase `pointerdown` / `mousedown` listener on the viewport stops the press before the
+  overlays' handlers and scrolls instead. Space is swallowed while zoomed (keydown and keyup), so a focused toolbar button
+  is not pressed by it; Enter still presses it. Not armed while fitted (there is nothing to pan).
+- The toolbar shows `−` / the scale / `+` after the crop tool; the scale is blue while a zoom is set and clicking it fits.
+  The group is `h-8`, so `toolbar_h` in `resize_window_for_image` is unchanged.
+- The crop snap tolerance and the handle sizes are in screen px (`6 / scale` etc.), so they follow the zoom on their own.
+- Tests: `tests/view-zoom.test.mts` (pure functions). **Not checked in a real WebView**: scrolling / anchoring, the pinch
+  on macOS, Space + drag over each overlay.
 
 ## Thumbnail browser (src-tauri/src/thumbnails.rs + src/lib/ThumbnailSidebar.svelte)
 

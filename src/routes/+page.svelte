@@ -29,6 +29,16 @@
   import ThumbnailSidebar from "$lib/ThumbnailSidebar.svelte";
   import { THUMBNAIL_SIDEBAR_KEY } from "$lib/thumbnailBrowser";
   import { isModKey, isWindows } from "$lib/platform";
+  import {
+    anchorScrollDelta,
+    clampZoom,
+    fitScale,
+    stepZoom,
+    wheelZoom,
+    zoomActionForKey,
+    zoomLabel,
+    type ZoomAction,
+  } from "$lib/viewZoom";
   import { toolForKey, type ShortcutTool } from "$lib/toolShortcuts";
   import { DUPLICATE_OFFSET, isDuplicateKey, offsetArrowCopy, offsetCopy, stepsWithDuplicate } from "$lib/duplicate";
   import { offsetStrokeCopy, strokePath } from "$lib/stroke";
@@ -712,12 +722,80 @@
     lumaMap = untrack(() => buildLumaMap(imgEl!));
   });
 
-  // CSS scale to fit the natural-size wrapper into the viewport
-  let displayScale = $derived(
-    naturalWidth > 0 && naturalHeight > 0 && viewportWidth > 0 && viewportHeight > 0
-      ? Math.min(viewportWidth / naturalWidth, viewportHeight / naturalHeight, 1)
-      : 1
-  );
+  // CSS scale of the natural-size wrapper. Without a view zoom it fits the viewport (never above
+  // 100%); with one (CYBERNEURA-DEV-1542) it is that scale and the viewport scrolls. The overlays
+  // get this as `scale`, so drawing and hit testing follow; the export never reads it
+  let fitDisplayScale = $derived(fitScale(naturalWidth, naturalHeight, viewportWidth, viewportHeight));
+  // null = fit the window (the default, and what every new image starts with)
+  let viewZoom = $state<number | null>(null);
+  let displayScale = $derived(viewZoom ?? fitDisplayScale);
+  let viewZoomLabel = $derived(zoomLabel(displayScale));
+  // The element laid out at the scaled size (the scroll content); the image point under the
+  // pointer is measured against it
+  let canvasEl = $state<HTMLDivElement | null>(null);
+  // Space held while zoomed: the next drag scrolls the view instead of reaching the tools
+  let panArmed = $state(false);
+  let panning = $state(false);
+  // The scrolling layout only while a zoomed still image is shown (the recording / video views
+  // share the viewport and stay centered)
+  let zoomedLayout = $derived(viewZoom !== null && imageUrl != null && !videoMode && !isRecording);
+
+  // Controls that Space operates themselves (checkbox / radio / select); text entry is checked
+  // separately. Buttons are not here: Space pans even when a toolbar button still has focus
+  function spaceOperates(target: HTMLElement | null): boolean {
+    const tag = target?.tagName;
+    if (tag === "SELECT") return true;
+    if (tag !== "INPUT") return false;
+    const type = (target as HTMLInputElement).type;
+    return type === "checkbox" || type === "radio";
+  }
+
+  function canZoomView(): boolean {
+    return imageUrl != null && !videoMode && !isRecording && !isCapturing;
+  }
+
+  /**
+   * Set the view zoom (null = fit). `anchor` is a screen point whose image pixel stays under it —
+   * the pointer for the wheel, the middle of the viewport for keys and buttons.
+   */
+  async function setViewZoom(next: number | null, anchor?: { x: number; y: number }) {
+    const before = displayScale;
+    const target = next === null ? null : clampZoom(next, fitDisplayScale);
+    const after = target ?? fitDisplayScale;
+    if (target === viewZoom && after === before) return;
+    let imageX = 0;
+    let imageY = 0;
+    let at = anchor;
+    if (canvasEl && viewportEl && target !== null) {
+      const view = viewportEl.getBoundingClientRect();
+      at ??= { x: view.left + view.width / 2, y: view.top + view.height / 2 };
+      const rect = canvasEl.getBoundingClientRect();
+      imageX = (at.x - rect.left) / before;
+      imageY = (at.y - rect.top) / before;
+    }
+    viewZoom = target;
+    if (target === null) panArmed = false;
+    if (!canvasEl || !viewportEl || target === null || !at) return;
+    // The scroll range only exists once the new size is laid out
+    await tick();
+    if (!canvasEl || !viewportEl || viewZoom !== target) return;
+    const rect = canvasEl.getBoundingClientRect();
+    viewportEl.scrollLeft += anchorScrollDelta(rect.left, imageX, target, at.x);
+    viewportEl.scrollTop += anchorScrollDelta(rect.top, imageY, target, at.y);
+  }
+
+  function applyZoomAction(action: ZoomAction) {
+    if (!canZoomView()) return;
+    if (action === "fit") void setViewZoom(null);
+    else if (action === "actual") void setViewZoom(1);
+    else {
+      const next = stepZoom(displayScale, action, fitDisplayScale);
+      // At either end: leave the view as it is (a fitted view must stay fitted, not become a
+      // fixed scale of the same size that no longer follows the window)
+      if (Math.abs(next - displayScale) < 1e-9) return;
+      void setViewZoom(next);
+    }
+  }
 
   function onImageLoad() {
     if (imgEl) {
@@ -869,6 +947,26 @@
         { key: e.key, mod: isModKey(e), shift: e.shiftKey, alt: e.altKey },
         isWindows,
       );
+      const zoomAction = canZoomView()
+        ? zoomActionForKey({ key: e.key, mod: isModKey(e), alt: e.altKey })
+        : null;
+      // Space while zoomed arms panning (Space + drag). Not while typing; and it is swallowed, so
+      // a focused toolbar button is not pressed by it (Enter still presses it)
+      if (
+        e.key === " " &&
+        viewZoom !== null &&
+        canZoomView() &&
+        !isModKey(e) &&
+        !e.altKey &&
+        !e.isComposing &&
+        !isTextEntryTarget(e.target as HTMLElement | null) &&
+        !spaceOperates(e.target as HTMLElement | null) &&
+        !(e.target as HTMLElement | null)?.closest?.("[data-thumbnail-sidebar]")
+      ) {
+        e.preventDefault();
+        panArmed = true;
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         if (isRecording) {
@@ -888,6 +986,11 @@
       } else if (e.key === "Enter" && cropToolActive) {
         e.preventDefault();
         applyCrop();
+      } else if (zoomAction) {
+        // ⌘+ / ⌘- / ⌘0 / ⌘1 (Ctrl on Windows): the view zoom. All need the modifier, so they do
+        // not collide with the one-letter tool keys or with typing
+        e.preventDefault();
+        applyZoomAction(zoomAction);
       // Shift を押すと Windows の e.key は大文字になる ("C")。小文字に揃えて比べる
       } else if (isModKey(e) && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
@@ -938,8 +1041,96 @@
       }
     }
     window.addEventListener("keydown", handleKeydown);
+
+    // --- View zoom: Space + drag pans, ⌘ / Ctrl + wheel and pinch zoom at the pointer ---
+    function handleKeyup(e: KeyboardEvent) {
+      if (e.key !== " " || !panArmed) return;
+      // The click of a focused button fires on keyup
+      e.preventDefault();
+      panArmed = false;
+    }
+    function disarmPan() {
+      panArmed = false;
+      // A drag whose release never arrives (the window lost focus mid-drag) must not turn the
+      // next press on an annotation into a pan
+      pan = null;
+      panning = false;
+    }
+    let pan: { id: number; x: number; y: number; left: number; top: number } | null = null;
+    // Capture phase: the press must not reach the overlays (Svelte delegates their handlers to
+    // the root, which this stops before)
+    function handlePanPress(e: Event) {
+      if (!panArmed && !pan) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (!(e instanceof PointerEvent) || e.type !== "pointerdown" || e.button !== 0 || !viewportEl) return;
+      pan = { id: e.pointerId, x: e.clientX, y: e.clientY, left: viewportEl.scrollLeft, top: viewportEl.scrollTop };
+      panning = true;
+      viewportEl.setPointerCapture(e.pointerId);
+    }
+    function handlePanMove(e: PointerEvent) {
+      if (!pan || e.pointerId !== pan.id || !viewportEl) return;
+      viewportEl.scrollLeft = pan.left - (e.clientX - pan.x);
+      viewportEl.scrollTop = pan.top - (e.clientY - pan.y);
+    }
+    function handlePanEnd(e: PointerEvent) {
+      if (!pan || e.pointerId !== pan.id) return;
+      pan = null;
+      panning = false;
+    }
+    function handlePanLost() {
+      pan = null;
+      panning = false;
+    }
+    function handleZoomWheel(e: WheelEvent) {
+      // A pinch on a trackpad arrives as a wheel event with ctrlKey in Chromium-based WebViews
+      if (!(e.ctrlKey || e.metaKey) || !canZoomView()) return;
+      e.preventDefault();
+      // Lines / pages (a mouse wheel on some systems) to roughly pixels
+      const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 100 : 1;
+      void setViewZoom(wheelZoom(displayScale, e.deltaY * unit, fitDisplayScale), { x: e.clientX, y: e.clientY });
+    }
+    // WKWebView reports a pinch as gesture events with a cumulative scale instead
+    let gestureBase = 1;
+    function handleGestureStart(e: Event) {
+      if (!canZoomView()) return;
+      e.preventDefault();
+      gestureBase = displayScale;
+    }
+    function handleGestureChange(e: Event) {
+      if (!canZoomView()) return;
+      e.preventDefault();
+      const g = e as Event & { scale?: number; clientX?: number; clientY?: number };
+      if (typeof g.scale !== "number" || !(g.scale > 0)) return;
+      const anchor =
+        typeof g.clientX === "number" && typeof g.clientY === "number" ? { x: g.clientX, y: g.clientY } : undefined;
+      void setViewZoom(gestureBase * g.scale, anchor);
+    }
+    const zoomTarget = viewportEl;
+    window.addEventListener("keyup", handleKeyup);
+    window.addEventListener("blur", disarmPan);
+    zoomTarget?.addEventListener("pointerdown", handlePanPress, { capture: true });
+    zoomTarget?.addEventListener("mousedown", handlePanPress, { capture: true });
+    zoomTarget?.addEventListener("pointermove", handlePanMove);
+    zoomTarget?.addEventListener("pointerup", handlePanEnd);
+    zoomTarget?.addEventListener("pointercancel", handlePanEnd);
+    zoomTarget?.addEventListener("lostpointercapture", handlePanLost);
+    zoomTarget?.addEventListener("wheel", handleZoomWheel, { passive: false });
+    zoomTarget?.addEventListener("gesturestart", handleGestureStart);
+    zoomTarget?.addEventListener("gesturechange", handleGestureChange);
     return () => {
       window.removeEventListener("keydown", handleKeydown);
+      window.removeEventListener("keyup", handleKeyup);
+      window.removeEventListener("blur", disarmPan);
+      zoomTarget?.removeEventListener("pointerdown", handlePanPress, { capture: true });
+      zoomTarget?.removeEventListener("mousedown", handlePanPress, { capture: true });
+      zoomTarget?.removeEventListener("pointermove", handlePanMove);
+      zoomTarget?.removeEventListener("pointerup", handlePanEnd);
+      zoomTarget?.removeEventListener("pointercancel", handlePanEnd);
+      zoomTarget?.removeEventListener("lostpointercapture", handlePanLost);
+      zoomTarget?.removeEventListener("wheel", handleZoomWheel);
+      zoomTarget?.removeEventListener("gesturestart", handleGestureStart);
+      zoomTarget?.removeEventListener("gesturechange", handleGestureChange);
       window.removeEventListener("beforeunload", flushConfig);
       unlistenConfig.then((fn) => fn());
       unlisten.then((fn) => fn());
@@ -1170,6 +1361,9 @@
     imageBase64 = base;
     imageUrl = `data:image/png;base64,${base}`;
     filePath = result.file_path;
+    // A new image starts fitted to the window
+    viewZoom = null;
+    panArmed = false;
     // A line being drawn on the previous image must not be committed onto this one on mouseup
     strokeOverlayRef?.cancelGesture();
     magnifierOverlayRef?.cancelGesture();
@@ -2880,6 +3074,9 @@
     onRunShellCommand={runShellCommand}
     onOpenShellLogs={openShellLogDir}
     {sidebarVisible}
+    {viewZoomLabel}
+    viewZoomFitted={viewZoom === null}
+    onZoomView={applyZoomAction}
     sidebarToggleReady={configLoaded}
     onToggleSidebar={toggleSidebar}
   />
@@ -2894,7 +3091,17 @@
     />
   {/if}
 
-  <div bind:this={viewportEl} class="flex-1 min-w-0 flex items-center justify-center overflow-hidden p-5">
+  <!-- Fitted (the default): centered, nothing to scroll. Zoomed: a scroll container; centering is
+       left to the content's auto margins, because justify / align center would push the left and
+       top of a larger image out of the scrollable area -->
+  <div
+    bind:this={viewportEl}
+    class="flex-1 min-w-0 flex p-5 {zoomedLayout
+      ? 'overflow-auto'
+      : 'items-center justify-center overflow-hidden'}"
+    class:pan-armed={panArmed}
+    class:panning
+  >
     {#if isRecording}
       <div class="flex flex-col items-center gap-5">
         <div class="flex items-center gap-3">
@@ -2923,9 +3130,16 @@
         onNotify={notify}
       />
     {:else if imageUrl}
+      <!-- The outer box has the scaled size (what the viewport lays out and scrolls); the inner one
+           keeps the natural size and is scaled into it -->
       <div
-        class="relative rounded shadow-[0_4px_20px_rgba(0,0,0,0.5)] overflow-hidden"
-        style="width:{naturalWidth}px;height:{naturalHeight}px;transform:scale({displayScale});transform-origin:top left;margin-right:{naturalWidth * (displayScale - 1)}px;margin-bottom:{naturalHeight * (displayScale - 1)}px;"
+        bind:this={canvasEl}
+        class="relative m-auto shrink-0"
+        style="width:{naturalWidth * displayScale}px;height:{naturalHeight * displayScale}px;"
+      >
+      <div
+        class="absolute left-0 top-0 rounded shadow-[0_4px_20px_rgba(0,0,0,0.5)] overflow-hidden"
+        style="width:{naturalWidth}px;height:{naturalHeight}px;transform:scale({displayScale});transform-origin:top left;"
       >
         <img
           bind:this={imgEl}
@@ -3066,6 +3280,7 @@
           />
         {/if}
       </div>
+      </div>
     {:else if isCapturing}
       <div class="text-neutral-500 text-sm">Capturing...</div>
     {:else}
@@ -3080,5 +3295,16 @@
 
   :global(body) {
     @apply m-0 p-0 overflow-hidden;
+  }
+
+  /* Space held while zoomed: the hand, over whatever cursor the active tool sets */
+  .pan-armed,
+  .pan-armed :global(*) {
+    cursor: grab !important;
+  }
+
+  .pan-armed.panning,
+  .pan-armed.panning :global(*) {
+    cursor: grabbing !important;
   }
 </style>

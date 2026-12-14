@@ -13,6 +13,7 @@
   import { ASPECT_SQUARE, ASPECT_WIDESCREEN } from "$lib/cropAspect";
   import { isWindows, shortcutLabel } from "$lib/platform";
   import { toolShortcutLabel } from "$lib/toolShortcuts";
+  import type { ZoomAction } from "$lib/viewZoom";
   import { SPOTLIGHT_DARKNESS_OPTIONS } from "$lib/spotlight";
   import { MAGNIFIER_ZOOMS } from "$lib/magnify";
 
@@ -90,6 +91,9 @@
     onRunShellCommand,
     onOpenShellLogs,
     sidebarVisible,
+    viewZoomLabel,
+    viewZoomFitted,
+    onZoomView,
     sidebarToggleReady,
     onToggleSidebar,
   }: {
@@ -173,6 +177,11 @@
     onOpenShellLogs: () => void;
     /** 左のサムネイルブラウザを出しているか */
     sidebarVisible: boolean;
+    /** The current view scale, e.g. "50%" (CYBERNEURA-DEV-1542). */
+    viewZoomLabel: string;
+    /** Whether the view is fitted to the window (no view zoom set). */
+    viewZoomFitted: boolean;
+    onZoomView: (action: ZoomAction) => void;
     /** 設定ファイルを読み終えたか (読む前は押せない) */
     sidebarToggleReady: boolean;
     onToggleSidebar: () => void;
@@ -850,6 +859,39 @@
   {/if}
   {/if}
 
+  {#if hasImage && !videoMode}
+    <div class="toolbar-divider"></div>
+
+    <!-- View zoom: how large the image is shown. It never changes the saved image -->
+    <div class="flex items-center">
+      <button
+        class="tool-btn"
+        onclick={() => onZoomView("out")}
+        aria-label="Zoom out"
+        data-tooltip="Zoom out ({shortcutLabel('-')})"
+      >
+        <i class="bi bi-dash-lg"></i>
+      </button>
+      <button
+        class="zoom-level"
+        class:zoomed={!viewZoomFitted}
+        onclick={() => onZoomView("fit")}
+        aria-label="View zoom {viewZoomLabel}. Fit to window"
+        data-tooltip="Fit to window ({shortcutLabel('0')}) · 100% ({shortcutLabel('1')})"
+      >
+        {viewZoomLabel}
+      </button>
+      <button
+        class="tool-btn"
+        onclick={() => onZoomView("in")}
+        aria-label="Zoom in"
+        data-tooltip="Zoom in ({shortcutLabel('+')})"
+      >
+        <i class="bi bi-plus-lg"></i>
+      </button>
+    </div>
+  {/if}
+
   <div class="toolbar-divider"></div>
 
   <button
@@ -1109,6 +1151,20 @@
     62%  { background: #3b82f6; color: #fff; }
     75%  { background: transparent; color: #d4d4d4; }
     100% { background: transparent; }
+  }
+
+  .zoom-level {
+    @apply h-8 min-w-[3.25rem] px-1 border-none rounded-md bg-transparent text-neutral-300
+      text-xs tabular-nums cursor-pointer transition-[background,color] duration-150;
+  }
+
+  .zoom-level:hover {
+    @apply bg-neutral-700 text-white;
+  }
+
+  /* A view zoom is set (not fitted): the label is what brings it back */
+  .zoom-level.zoomed {
+    @apply text-blue-300;
   }
 
   .crop-action {
