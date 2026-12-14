@@ -289,7 +289,8 @@ double-clicking it (or dragging it back within `STRAIGHTEN_SNAP_PX` screen px of
   data and the head triangle. `ArrowOverlay.svelte` puts the string in `<path d>`, `renderComposite` strokes `new Path2D(shaft)`.
   A straight arrow gets the same numbers as before bends existed (`M … L …`, pinned by the tests). Do not compute the shaft or the head
   anywhere else.
-- The head points along the tangent at the start (away from the control point). The shaft starts half a head inside the head, like the
+- The head points away from the point of the curve one head length along (its base sits on the curve) — not along the tangent at the
+  start, which detaches the head when the bend is close to the start. The shaft starts half a head inside the head, like the
   straight arrow; for a curve that is the same curve cut at the matching `t` (de Casteljau), so the middle stays on `bend`.
 - Hit testing uses the flattened curve (`distToArrow` / `arrowCurvePoints`, 16 segments), so a bent arrow is picked on the line the user sees.
 - Moving an end keeps the bend's offset from the middle of the straight line (`withArrowEnd`). `offsetArrowCopy` (⌘D, Option+drag, the

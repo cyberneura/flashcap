@@ -155,23 +155,23 @@ export interface ArrowGeometry {
  * What to draw for an arrow. `headSize` is the head's length in image px (thickness x annotation
  * scale x 4). Never null today (kept nullable for callers); ends on one point give a dot.
  *
- * The head points along the tangent at the start: away from the end when straight, away from the
- * control point when bent. The shaft begins half a head inside the head so that the shadow does not
- * show a seam between them; for a curve that is the same curve cut at the matching t (de Casteljau),
- * not a different curve, so the bend handle stays on the line.
+ * The head points away from the end when straight; when bent, away from the point of the curve one
+ * head length along, so its base sits on the curve. The shaft begins half a head inside the head so
+ * that the shadow does not show a seam between them; for a curve that is the same curve cut at the
+ * matching t (de Casteljau), not a different curve, so the bend handle stays on the line. The shaft
+ * of a short, sharply bent arrow never starts beyond the bend (t <= 0.5).
  */
 export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, headSize: number): ArrowGeometry | null {
   const s = { x: arrow.startX, y: arrow.startY };
   const e = { x: arrow.endX, y: arrow.endY };
   const c = arrowControlPoint(arrow);
-  // Direction the head points in: from the next point of the line back to the start
-  let toward = c ?? e;
-  let len = Math.hypot(s.x - toward.x, s.y - toward.y);
-  if (len === 0 && c) {
-    // Control point on the start (bend a quarter of the way along): fall back to the chord
-    toward = e;
-    len = Math.hypot(s.x - e.x, s.y - e.y);
-  }
+  // Direction the head points in: from a point of the line back to the start. Straight: the end.
+  // Bent: the point of the curve one head length away, so the head's axis is the chord across the
+  // stretch of curve it covers and its base sits on the curve. (The tangent at the start alone is
+  // wrong when the control point is close to the start: the curve turns away within the head and
+  // would leave it through the side, detached from the base.)
+  const toward = c ? quadPoint(s, c, e, curveParamAtDistance(s, c, e, headSize, 1)) : e;
+  const len = Math.hypot(s.x - toward.x, s.y - toward.y);
   if (len === 0) {
     // Everything on one point (an end dragged onto the other): a dot, as the round line caps draw it
     return { shaft: `M ${s.x} ${s.y} L ${e.x} ${e.y}`, head: null };
@@ -197,9 +197,9 @@ export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, headSize:
     return { shaft: `M ${from.x} ${from.y} L ${e.x} ${e.y}`, head };
   }
   if (!withHead) return { shaft: `M ${s.x} ${s.y} Q ${c.x} ${c.y} ${e.x} ${e.y}`, head };
-  const t = curveParamAtDistance(s, c, e, headSize * 0.5);
+  const t = curveParamAtDistance(s, c, e, headSize * 0.5, 0.5);
   const u = 1 - t;
-  const from = { x: u * u * s.x + 2 * u * t * c.x + t * t * e.x, y: u * u * s.y + 2 * u * t * c.y + t * t * e.y };
+  const from = quadPoint(s, c, e, t);
   const control = { x: u * c.x + t * e.x, y: u * c.y + t * e.y };
   return { shaft: `M ${from.x} ${from.y} Q ${control.x} ${control.y} ${e.x} ${e.y}`, head };
 }
@@ -207,26 +207,30 @@ export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, headSize:
 /** Steps used to find where the shaft of a bent arrow starts */
 const TRIM_STEPS = 64;
 
+function quadPoint(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, t: number): ArrowPoint {
+  const u = 1 - t;
+  return { x: u * u * s.x + 2 * u * t * c.x + t * t * e.x, y: u * u * s.y + 2 * u * t * c.y + t * t * e.y };
+}
+
 /**
- * The t (0 .. 0.5) at which the quadratic S-C-E is first `distance` away from S in a straight line.
- * The head is a straight triangle from S, so this is where the curve leaves the half-head circle and
- * the shaft must begin: estimating from the speed at the start alone leaves a gap when the control
- * point is close to the start (the curve is slow there and fast afterwards). Capped at the middle:
- * on a short, sharply bent arrow the shaft must not start beyond the bend.
+ * The t (0 .. maxT) at which the quadratic S-C-E is first `distance` away from S in a straight line,
+ * or maxT if it does not get that far. The head is a straight triangle from S, so distances from S
+ * are what matter: estimating from the speed at the start leaves a gap when the control point is
+ * close to the start (the curve is slow there and fast afterwards).
  */
-function curveParamAtDistance(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, distance: number): number {
+function curveParamAtDistance(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, distance: number, maxT: number): number {
   if (distance <= 0) return 0;
   let prevT = 0;
   let prevD = 0;
   for (let i = 1; i <= TRIM_STEPS; i++) {
-    const t = (i / TRIM_STEPS) * 0.5;
-    const u = 1 - t;
-    const d = Math.hypot(u * u * s.x + 2 * u * t * c.x + t * t * e.x - s.x, u * u * s.y + 2 * u * t * c.y + t * t * e.y - s.y);
+    const t = (i / TRIM_STEPS) * maxT;
+    const p = quadPoint(s, c, e, t);
+    const d = Math.hypot(p.x - s.x, p.y - s.y);
     if (d >= distance) return prevT + ((distance - prevD) / (d - prevD)) * (t - prevT);
     prevT = t;
     prevD = d;
   }
-  return 0.5;
+  return maxT;
 }
 
 /**

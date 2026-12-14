@@ -123,12 +123,10 @@ check("the head of a bent arrow follows the curve's direction at the start", () 
   const g = arrowGeometry({ ...bent, head: "start" }, 20)!;
   const [tip, a, b] = g.head!;
   assert.deepEqual(tip, { x: 100, y: 100 });
-  // the base centre lies 20 px from the tip, on the line from the control point through the start
+  // the centre of the base is 20 px from the tip and sits on the curve
   const base = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   near(Math.hypot(base.x - 100, base.y - 100), 20);
-  const dir = { x: 100 - 50, y: 100 - 20 };
-  near((base.x - 100) * dir.y - (base.y - 100) * dir.x, 0);
-  assert.ok((base.x - 100) * dir.x + (base.y - 100) * dir.y < 0, "the base is on the curve's side, the tip points away");
+  assert.ok(distToArrow(bent, base.x, base.y) < 0.1, `base off the curve by ${distToArrow(bent, base.x, base.y)}`);
   near(Math.hypot(a.x - b.x, a.y - b.y), 16);
 });
 
@@ -149,6 +147,13 @@ check("the shaft of a bent arrow is the same curve, started inside the head", ()
   const slow = arrowGeometry({ startX: 0, startY: 0, endX: 100, endY: 0, bend: { x: 25, y: 1 }, head: "start" }, 20)!;
   const slowFrom = onShaft(slow.shaft, 0);
   assert.ok(Math.abs(Math.hypot(slowFrom.x, slowFrom.y) - 10) < 0.05, JSON.stringify(slowFrom));
+  // ... and the shaft starts inside the head: near its axis (tip -> base centre), not out through a side.
+  // (With the head on the tangent at the start it pointed straight up here while the curve left sideways.)
+  const [, sa, sb] = slow.head!;
+  const axis = { x: (sa.x + sb.x) / 2, y: (sa.y + sb.y) / 2 };
+  const off = Math.abs(slowFrom.x * axis.y - slowFrom.y * axis.x) / Math.hypot(axis.x, axis.y);
+  assert.ok(off < 1, `shaft starts ${off} px off the head's axis`);
+  assert.ok(slowFrom.x * axis.x + slowFrom.y * axis.y > 0, "on the head's side of the tip");
   // so the bend handle is still on the drawn line
   assert.ok(distToArrow(bent, 50, 60) < 1e-9);
   // a short, sharp bend: the shaft never starts beyond the middle of the curve
@@ -159,9 +164,10 @@ check("the shaft of a bent arrow is the same curve, started inside the head", ()
 });
 
 check("degenerate bends still give something to draw", () => {
-  // control point on the start (bend a quarter of the way along): the head falls back to the chord
+  // control point on the start (bend a quarter of the way along the straight line): still along the line
   const g = arrowGeometry({ ...straight, bend: { x: 75, y: 100 }, head: "start" }, 20)!;
-  assert.equal(arrowHeadPointsAttr(g.head!), "100,100 80,108 80,92");
+  const quarter = g.head!.map((p) => `${Math.round(p.x * 1e6) / 1e6},${Math.round(p.y * 1e6) / 1e6}`).join(" ");
+  assert.equal(quarter, "100,100 80,108 80,92");
   assert.ok(!g.shaft.includes("NaN"));
   // both ends on one point, bent: a loop out to the bend and back (the head follows the curve)
   const loop = { startX: 5, startY: 5, endX: 5, endY: 5, bend: { x: 5, y: 25 } };
