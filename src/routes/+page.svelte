@@ -64,6 +64,7 @@
     stepRedo,
     stepUndo,
   } from "$lib/editHistory";
+  import { fileHoldsState, type FileSyncState } from "$lib/fileSync";
   import {
     flushConfig,
     isRecord,
@@ -340,8 +341,6 @@
   // 固定する縦横比 (width / height)。null なら自由。
   // **セッションを跨いで覚えない** — 次の起動でトリミングが勝手に固定されていると驚くため
   let cropAspect = $state<number | null>(null);
-  // 土台画像そのものを変更したか (トリミング)。ファイルへの書き戻しが必要かの判定に使う
-  let imageModified = $state(false);
   // 土台画像の差し替え回数。MaskOverlay にモザイクの再サンプリング契機として渡す
   let imageRevision = $state(0);
 
@@ -597,9 +596,8 @@
       // (Cmd+Z / Cmd+Shift+Z は crop ツール表示中でも通るため、閉じないと枠が画像の外にはみ出す)
       if (cropToolActive) cancelCrop();
       bumpImageRevision();
-      // imageModified はここで戻さない。トリミング後に保存やコピーでファイルへ
-      // 書き戻していた場合、undo してもディスク上は変更済みのままなので、
-      // 「メモリとファイルが一致している」とは言えなくなる
+      // ファイルへ書き戻すかは fileState (最後にファイルへ書いた状態) との比較で決まる。
+      // トリミング後に書き戻していれば undo で食い違い、書いていなければ元に戻って一致する
     }
   }
 
@@ -649,9 +647,6 @@
     arrows.length > 0 || strokes.length > 0 || masks.length > 0 || shapes.length > 0 || textAnnotations.length > 0 ||
     steps.length > 0 || magnifiers.length > 0
   );
-
-  // メモリ上の画像がファイルと食い違っている可能性がある状態
-  let needsFileWrite = $derived(hasAnnotations || imageModified);
 
   // 表示中の <img> が現在の imageBase64 を持つまで待つ。
   // src 差し替えの DOM 反映は次のフレームで、そこからのデコードも非同期なので、
@@ -1190,22 +1185,30 @@
     naturalHeight = 0;
     cropToolActive = false;
     cropRect = null;
-    // A restored base image differs from the file (the file has the annotations burned in). Mark it
-    // modified so that removing every annotation still writes the plain base back
-    imageModified = restored !== null;
-    restoredState = restored
-      ? { generation: imageGeneration, base, signature: annotationSignature(), settings: exportSettingsSignature() }
-      : null;
+    // The file holds exactly this: the plain image, or for a restored project the composite of the
+    // restored base + annotations (the file has them burned in)
+    fileState = currentFileSyncState();
     bumpImageRevision();
   }
 
-  // The state right after an editable project was restored (CYBERNEURA-DEV-1403). While nothing has
-  // changed since, the file on disk already is this composite, so write-backs (switching images, copy,
-  // drag) skip it: rewriting would re-bake blur / mosaic with the current Preferences and could overwrite
-  // an edit another app made in the meantime. An explicit ⌘S still writes.
-  // Cleared by any successful write: after that the file holds whatever was written, so getting back to
-  // the restored annotations (e.g. by Undo) no longer means memory and file match
-  let restoredState: { generation: number; base: string; signature: string; settings: string } | null = null;
+  // The state the file on disk holds (CYBERNEURA-DEV-1541, src/lib/fileSync.ts): what was loaded, or
+  // what the last successful write wrote. Write-backs (switching images, capturing, copy, drag) are
+  // skipped while the editor still shows this state, and happen whenever it differs -- including after
+  // every annotation was removed again, when the file still has them burned in.
+  // For a restored editable project (CYBERNEURA-DEV-1403) this also keeps an untouched image from being
+  // rewritten, which would re-bake blur / mosaic with the current Preferences and could overwrite an
+  // edit another app made in the meantime. An explicit ⌘S always writes.
+  // null = unknown, the next write-back writes
+  let fileState: FileSyncState | null = null;
+
+  function currentFileSyncState(): FileSyncState {
+    return {
+      generation: imageGeneration,
+      base: imageBase64,
+      signature: annotationSignature(),
+      settings: exportSettingsSignature(),
+    };
+  }
 
   // Settings that change the exported picture without touching the annotation arrays
   // (the same ones editRevision watches)
@@ -1213,15 +1216,8 @@
     return JSON.stringify([maskSettings.blurRadius, maskSettings.mosaicBlockSize, shapeSettings.spotlightDarkness]);
   }
 
-  function isUntouchedRestore(): boolean {
-    const r = restoredState;
-    return (
-      r !== null &&
-      r.generation === imageGeneration &&
-      r.base === imageBase64 &&
-      r.signature === annotationSignature() &&
-      r.settings === exportSettingsSignature()
-    );
+  function fileIsCurrent(): boolean {
+    return fileHoldsState(fileState, currentFileSyncState(), hasAnnotations);
   }
 
   // What a composite is drawn from. A project is only sent when the state did not change between
@@ -1229,10 +1225,42 @@
   interface RenderedState {
     base: string | null;
     signature: string;
+    // Export settings at that moment. Not part of the project check; noted as what the file holds
+    settings: string;
+    // editRevision at that moment. renderComposite reads the live annotations after an async decode,
+    // so an edit made (and even undone again) while rendering can end up in the picture without
+    // showing in the signature. If the revision moved at all, what the file holds is unknown
+    revision: number;
   }
 
   function renderedState(): RenderedState {
-    return { base: imageBase64, signature: annotationSignature() };
+    return {
+      base: imageBase64,
+      signature: annotationSignature(),
+      settings: exportSettingsSignature(),
+      revision: editRevision,
+    };
+  }
+
+  // What to note as the file's contents after `state` was rendered and written. null (= unknown, the
+  // next write-back writes) unless the editor stood still from before the render until now
+  function writtenFileState(generation: number, state: RenderedState): FileSyncState | null {
+    if (editRevision !== state.revision) return null;
+    return { generation, base: state.base, signature: state.signature, settings: state.settings };
+  }
+
+  // Writes to the image file run one at a time, and a write-back waits for the ones in flight before it
+  // decides whether the file is current. Otherwise: ⌘S starts a write, Undo returns to the state the file
+  // was last known to hold, a capture skips its write-back -- and then the pending ⌘S lands the undone edit
+  let writeTail: Promise<void> = Promise.resolve();
+
+  function writeImageFile(path: string, dataBase64: string, project: ProjectInput | null): Promise<string | null> {
+    const run = writeTail.then(() => invoke<string | null>("write_image_to_file", { path, dataBase64, project }));
+    writeTail = run.then(
+      () => {},
+      () => {},
+    );
+    return run;
   }
 
   function projectFor(state: RenderedState): ProjectInput | null {
@@ -1276,10 +1304,33 @@
   async function loadImageFile(path: string) {
     const seq = ++fileOpenSeq;
     try {
-      const result = await invoke<ScreenshotResult>("load_image_file", { path });
-      const restored = await loadEditableProject(result);
-      if (seq !== fileOpenSeq) return;
-      applyScreenshotResult(result, "file", restored);
+      // 今の画像の注釈・トリミングを先にファイルへ書き戻す (CYBERNEURA-DEV-1541。サイドバーと同じ:
+      // 書き戻せなければ開かない — 開くと失われる)。書き戻しと読み込みの間にも編集や撮影は
+      // できるので、その間に何も変わらなくなるまで「書き戻す → 読み込む」を繰り返す
+      // (同じファイルを開き直す場合も、読み込むのは必ず書き戻した後の中身になる)。
+      // 最後の確認から applyScreenshotResult までは await を挟まない
+      for (let round = 0; ; round++) {
+        if (round >= 5) {
+          toast.error("The image kept changing; the file was not opened");
+          return;
+        }
+        // 入力中のテキストは確定させてから書き戻す (pasteImage と同じ理由)
+        textOverlayRef?.deselect();
+        await tick();
+        const generation = imageGeneration;
+        const edits = editRevision;
+        if (!(await writeBackBeforeSwitching())) return;
+        const result = await invoke<ScreenshotResult>("load_image_file", { path });
+        const restored = await loadEditableProject(result);
+        // 待っている間に打ち始めたテキストは TextOverlay の中にしか無く、editRevision に出ない。
+        // 確定させてから比べる (確定すれば番号が進み、もう 1 周して書き戻す)
+        textOverlayRef?.deselect();
+        await tick();
+        if (seq !== fileOpenSeq) return;
+        if (imageGeneration !== generation || editRevision !== edits) continue;
+        applyScreenshotResult(result, "file", restored);
+        return;
+      }
     } catch (e) {
       console.error("Failed to load image:", e);
     }
@@ -1400,6 +1451,32 @@
 
   async function captureScreen(command: string = "take_screenshot_interactive") {
     isCapturing = true;
+    // 今の画像の注釈・トリミングを先にファイルへ書き戻す (CYBERNEURA-DEV-1541)。撮影結果は注釈と
+    // 履歴を空にして差し替えるので、書かないと付けた注釈が失われる。書き戻せなければ撮影しない。
+    // ウィンドウを隠す前に行い (隠した後は描画が止まりうる)、入力中のテキストは確定させてから書く。
+    // 書き戻しの間の編集も拾うまで繰り返す (isCapturing の間も画面は操作できる)
+    try {
+      for (let round = 0; ; round++) {
+        textOverlayRef?.deselect();
+        await tick();
+        const edits = editRevision;
+        if (!(await writeBackBeforeSwitching())) {
+          isCapturing = false;
+          return;
+        }
+        if (editRevision === edits) break;
+        if (round >= 5) {
+          // 書き戻しのたびに編集が重なって追いつけない。撮ると最後の編集が失われるのでやめる
+          toast.error("The image kept changing; the capture was not started");
+          isCapturing = false;
+          return;
+        }
+      }
+    } catch (e) {
+      console.error("Failed to write back before capturing:", e);
+      isCapturing = false;
+      return;
+    }
     // キャプチャ完了までウィンドウを非表示にする
     const appWindow = getCurrentWindow();
     try {
@@ -2145,14 +2222,18 @@
     return bytes;
   }
 
-  // 合成画像をファイルに書き出す（注釈やトリミングでファイルと食い違う場合のみ）
+  // 合成画像をファイルに書き出す (画面の状態がファイルの中身と食い違う場合のみ。fileState を参照)
   // メモリ上の元画像 (imageBase64) はそのまま保持する
   // compositeBytes が渡された場合は再レンダリングをスキップする
   // `rendered`: the state compositeBytes was drawn from (renderedState() taken before rendering).
   // Without it, passed bytes are written without a project
   async function saveCompositeToFile(compositeBytes?: Uint8Array, rendered?: RenderedState) {
-    if (!filePath || !imageBase64 || !needsFileWrite) return;
-    if (isUntouchedRestore()) return;
+    if (!filePath || !imageBase64) return;
+    // Let writes in flight finish (and note what they wrote) before comparing
+    await writeTail;
+    await tick();
+    if (!filePath || !imageBase64) return;
+    if (fileIsCurrent()) return;
     // 描画を待つ間に撮影・貼り付け等で画像が差し替わると、filePath は新しい画像を指すのに
     // 描いたのは古い画像になる。始めた時のパスと世代を控え、変わっていたら書かない
     const path = filePath;
@@ -2166,8 +2247,11 @@
         : imageBase64;
     if (imageGeneration !== generation) return;
     const project = compositeBytes && !rendered ? null : projectFor(state);
-    const warning = await invoke<string | null>("write_image_to_file", { path, dataBase64, project });
-    if (imageGeneration === generation) restoredState = null;
+    const warning = await writeImageFile(path, dataBase64, project);
+    // Bytes passed without the state they were drawn from: what the file holds is unknown
+    if (imageGeneration === generation) {
+      fileState = compositeBytes && !rendered ? null : writtenFileState(generation, state);
+    }
     sidebarRefresh++;
     warnProjectNotKept(warning);
   }
@@ -2233,8 +2317,8 @@
     if (imageGeneration !== generation) return;
     const project = projectFor(state);
     try {
-      const warning = await invoke<string | null>("write_image_to_file", { path, dataBase64, project });
-      if (imageGeneration === generation) restoredState = null;
+      const warning = await writeImageFile(path, dataBase64, project);
+      if (imageGeneration === generation) fileState = writtenFileState(generation, state);
       sidebarRefresh++;
       warnProjectNotKept(warning);
       invoke("show_notification", {
@@ -2413,7 +2497,6 @@
     textAnnotations = textAnnotations.map((t) => ({ ...t, x: t.x - cropX, y: t.y - cropY }));
     steps = steps.map((s) => ({ ...s, x: s.x - cropX, y: s.y - cropY }));
     magnifiers = magnifiers.map((m) => offsetMagnifierCopy(m, -cropX, -cropY, m.id));
-    imageModified = true;
     cropToolActive = false;
     cropRect = null;
     bumpImageRevision();

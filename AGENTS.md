@@ -136,13 +136,12 @@ Points to watch:
   transparent black outside the canvas, so if a mask sticking out is left as is, blur burns the alpha in too via
   `putImageData`, and mosaic makes the edge blocks semi-transparent, so **the original image you meant to hide shows through**.
   arrow / shape / text are only clipped by the canvas, so their coordinates can be kept as they are.
-- At the same time, set `imageModified`. `saveCompositeToFile()` decides whether to write with
-  `needsFileWrite` (= there are annotations or `imageModified`); if this is not included, after cropping,
-  ⌘C (copy path) / drag hands over **the uncropped original file on disk**.
+- The cropped base image differs from what the file holds (`fileState`, see "Write-back only when the file differs"),
+  so `saveCompositeToFile()` writes it; otherwise ⌘C (copy path) / drag would hand over **the uncropped original file on disk**.
   Do not remove the check and always write back (it causes pointless re-encoding degradation in lossy formats such as JPEG).
-- The undo snapshot (`EditSnapshot`) also holds the image base64 and dimensions. However, `imageModified` is
-  not reverted by undo — if the file has already been written back, rolling back leaves the disk changed, so
-  "memory = file" no longer holds.
+- The undo snapshot (`EditSnapshot`) also holds the image base64 and dimensions. Undoing a crop that was already written
+  back makes the base differ from the file again (it is written on the next write-back); undoing one that was never
+  written gets back to what the file holds.
 - After replacing the image, call `bumpImageRevision()`. MaskOverlay's mosaic samples from the displayed `<img>`,
   so unless the revision is bumped after decoding finishes, it freezes with a picture taken from the old image.
 - While the frame covers the whole image, dragging inside it is treated as "redraw the area". There is no outside of the frame,
@@ -542,8 +541,8 @@ the logical size. ⌘S write-back and the sidebar images stay at full size.
   The monitor is the one holding the main window (or the main monitor if none), with logical size = `size / scale_factor`.
 - **Images opened by paste / from a file are not downscaled** (the capture scale is unknown). The frontend keeps
   `imageFromCapture` via `applyScreenshotResult(result, source)` and passes it to `make_share_image` as `captured`.
-- **Copy passes the current PNG (`bytes`) as `data_base64` to be downscaled, and does not re-read the file** (after an undo,
-  `needsFileWrite` is false and the write-back is skipped, so the file still holds old annotations). Drag hands over the
+- **Copy passes the current PNG (`bytes`) as `data_base64` to be downscaled, and does not re-read the file** (the bytes
+  already are the picture to share; before DEV-1541 the file could also be stale after an undo). Drag hands over the
   file itself, so it reads `path`.
 - The downscaled PNG goes to `$TMPDIR/flashcap/share/<original name>.png` (`create_private_dir`, writes that do not follow symlinks), and
   `cleanup_share_dir` deletes it at startup. For copy, `ShareImage.data` (base64) is returned, and the frontend does not
@@ -620,7 +619,7 @@ The request said "the far left of the menu bar", but we read it as the in-app to
 - The list is reloaded when the image is replaced (`filePath` / `imageRevision`), on write-back (`sidebarRefresh`),
   when the save location changes (`save_directory` in `config-changed`), and when the window gains focus.
 - **A click "writes back the current image, then opens"** (`openFromSidebar`). The write-back is
-  `saveCompositeToFile()` (it writes only when `needsFileWrite`), and if it fails, the image is not opened (opening would lose the annotations).
+  `saveCompositeToFile()` (it writes only when the editor differs from what the file holds), and if it fails, the image is not opened (opening would lose the annotations).
   Editing remains possible during write-back and loading, so **before starting the write-back, note `editRevision` (a number that an
   $effect advances whenever the image or annotation contents change; it also catches changes that do not push undo = e.g. the color of the selected text),
   and if it has changed just before replacing, write back again** (until it stops changing; no await between the last check and the replacement).
@@ -654,12 +653,12 @@ Reopening that image from the sidebar or with Open With restores the base image 
   must have the PNG's dimensions. Otherwise (edited by another app, replaced, expired, broken JSON, annotations that do not validate in
   `parseProjectAnnotations`) the image opens flat as before. The match is checked by Rust (`load_image_project`); the frontend checks the
   dimensions and the annotation shapes (`restoreProject`).
-- After a restore `imageModified` is true: the base in memory differs from the file (which has the annotations burned in), so deleting every
-  annotation still writes the plain base back.
-- **While a restored image is untouched (`isUntouchedRestore`), write-backs (`saveCompositeToFile`: switching, copy, drag, shell commands) are
+- After a restore `fileState` is the restored base + annotations (what the file has burned in), so deleting every
+  annotation differs from it and writes the plain base back.
+- **While a restored image is untouched, write-backs (`saveCompositeToFile`: switching, copy, drag, shell commands) are
   skipped** — the file already is that composite, and rewriting would re-bake blur / mosaic with the current Preferences or overwrite an edit
-  another app made meanwhile. An explicit ⌘S still writes. "Untouched" also compares the export settings (blur / mosaic size / spotlight
-  darkness), and **any successful write clears it** (after ⌘S + Undo the annotations match the restore again, but the file does not).
+  another app made in the meantime. This is the general rule of "Write-back only when the file differs" below (`fileState`), not a
+  restore-only special case. An explicit ⌘S still writes.
 - **The PNG and the project always describe the same edit**: the state is noted before rendering (`renderedState`) and the project is only sent
   if nothing changed until the write (`projectFor`); otherwise the write goes out without a project (= the old one is removed, the image reopens flat).
 - OCR on a restored image reads the base image, i.e. text under masks too. That is the same as OCR during the original editing session
@@ -675,6 +674,28 @@ Reopening that image from the sidebar or with Open With restores the base image 
 - `write_image_to_file` takes an optional `project` and returns a warning string (or null) when the project could not be kept; the image itself is
   saved either way and the frontend shows a toast. `load_image_project` is in `APP_COMMANDS` in `build.rs` and `capabilities/default.json`.
 - Tests: `projects::tests` (read / write, match check, expiry, cleanup, symlinks) and `tests/editable-project.test.mts` (validation, building the input).
+
+## Write-back only when the file differs (src/lib/fileSync.ts, CYBERNEURA-DEV-1541)
+
+`saveCompositeToFile()` (copy path / image, drag, shell commands, and the write-back before the image is replaced) writes only when
+the editor shows something else than the file holds.
+
+- `fileState` in `+page.svelte` is the state the file is known to hold: set by `applyScreenshotResult` (a loaded image = the plain
+  base; a restored project = base + annotations, burned into the file) and by every successful write (the state that was rendered).
+  `fileHoldsState` compares generation, base image, annotation signature and — only when something is drawn — the export settings.
+- Do not go back to "has annotations or was cropped" (`needsFileWrite` / `imageModified`, removed): after a write, removing every
+  annotation left the file with the annotations burned in, and the next copy path / drag handed that file over.
+- Bytes written without the state they were drawn from set `fileState` to null (unknown → the next write-back writes).
+- A shell command may rewrite the file; `fileState` is left as is, so an unchanged image is not written over the command's result.
+- **Paths that replace the image write back first** and keep the image when that fails: sidebar, New Image from Clipboard,
+  and since DEV-1541 `captureScreen` (before the window is hidden) and `loadImageFile` (Open With / argv / drop). Text being
+  typed is committed first (`textOverlayRef.deselect()` + `tick()`). A new way to replace the image must do the same.
+  The exception is ⌘V (`pasteImage`), which asks before replacing and does not write back.
+- The noted state is only trusted when `editRevision` did not move between noting it and the end of the write
+  (`writtenFileState`): `renderComposite` reads the live annotations after an async decode, so an edit made and undone
+  while rendering would not show in the signature. Writes are serialized (`writeImageFile`), and a write-back waits for
+  writes in flight before it compares.
+- Tests: `tests/file-sync.test.mts`. Not checked on a real Mac.
 
 ## Auto-copy after capture (src-tauri/src/auto_copy.rs + src/lib/Toolbar.svelte)
 
