@@ -635,7 +635,9 @@ pixels, and `renderComposite` never reads the scale — so the saved / copied im
 - **Layout**: the viewport is `overflow-hidden` + centered while fitted (as before), and `overflow-auto` with no
   `justify-center` / `items-center` while zoomed — centering a larger child that way puts its left / top outside the
   scrollable area. The outer box (`canvasEl`, `m-auto shrink-0`) has the scaled size; the natural-size wrapper inside is
-  scaled with `transform` as before. `fitDisplayScale` is still measured from the viewport's content box (see above).
+  scaled with `transform` as before. **The outer box is `overflow-hidden`** (and carries the rounded corners and the
+  shadow): a transform does not shrink scrollable overflow, so below 100% the inner box's natural size would extend the
+  scroll range past the image. `fitDisplayScale` is still measured from the viewport's content box (see above).
 - **Space + drag pans** while zoomed: keydown Space arms it (`panArmed`; not in text entry, on a checkbox / radio / select, or in the sidebar, which uses
   Space itself), and a capture-phase `pointerdown` / `mousedown` listener on the viewport stops the press before the
   overlays' handlers and scrolls instead. Space is swallowed while zoomed (keydown and keyup), so a focused toolbar button

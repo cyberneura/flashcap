@@ -3131,14 +3131,17 @@
       />
     {:else if imageUrl}
       <!-- The outer box has the scaled size (what the viewport lays out and scrolls); the inner one
-           keeps the natural size and is scaled into it -->
+           keeps the natural size and is scaled into it. The outer box clips: a transform does not
+           shrink the scrollable overflow, so below 100% the inner box's natural size would
+           otherwise extend the scroll range past the image. The shadow is the outer box's own,
+           which its overflow does not clip. -->
       <div
         bind:this={canvasEl}
-        class="relative m-auto shrink-0"
+        class="relative m-auto shrink-0 overflow-hidden rounded shadow-[0_4px_20px_rgba(0,0,0,0.5)]"
         style="width:{naturalWidth * displayScale}px;height:{naturalHeight * displayScale}px;"
       >
       <div
-        class="absolute left-0 top-0 rounded shadow-[0_4px_20px_rgba(0,0,0,0.5)] overflow-hidden"
+        class="absolute left-0 top-0 overflow-hidden"
         style="width:{naturalWidth}px;height:{naturalHeight}px;transform:scale({displayScale});transform-origin:top left;"
       >
         <img
