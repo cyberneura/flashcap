@@ -50,7 +50,7 @@ export function offsetCopy<T extends { id: string; x: number; y: number }>(
   return { ...source, id, x: source.x + dx, y: source.y + dy };
 }
 
-/** 矢印の複製 (始点と終点を同じだけずらす) */
+/** 矢印の複製 (始点と終点、曲げていれば曲がりの点も同じだけずらす)。トリミング後の位置ずらしにも使う */
 export function offsetArrowCopy(source: Arrow, dx: number, dy: number, id: string): Arrow {
   return {
     ...source,
@@ -59,6 +59,8 @@ export function offsetArrowCopy(source: Arrow, dx: number, dy: number, id: strin
     startY: source.startY + dy,
     endX: source.endX + dx,
     endY: source.endY + dy,
+    // A bent arrow carries its bend along (CYBERNEURA-DEV-1543)
+    ...(source.bend ? { bend: { x: source.bend.x + dx, y: source.bend.y + dy } } : {}),
   };
 }
 

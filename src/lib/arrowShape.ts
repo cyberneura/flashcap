@@ -3,7 +3,7 @@
 // DOM に触らない部分。ArrowOverlay.svelte (画面) と +page.svelte の renderComposite (書き出し) が
 // 同じ判定を使う。tests/arrow-shape.test.mts から直接呼ぶ。
 
-import type { ArrowHead } from "./types";
+import type { Arrow, ArrowHead } from "./types";
 
 /** 既定の形。この項目が入る前の設定ファイル・矢印は Skitch 式 (頭が始点側) のまま読む */
 export const DEFAULT_ARROW_HEAD: ArrowHead = "start";
@@ -43,4 +43,261 @@ export function snapEndpoint(
   if (ax <= ay * tan225) return { x: fromX, y: toY };
   const d = Math.min(ax, ay);
   return { x: fromX + Math.sign(dx) * d, y: fromY + Math.sign(dy) * d };
+}
+
+// ---- Geometry of the drawn arrow, straight or bent (CYBERNEURA-DEV-1543) ----
+//
+// `bend` is the point the curve passes through at its middle. The curve is a quadratic Bezier from
+// start to end whose control point is derived from it (`arrowControlPoint`), so the handle the user
+// drags sits on the line they see. The screen (ArrowOverlay.svelte) and the export (renderComposite)
+// both draw `arrowGeometry().shaft` and `.head`, so they cannot drift apart.
+
+export interface ArrowPoint {
+  x: number;
+  y: number;
+}
+
+/** The part of an arrow its shape depends on */
+export type ArrowLine = Pick<Arrow, "startX" | "startY" | "endX" | "endY" | "bend">;
+
+/** Middle of the straight line between the ends */
+export function arrowChordMidpoint(arrow: ArrowLine): ArrowPoint {
+  return { x: (arrow.startX + arrow.endX) / 2, y: (arrow.startY + arrow.endY) / 2 };
+}
+
+/** Where the bend handle sits: on the curve's middle, or on the middle of a straight arrow */
+export function arrowMidpoint(arrow: ArrowLine): ArrowPoint {
+  return arrow.bend ? { x: arrow.bend.x, y: arrow.bend.y } : arrowChordMidpoint(arrow);
+}
+
+/**
+ * Control point of the quadratic through `bend` at t = 0.5, or null for a straight arrow.
+ * B(0.5) = S/4 + C/2 + E/4, so C = 2 * bend - (S + E) / 2
+ */
+export function arrowControlPoint(arrow: ArrowLine): ArrowPoint | null {
+  if (!arrow.bend) return null;
+  const mid = arrowChordMidpoint(arrow);
+  return { x: 2 * arrow.bend.x - mid.x, y: 2 * arrow.bend.y - mid.y };
+}
+
+/**
+ * The arrow with its middle dragged to `pt`. Within `straightenWithin` px of the straight line's
+ * middle the bend is dropped, so an arrow nudged back is exactly a straight one again
+ */
+export function withArrowBend<T extends ArrowLine>(arrow: T, pt: ArrowPoint, straightenWithin = 0): T {
+  const mid = arrowChordMidpoint(arrow);
+  if (Math.hypot(pt.x - mid.x, pt.y - mid.y) <= straightenWithin) return straightenedArrow(arrow);
+  return { ...arrow, bend: { x: pt.x, y: pt.y } };
+}
+
+/** The arrow without its bend (the key is removed, not set to undefined: it is saved as JSON and compared) */
+export function straightenedArrow<T extends ArrowLine>(arrow: T): T {
+  if (!arrow.bend) return arrow;
+  const { bend: _bend, ...rest } = arrow;
+  return rest as T;
+}
+
+/**
+ * The arrow with one end moved. A bend keeps its offset from the middle of the straight line, so the
+ * curve follows the end instead of staying pinned where it was
+ */
+export function withArrowEnd<T extends ArrowLine>(arrow: T, end: "start" | "end", pt: ArrowPoint): T {
+  const moved = end === "start" ? { ...arrow, startX: pt.x, startY: pt.y } : { ...arrow, endX: pt.x, endY: pt.y };
+  if (!arrow.bend) return moved;
+  const before = arrowChordMidpoint(arrow);
+  const after = arrowChordMidpoint(moved);
+  return { ...moved, bend: { x: arrow.bend.x + after.x - before.x, y: arrow.bend.y + after.y - before.y } };
+}
+
+/** Segments used when the curve is flattened for hit testing */
+const ARROW_CURVE_SAMPLES = 16;
+
+/** The arrow's line as a polyline: the two ends when straight, the sampled curve when bent */
+export function arrowCurvePoints(arrow: ArrowLine): ArrowPoint[] {
+  const s = { x: arrow.startX, y: arrow.startY };
+  const e = { x: arrow.endX, y: arrow.endY };
+  const c = arrowControlPoint(arrow);
+  if (!c) return [s, e];
+  const out: ArrowPoint[] = [s];
+  for (let i = 1; i <= ARROW_CURVE_SAMPLES; i++) {
+    const t = i / ARROW_CURVE_SAMPLES;
+    const u = 1 - t;
+    out.push({ x: u * u * s.x + 2 * u * t * c.x + t * t * e.x, y: u * u * s.y + 2 * u * t * c.y + t * t * e.y });
+  }
+  return out;
+}
+
+function distToSegment(px: number, py: number, a: ArrowPoint, b: ArrowPoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) return Math.hypot(px - a.x, py - a.y);
+  const t = Math.max(0, Math.min(1, ((px - a.x) * dx + (py - a.y) * dy) / lenSq));
+  return Math.hypot(px - (a.x + t * dx), py - (a.y + t * dy));
+}
+
+/** Distance from (px, py) to the arrow's line as drawn (the curve when bent) */
+export function distToArrow(arrow: ArrowLine, px: number, py: number): number {
+  const pts = arrowCurvePoints(arrow);
+  let best = Infinity;
+  for (let i = 1; i < pts.length; i++) best = Math.min(best, distToSegment(px, py, pts[i - 1], pts[i]));
+  return best;
+}
+
+export interface ArrowGeometry {
+  /** SVG path data of the shaft: `M x y L x y` when straight, `M x y Q cx cy x y` when bent */
+  shaft: string;
+  /** The head triangle (tip first), or null for a line without a head */
+  head: [ArrowPoint, ArrowPoint, ArrowPoint] | null;
+}
+
+/**
+ * What to draw for an arrow. `headSize` is the head's length in image px (thickness x annotation
+ * scale x 4). Never null today (kept nullable for callers); ends on one point give a dot.
+ *
+ * The head points away from the end when straight; when bent, away from the point of the curve one
+ * head length along, so its base sits on the curve. The shaft begins half a head inside the head so
+ * that the shadow does not show a seam between them; for a curve that is the same curve cut at the
+ * matching t (de Casteljau), not a different curve, so the bend handle stays on the line. The shaft
+ * of a short, sharply bent arrow never starts beyond the bend (t <= 0.5).
+ */
+export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, headSize: number): ArrowGeometry | null {
+  const s = { x: arrow.startX, y: arrow.startY };
+  const e = { x: arrow.endX, y: arrow.endY };
+  const c = arrowControlPoint(arrow);
+  // Direction the head points in: from a point of the line back to the start. Straight: the end.
+  // Bent: the point of the curve one head length away, so the head's axis is the chord across the
+  // stretch of curve it covers and its base sits on the curve. (The tangent at the start alone is
+  // wrong when the control point is close to the start: the curve turns away within the head and
+  // would leave it through the side, detached from the base.)
+  // A loop shorter than the head (the ends on one point, a small bend) never gets a head length
+  // away: aim at its farthest point instead of at the end, which is the start itself.
+  const toward = c ? headTarget(s, c, e, headSize) : e;
+  const len = Math.hypot(s.x - toward.x, s.y - toward.y);
+  if (len === 0) {
+    // Everything on one point (an end dragged onto the other, no bend left): a dot, as the round
+    // line caps draw it
+    return { shaft: `M ${s.x} ${s.y} L ${e.x} ${e.y}`, head: null };
+  }
+  const ux = (s.x - toward.x) / len;
+  const uy = (s.y - toward.y) / len;
+  const withHead = hasArrowHead(arrow);
+
+  let head: ArrowGeometry["head"] = null;
+  if (withHead) {
+    const bx = s.x - ux * headSize;
+    const by = s.y - uy * headSize;
+    const halfW = headSize * 0.4;
+    head = [
+      { x: s.x, y: s.y },
+      { x: bx - uy * halfW, y: by + ux * halfW },
+      { x: bx + uy * halfW, y: by - ux * halfW },
+    ];
+  }
+
+  if (!c) {
+    const from = withHead ? { x: s.x - ux * headSize * 0.5, y: s.y - uy * headSize * 0.5 } : s;
+    return { shaft: `M ${from.x} ${from.y} L ${e.x} ${e.y}`, head };
+  }
+  if (!withHead) return { shaft: `M ${s.x} ${s.y} Q ${c.x} ${c.y} ${e.x} ${e.y}`, head };
+  // Half a head along, or as far as the curve stays inside the head: a tight bend leaves the
+  // triangle through its side before that, and a shaft starting out there would not touch it
+  let t = curveParamAtDistance(s, c, e, headSize * 0.5, 0.5);
+  if (head) {
+    const tMax = t;
+    for (let i = TRIM_STEPS; i > 0 && !inTriangle(quadPoint(s, c, e, t), head); i--) {
+      t = (tMax * (i - 1)) / TRIM_STEPS;
+    }
+  }
+  const u = 1 - t;
+  const from = quadPoint(s, c, e, t);
+  const control = { x: u * c.x + t * e.x, y: u * c.y + t * e.y };
+  return { shaft: `M ${from.x} ${from.y} Q ${control.x} ${control.y} ${e.x} ${e.y}`, head };
+}
+
+/** Steps used to find where the shaft of a bent arrow starts */
+const TRIM_STEPS = 64;
+
+function quadPoint(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, t: number): ArrowPoint {
+  const u = 1 - t;
+  return { x: u * u * s.x + 2 * u * t * c.x + t * t * e.x, y: u * u * s.y + 2 * u * t * c.y + t * t * e.y };
+}
+
+/** Whether p is inside (or on the edge of) the triangle. */
+function inTriangle(p: ArrowPoint, tri: readonly [ArrowPoint, ArrowPoint, ArrowPoint]): boolean {
+  const side = (a: ArrowPoint, b: ArrowPoint) => (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y);
+  const d1 = side(tri[0], tri[1]);
+  const d2 = side(tri[1], tri[2]);
+  const d3 = side(tri[2], tri[0]);
+  const eps = 1e-9;
+  return !((d1 < -eps || d2 < -eps || d3 < -eps) && (d1 > eps || d2 > eps || d3 > eps));
+}
+
+/** The point of the quadratic S-C-E the head aims at: one head length from S, or the farthest there is. */
+function headTarget(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, headSize: number): ArrowPoint {
+  // Whether the curve gets that far is the search's own answer (a sample at or beyond the
+  // distance), not a comparison of the interpolated point, which lands a hair short of it
+  const t = firstParamAtDistance(s, c, e, headSize, 1);
+  if (t !== null) return quadPoint(s, c, e, t);
+  let far = s;
+  let farD = 0;
+  for (let i = 1; i <= TRIM_STEPS; i++) {
+    const p = quadPoint(s, c, e, i / TRIM_STEPS);
+    const d = Math.hypot(p.x - s.x, p.y - s.y);
+    if (d > farD) {
+      far = p;
+      farD = d;
+    }
+  }
+  return far;
+}
+
+/**
+ * The t (0 .. maxT) at which the quadratic S-C-E is first `distance` away from S in a straight line,
+ * or maxT if it does not get that far. The head is a straight triangle from S, so distances from S
+ * are what matter: estimating from the speed at the start leaves a gap when the control point is
+ * close to the start (the curve is slow there and fast afterwards).
+ */
+function curveParamAtDistance(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, distance: number, maxT: number): number {
+  return firstParamAtDistance(s, c, e, distance, maxT) ?? maxT;
+}
+
+/** As curveParamAtDistance, but null when the curve does not get `distance` away within 0 .. maxT. */
+function firstParamAtDistance(
+  s: ArrowPoint,
+  c: ArrowPoint,
+  e: ArrowPoint,
+  distance: number,
+  maxT: number,
+): number | null {
+  if (distance <= 0) return 0;
+  let prevT = 0;
+  let prevD = 0;
+  for (let i = 1; i <= TRIM_STEPS; i++) {
+    const t = (i / TRIM_STEPS) * maxT;
+    const p = quadPoint(s, c, e, t);
+    const d = Math.hypot(p.x - s.x, p.y - s.y);
+    if (d >= distance) return prevT + ((distance - prevD) / (d - prevD)) * (t - prevT);
+    prevT = t;
+    prevD = d;
+  }
+  return null;
+}
+
+/**
+ * Whether the bend handle can be used: it must be clear of both end handles on screen, or a press on
+ * it would grab an end instead (short arrows, or a bend dragged next to an end). `clearance` is in
+ * image px
+ */
+export function bendHandleClear(arrow: ArrowLine, clearance: number): boolean {
+  const mid = arrowMidpoint(arrow);
+  return (
+    Math.hypot(mid.x - arrow.startX, mid.y - arrow.startY) >= clearance &&
+    Math.hypot(mid.x - arrow.endX, mid.y - arrow.endY) >= clearance
+  );
+}
+
+/** `points` attribute / polygon outline of the head */
+export function arrowHeadPointsAttr(head: NonNullable<ArrowGeometry["head"]>): string {
+  return head.map((p) => `${p.x},${p.y}`).join(" ");
 }

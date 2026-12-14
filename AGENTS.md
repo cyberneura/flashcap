@@ -277,6 +277,31 @@ restyle and `annotationScale` are all the arrow's.
 - Shift while drawing or dragging an end point snaps to 0 / 45 / 90 degrees around the other end (`snapEndpoint`; for both shapes).
 - Tests are in `tests/arrow-shape.test.mts`.
 
+### Bent arrows and lines (`Arrow.bend`, CYBERNEURA-DEV-1543)
+
+`Arrow.bend?: { x, y }` (image natural-resolution px) is the point the curve passes through at its middle; missing = straight.
+There is no new tool or key: a selected arrow / line shows a third, smaller handle at its middle, dragging it bends the arrow,
+double-clicking it (or dragging it back within `STRAIGHTEN_SNAP_PX` screen px of the straight line's middle) straightens it.
+
+- **The curve is a quadratic Bezier whose control point is derived from `bend`** (`arrowControlPoint`: `C = 2 * bend - (S + E) / 2`),
+  so the handle sits on the drawn line. Do not store the control point instead.
+- **The screen and the export draw the same thing from one function**: `arrowGeometry(arrow, headSize)` returns the shaft as SVG path
+  data and the head triangle. `ArrowOverlay.svelte` puts the string in `<path d>`, `renderComposite` strokes `new Path2D(shaft)`.
+  A straight arrow gets the same numbers as before bends existed (`M … L …`, pinned by the tests). Do not compute the shaft or the head
+  anywhere else.
+- The head points away from the point of the curve one head length along (its base sits on the curve) — not along the tangent at the
+  start, which detaches the head when the bend is close to the start. The shaft starts half a head inside the head, like the
+  straight arrow (earlier when a tight bend leaves the triangle before that: the start is always inside the head); for a curve that is the same curve cut at the matching `t` (de Casteljau), so the middle stays on `bend`.
+- Hit testing uses the flattened curve (`distToArrow` / `arrowCurvePoints`, 16 segments), so a bent arrow is picked on the line the user sees.
+- Moving an end keeps the bend's offset from the middle of the straight line (`withArrowEnd`). `offsetArrowCopy` (⌘D, Option+drag, the
+  shift after a crop) moves `bend` too. Straightening removes the key (`straightenedArrow`) rather than setting it to `undefined` — the
+  arrows are compared as JSON for Undo / the write-back check.
+- Saved projects: `bend` is optional in `editableProject.ts`; a present value that is not `{ x, y }` finite numbers opens the image flat.
+- The bend drag pushes its Undo entry on the first move that changes the arrow, not on press, so a double-click is one Undo step
+  and a nudge inside the snap range leaves Undo / Redo alone.
+- The middle handle is shown and hit only when it is `BEND_HANDLE_CLEARANCE_PX` screen px clear of both end handles
+  (`bendHandleClear`); otherwise a press on it would grab an end. A short arrow is lengthened first.
+
 ## Freehand pen (src/lib/stroke.ts + src/lib/StrokeOverlay.svelte, CYBERNEURA-DEV-1401)
 
 A dragged line kept as `Stroke.points` (image natural-resolution px) in its own array, `strokes` in `+page.svelte`.
