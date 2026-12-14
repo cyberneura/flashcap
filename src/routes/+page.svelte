@@ -91,7 +91,7 @@
   let textOverlayRef = $state<ReturnType<typeof TextOverlay> | null>(null);
   let stepOverlayRef = $state<ReturnType<typeof StepOverlay> | null>(null);
   let magnifierOverlayRef = $state<ReturnType<typeof MagnifierOverlay> | null>(null);
-  import { DEFAULT_ARROW_HEAD, hasArrowHead, parseArrowHead } from "$lib/arrowShape";
+  import { DEFAULT_ARROW_HEAD, arrowGeometry, parseArrowHead } from "$lib/arrowShape";
   import {
     EDITABLE_REOPEN_KEY,
     buildProjectInput,
@@ -1987,51 +1987,34 @@
         // MaskOverlay / ShapeOverlay / TextOverlay). Until 0.25.0 they were drawn first, so a mask blurred / covered
         // an arrow in the export while it stayed on top on screen, and a text background box would have hidden it
         for (const arrow of arrows) {
-          const sx = arrow.startX;
-          const sy = arrow.startY;
-          const ex = arrow.endX;
-          const ey = arrow.endY;
           const t = arrow.thickness * k;
-          const hs = t * 4;
+          // 軸と頭の形は画面 (ArrowOverlay.svelte) と同じ arrowGeometry から取る。曲げた矢印
+          // (CYBERNEURA-DEV-1543) も直線も、画面と同じ path 文字列をそのまま描く
+          const geo = arrowGeometry(arrow, t * 4);
+          if (!geo) continue;
+          const shaft = new Path2D(geo.shaft);
+          const head = geo.head;
 
-          const dx = sx - ex;
-          const dy = sy - ey;
-          const len = Math.sqrt(dx * dx + dy * dy);
-          if (len === 0) continue;
-
-          const ux = dx / len;
-          const uy = dy / len;
-          // 直線 (頭なし) は頭を描かず、線を始点から引く (CYBERNEURA-DEV-1402。画面は ArrowOverlay.svelte)
-          const withHead = hasArrowHead(arrow);
-
-          // 矢印頭の50%まで入り込ませてシームを防ぐ
-          const lsX = withHead ? sx - ux * hs * 0.5 : sx;
-          const lsY = withHead ? sy - uy * hs * 0.5 : sy;
-
-          const perpX = -uy;
-          const perpY = ux;
-          const halfW = hs * 0.4;
-          const bX = sx - ux * hs;
-          const bY = sy - uy * hs;
+          function traceHead(c: CanvasRenderingContext2D) {
+            if (!head) return;
+            c.beginPath();
+            c.moveTo(head[0].x, head[0].y);
+            c.lineTo(head[1].x, head[1].y);
+            c.lineTo(head[2].x, head[2].y);
+            c.closePath();
+          }
 
           // 描画ヘルパー: 白枠を指定コンテキストに描画
           function drawWhiteStroke(c: CanvasRenderingContext2D) {
             c.strokeStyle = "white";
             c.lineWidth = t + 4 * k;
             c.lineCap = "round";
-            c.beginPath();
-            c.moveTo(lsX, lsY);
-            c.lineTo(ex, ey);
-            c.stroke();
-            if (!withHead) return;
+            c.stroke(shaft);
+            if (!head) return;
 
             c.fillStyle = "white";
             c.lineJoin = "round";
-            c.beginPath();
-            c.moveTo(sx, sy);
-            c.lineTo(bX + perpX * halfW, bY + perpY * halfW);
-            c.lineTo(bX - perpX * halfW, bY - perpY * halfW);
-            c.closePath();
+            traceHead(c);
             c.fill();
             c.lineWidth = 4 * k;
             c.stroke();
@@ -2042,18 +2025,11 @@
             c.strokeStyle = arrow.color;
             c.lineWidth = t;
             c.lineCap = "round";
-            c.beginPath();
-            c.moveTo(lsX, lsY);
-            c.lineTo(ex, ey);
-            c.stroke();
-            if (!withHead) return;
+            c.stroke(shaft);
+            if (!head) return;
 
             c.fillStyle = arrow.color;
-            c.beginPath();
-            c.moveTo(sx, sy);
-            c.lineTo(bX + perpX * halfW, bY + perpY * halfW);
-            c.lineTo(bX - perpX * halfW, bY - perpY * halfW);
-            c.closePath();
+            traceHead(c);
             c.fill();
           }
 
@@ -2479,11 +2455,8 @@
     imageUrl = dataUrl;
     naturalWidth = cropW;
     naturalHeight = cropH;
-    arrows = arrows.map((a) => ({
-      ...a,
-      startX: a.startX - cropX, startY: a.startY - cropY,
-      endX: a.endX - cropX, endY: a.endY - cropY,
-    }));
+    // offsetArrowCopy は曲がりの点 (bend) も一緒にずらす
+    arrows = arrows.map((a) => offsetArrowCopy(a, -cropX, -cropY, a.id));
     strokes = strokes.map((st) => offsetStrokeCopy(st, -cropX, -cropY, st.id));
     // mask は画像の外へはみ出したままにできない。renderComposite() の getImageData は
     // キャンバス外を transparent black で返すため、blur はアルファごと putImageData で

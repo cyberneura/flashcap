@@ -2,7 +2,17 @@
   import type { Arrow, ArrowSettings } from "./types";
   import { exceedsDragSlop } from "./textHit";
   import { offsetArrowCopy } from "./duplicate";
-  import { hasArrowHead, snapEndpoint } from "./arrowShape";
+  import {
+    arrowGeometry,
+    arrowHeadPointsAttr,
+    arrowMidpoint,
+    bendHandleClear,
+    distToArrow,
+    snapEndpoint,
+    straightenedArrow,
+    withArrowBend,
+    withArrowEnd,
+  } from "./arrowShape";
 
   interface Props {
     arrows: Arrow[];
@@ -21,7 +31,10 @@
   let { arrows, settings, toolActive, interactive, scale, annotationScale = 1, onArrowsChange, onBeforeMutate, selectedId = $bindable(null) }: Props = $props();
 
   // "duplicate" = Option / Alt で押して、動き始めるのを待っている。"move-all" = 複製した矢印を丸ごと動かす
-  let dragging = $state<"draw" | "move-start" | "move-end" | "duplicate" | "move-all" | null>(null);
+  // "move-bend" = 中点のハンドルを引いて曲げている (CYBERNEURA-DEV-1543)
+  let dragging = $state<"draw" | "move-start" | "move-end" | "move-bend" | "duplicate" | "move-all" | null>(null);
+  /** 曲げのドラッグで、元に戻す用の履歴をもう積んだか (ハンドルを押しただけ・ダブルクリックでは積まない) */
+  let bendMutated = false;
   /** Option / Alt+ドラッグで複製する元と、押した位置 */
   let duplicateSource: Arrow | null = null;
   let duplicateStart: { x: number; y: number } | null = null;
@@ -36,58 +49,23 @@
     return thickness * annotationScale * 4;
   }
 
-  // Skitch style: arrowhead at drag start point (start side)
-  function arrowHeadPoints(arrow: Arrow): string {
-    // 直線 (頭なし) は頭を描かない (CYBERNEURA-DEV-1402)
-    if (!hasArrowHead(arrow)) return "";
-    const dx = arrow.startX - arrow.endX;
-    const dy = arrow.startY - arrow.endY;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len === 0) return "";
-
-    const hs = headSize(arrow.thickness);
-    const ux = dx / len;
-    const uy = dy / len;
-    const tipX = arrow.startX;
-    const tipY = arrow.startY;
-    const bX = tipX - ux * hs;
-    const bY = tipY - uy * hs;
-    const perpX = -uy;
-    const perpY = ux;
-    const halfW = hs * 0.4;
-
-    return `${tipX},${tipY} ${bX + perpX * halfW},${bY + perpY * halfW} ${bX - perpX * halfW},${bY - perpY * halfW}`;
+  /** 描く形 (軸と頭)。画面と書き出し (renderComposite) が同じ arrowGeometry を使う */
+  function geometry(arrow: Arrow) {
+    return arrowGeometry(arrow, headSize(arrow.thickness));
   }
 
-  // 棒の開始点を矢印頭の内側まで延長し、影描画時のシームを防ぐ
-  function lineStart(arrow: Arrow): { x: number; y: number } {
-    // 頭が無ければ線は始点から (端は stroke-linecap="round" で丸まる)
-    if (!hasArrowHead(arrow)) return { x: arrow.startX, y: arrow.startY };
-    const dx = arrow.startX - arrow.endX;
-    const dy = arrow.startY - arrow.endY;
-    const len = Math.sqrt(dx * dx + dy * dy);
-    if (len === 0) return { x: arrow.startX, y: arrow.startY };
+  /** 中点のハンドルを直線の中点へここまで寄せたら直線に戻す (画面上の px) */
+  const STRAIGHTEN_SNAP_PX = 4;
+  /**
+   * 中点のハンドルを出す・つかめるのは、両端のハンドルからこれだけ離れている時だけ (画面上の px)。
+   * 端点の当たり判定 (10px) と重なると、中点を押したつもりで端点が動く。短い矢印は端点で伸ばしてから曲げる
+   */
+  const BEND_HANDLE_CLEARANCE_PX = 18;
 
-    const hs = headSize(arrow.thickness);
-    const ux = dx / len;
-    const uy = dy / len;
-    // 矢印頭の50%まで入り込ませる（ポリゴンが上に描画されるので見た目は変わらない）
-    return {
-      x: arrow.startX - ux * hs * 0.5,
-      y: arrow.startY - uy * hs * 0.5,
-    };
-  }
-
-  function distToArrow(arrow: Arrow, px: number, py: number): number {
-    const { startX: x1, startY: y1, endX: x2, endY: y2 } = arrow;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const lenSq = dx * dx + dy * dy;
-    if (lenSq === 0) return Math.sqrt((px - x1) ** 2 + (py - y1) ** 2);
-    const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
-    const projX = x1 + t * dx;
-    const projY = y1 + t * dy;
-    return Math.sqrt((px - projX) ** 2 + (py - projY) ** 2);
+  function bendHandleAt(arrow: Arrow, pt: { x: number; y: number }): boolean {
+    if (!bendHandleClear(arrow, BEND_HANDLE_CLEARANCE_PX / scale)) return false;
+    const mid = arrowMidpoint(arrow);
+    return nearPoint(pt.x, pt.y, mid.x, mid.y);
   }
 
   function nearPoint(px: number, py: number, x: number, y: number): boolean {
@@ -131,6 +109,12 @@
           dragging = "move-end";
           return;
         }
+        // 中点のハンドル: 引くと曲がる
+        if (bendHandleAt(sel, pt)) {
+          bendMutated = false;
+          dragging = "move-bend";
+          return;
+        }
       }
     }
 
@@ -170,7 +154,8 @@
       const sel = arrows.find((a) => a.id === selectedId);
       if (sel) {
         if (nearPoint(pt.x, pt.y, sel.startX, sel.startY) ||
-            nearPoint(pt.x, pt.y, sel.endX, sel.endY)) {
+            nearPoint(pt.x, pt.y, sel.endX, sel.endY) ||
+            bendHandleAt(sel, pt)) {
           hoverCursor = "move";
           return;
         }
@@ -210,10 +195,37 @@
     } else if (dragging === "move-all" && selectedId && moveOrig && duplicateStart) {
       const moved = offsetArrowCopy(moveOrig, pt.x - duplicateStart.x, pt.y - duplicateStart.y, moveOrig.id);
       onArrowsChange(arrows.map((a) => (a.id === selectedId ? moved : a)));
+    } else if (dragging === "move-bend" && selectedId) {
+      // ボタンを画像の外で離すと mouseup がここへ来ない。押していないのに動いたら、そこで終える
+      if (e.buttons === 0) {
+        dragging = null;
+        return;
+      }
+      const current = arrows.find((a) => a.id === selectedId);
+      if (!current) return;
+      const next = withArrowBend(current, pt, STRAIGHTEN_SNAP_PX / scale);
+      // 直線のまま (吸着の範囲内で動かしただけ) なら何も変えない。履歴も積まない (Redo を捨てないため)
+      if (next === current) return;
+      if (!bendMutated) {
+        onBeforeMutate?.();
+        bendMutated = true;
+      }
+      onArrowsChange(arrows.map((a) => (a.id === selectedId ? next : a)));
     } else {
       if (dragging === "move-start" || dragging === "move-end") endpointMoved = true;
       applyEndpointDrag(pt, e.shiftKey);
     }
+  }
+
+  /** 中点のハンドルをダブルクリック: 直線に戻す */
+  function handleDoubleClick(e: MouseEvent) {
+    if (!selectedId) return;
+    const pt = getSvgCoords(e);
+    const sel = arrows.find((a) => a.id === selectedId);
+    if (!pt || !sel?.bend) return;
+    if (!bendHandleAt(sel, pt)) return;
+    onBeforeMutate?.();
+    onArrowsChange(arrows.map((a) => (a.id === selectedId ? straightenedArrow(a) : a)));
   }
 
   /**
@@ -229,7 +241,8 @@
         arrows.map((a) => {
           if (a.id !== selectedId) return a;
           const start = shift ? snapEndpoint(a.endX, a.endY, pt.x, pt.y) : pt;
-          return { ...a, startX: start.x, startY: start.y };
+          // 曲げてある矢印は、曲がりも端点に付いて動く (withArrowEnd)
+          return withArrowEnd(a, "start", start);
         })
       );
     } else if (dragging === "move-end" && selectedId) {
@@ -237,7 +250,7 @@
         arrows.map((a) => {
           if (a.id !== selectedId) return a;
           const end = shift ? snapEndpoint(a.startX, a.startY, pt.x, pt.y) : pt;
-          return { ...a, endX: end.x, endY: end.y };
+          return withArrowEnd(a, "end", end);
         })
       );
     }
@@ -293,7 +306,8 @@
   onmousedown={handleMouseDown}
   onmousemove={handleMouseMove}
   onmouseup={handleMouseUp}
-  style:cursor={dragging === "move-start" || dragging === "move-end" ? "move" : hoverCursor}
+  ondblclick={handleDoubleClick}
+  style:cursor={dragging === "move-start" || dragging === "move-end" || dragging === "move-bend" ? "move" : hoverCursor}
   style:pointer-events={interactive ? "auto" : "none"}
 >
   <defs>
@@ -305,15 +319,16 @@
   </defs>
 
   {#each allArrows as arrow (arrow.id)}
-    {@const ls = lineStart(arrow)}
-    {@const hp = arrowHeadPoints(arrow)}
+    {@const geo = geometry(arrow)}
+    {@const shaft = geo?.shaft ?? ""}
+    {@const hp = geo?.head ? arrowHeadPointsAttr(geo.head) : ""}
     {@const isSelected = arrow.id === selectedId}
 
     {#if arrow.dropShadow && arrow.whiteStroke}
       <!-- 白枠のみに影を適用 -->
       <g filter="url(#arrow-shadow)">
-        <line
-          x1={ls.x} y1={ls.y} x2={arrow.endX} y2={arrow.endY}
+        <path
+          d={shaft} fill="none"
           stroke="white"
           stroke-width={(arrow.thickness + 4) * annotationScale}
           stroke-linecap="round"
@@ -321,8 +336,8 @@
         {#if hp}<polygon points={hp} fill="white" stroke="white" stroke-width={4 * annotationScale} stroke-linejoin="round" />{/if}
       </g>
       <!-- 本体は影なし -->
-      <line
-        x1={ls.x} y1={ls.y} x2={arrow.endX} y2={arrow.endY}
+      <path
+        d={shaft} fill="none"
         stroke={arrow.color}
         stroke-width={arrow.thickness * annotationScale}
         stroke-linecap="round"
@@ -331,8 +346,8 @@
     {:else if arrow.dropShadow}
       <!-- 影あり・白枠なし -->
       <g filter="url(#arrow-shadow)">
-        <line
-          x1={ls.x} y1={ls.y} x2={arrow.endX} y2={arrow.endY}
+        <path
+          d={shaft} fill="none"
           stroke={arrow.color}
           stroke-width={arrow.thickness * annotationScale}
           stroke-linecap="round"
@@ -342,16 +357,16 @@
     {:else}
       <!-- 影なし -->
       {#if arrow.whiteStroke}
-        <line
-          x1={ls.x} y1={ls.y} x2={arrow.endX} y2={arrow.endY}
+        <path
+          d={shaft} fill="none"
           stroke="white"
           stroke-width={(arrow.thickness + 4) * annotationScale}
           stroke-linecap="round"
         />
         {#if hp}<polygon points={hp} fill="white" stroke="white" stroke-width={4 * annotationScale} stroke-linejoin="round" />{/if}
       {/if}
-      <line
-        x1={ls.x} y1={ls.y} x2={arrow.endX} y2={arrow.endY}
+      <path
+        d={shaft} fill="none"
         stroke={arrow.color}
         stroke-width={arrow.thickness * annotationScale}
         stroke-linecap="round"
@@ -362,6 +377,11 @@
     {#if isSelected}
       <circle cx={arrow.startX} cy={arrow.startY} r={6 / scale} fill="white" stroke="#0066cc" stroke-width={2 / scale} class="handle" />
       <circle cx={arrow.endX} cy={arrow.endY} r={6 / scale} fill="white" stroke="#0066cc" stroke-width={2 / scale} class="handle" />
+      <!-- 中点のハンドル (引くと曲がる、ダブルクリックで直線に戻す)。端点より小さく、色を反転して見分ける -->
+      {#if bendHandleClear(arrow, BEND_HANDLE_CLEARANCE_PX / scale)}
+        {@const mid = arrowMidpoint(arrow)}
+        <circle cx={mid.x} cy={mid.y} r={4.5 / scale} fill="#0066cc" stroke="white" stroke-width={1.5 / scale} class="handle" />
+      {/if}
     {/if}
   {/each}
 </svg>

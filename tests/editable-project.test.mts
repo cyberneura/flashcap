@@ -65,6 +65,12 @@ check("anything that is not a drawable annotation rejects the whole project", ()
   assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, id: "" }] }), null);
   assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, startX: "1" }] }), null);
   assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, head: "both" }] }), null);
+  // bend (CYBERNEURA-DEV-1543): optional, kept when valid, a reason to open flat when not
+  assert.deepEqual(parseProjectAnnotations({ arrows: [{ ...arrow, bend: { x: 1, y: 2 } }] })?.arrows[0].bend, { x: 1, y: 2 });
+  assert.equal("bend" in parseProjectAnnotations({ arrows: [arrow] })!.arrows[0], false);
+  for (const bad of [null, 5, [1, 2], { x: 1 }, { x: "1", y: 2 }, { x: 1, y: Infinity }]) {
+    assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, bend: bad }] }), null);
+  }
   assert.equal(parseProjectAnnotations({ masks: [{ ...mask, mode: "pixelate" }] }), null);
   assert.equal(parseProjectAnnotations({ shapes: [{ ...shape, type: "star" }] }), null);
   assert.equal(parseProjectAnnotations({ strokes: [{ ...stroke, points: [] }] }), null);

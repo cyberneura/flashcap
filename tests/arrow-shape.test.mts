@@ -1,5 +1,20 @@
 import assert from "node:assert/strict";
-import { DEFAULT_ARROW_HEAD, hasArrowHead, parseArrowHead, snapEndpoint } from "../src/lib/arrowShape.ts";
+import {
+  DEFAULT_ARROW_HEAD,
+  arrowControlPoint,
+  arrowCurvePoints,
+  arrowGeometry,
+  arrowHeadPointsAttr,
+  arrowMidpoint,
+  bendHandleClear,
+  distToArrow,
+  hasArrowHead,
+  parseArrowHead,
+  snapEndpoint,
+  straightenedArrow,
+  withArrowBend,
+  withArrowEnd,
+} from "../src/lib/arrowShape.ts";
 
 let failures = 0;
 function check(name: string, fn: () => void) {
@@ -53,6 +68,141 @@ check("snapEndpoint stays inside the box spanned by the start and the pointer", 
 
 check("snapEndpoint leaves a zero-length drag as is", () => {
   assert.deepEqual(snapEndpoint(5, 5, 5, 5), { x: 5, y: 5 });
+});
+
+
+// ---- Bent arrows (CYBERNEURA-DEV-1543) ----
+
+const straight = { startX: 100, startY: 100, endX: 0, endY: 100 };
+const bent = { ...straight, bend: { x: 50, y: 60 } };
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
+/** Point of the quadratic in a shaft path `M x y Q cx cy x y` at t */
+function onShaft(shaft: string, t: number) {
+  const n = shaft.match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number);
+  assert.equal(n.length, 6, shaft);
+  const u = 1 - t;
+  return { x: u * u * n[0] + 2 * u * t * n[2] + t * t * n[4], y: u * u * n[1] + 2 * u * t * n[3] + t * t * n[5] };
+}
+
+check("a straight arrow draws exactly what it drew before bends existed", () => {
+  // head size 20: tip at the start, base 20 toward the end, half width 8; the shaft starts 10 inside the head
+  const g = arrowGeometry({ ...straight, head: "start" }, 20)!;
+  assert.equal(g.shaft, "M 90 100 L 0 100");
+  assert.equal(arrowHeadPointsAttr(g.head!), "100,100 80,108 80,92");
+  // no head: the line starts at the start
+  const line = arrowGeometry({ ...straight, head: "none" }, 20)!;
+  assert.equal(line.shaft, "M 100 100 L 0 100");
+  assert.equal(line.head, null);
+  // an arrow from before `head` existed has a head
+  assert.ok(arrowGeometry(straight, 20)!.head);
+  // both ends on one point: a dot (round caps), no head
+  assert.deepEqual(arrowGeometry({ startX: 5, startY: 5, endX: 5, endY: 5 }, 20), { shaft: "M 5 5 L 5 5", head: null });
+});
+
+check("the curve passes through the bend at its middle", () => {
+  const c = arrowControlPoint(bent)!;
+  assert.deepEqual(c, { x: 50, y: 20 });
+  assert.equal(arrowControlPoint(straight), null);
+  assert.deepEqual(arrowMidpoint(bent), { x: 50, y: 60 });
+  assert.deepEqual(arrowMidpoint(straight), { x: 50, y: 100 });
+  const pts = arrowCurvePoints(bent);
+  assert.equal(pts.length, 17);
+  assert.deepEqual(pts[0], { x: 100, y: 100 });
+  assert.deepEqual(pts[8], { x: 50, y: 60 });
+  assert.deepEqual(pts[16], { x: 0, y: 100 });
+  assert.deepEqual(arrowCurvePoints(straight), [{ x: 100, y: 100 }, { x: 0, y: 100 }]);
+});
+
+check("a bent line without a head is the plain quadratic", () => {
+  const g = arrowGeometry({ ...bent, head: "none" }, 20)!;
+  assert.equal(g.shaft, "M 100 100 Q 50 20 0 100");
+  assert.equal(g.head, null);
+});
+
+check("the head of a bent arrow follows the curve's direction at the start", () => {
+  const g = arrowGeometry({ ...bent, head: "start" }, 20)!;
+  const [tip, a, b] = g.head!;
+  assert.deepEqual(tip, { x: 100, y: 100 });
+  // the base centre lies 20 px from the tip, on the line from the control point through the start
+  const base = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  near(Math.hypot(base.x - 100, base.y - 100), 20);
+  const dir = { x: 100 - 50, y: 100 - 20 };
+  near((base.x - 100) * dir.y - (base.y - 100) * dir.x, 0);
+  assert.ok((base.x - 100) * dir.x + (base.y - 100) * dir.y < 0, "the base is on the curve's side, the tip points away");
+  near(Math.hypot(a.x - b.x, a.y - b.y), 16);
+});
+
+check("the shaft of a bent arrow is the same curve, started inside the head", () => {
+  const full = arrowGeometry({ ...bent, head: "none" }, 20)!.shaft;
+  const cut = arrowGeometry({ ...bent, head: "start" }, 20)!.shaft;
+  assert.notEqual(cut, full);
+  // it starts where the curve is half a head (10 px) away from the tip ...
+  const from = onShaft(cut, 0);
+  assert.ok(Math.abs(Math.hypot(from.x - 100, from.y - 100) - 10) < 0.01);
+  // ... and from there on it is the full curve: its end and its tangent at the end are the same
+  const end = onShaft(cut, 1);
+  near(end.x, 0);
+  near(end.y, 100);
+  const n = cut.match(/-?\d+(\.\d+)?(e-?\d+)?/g)!.map(Number);
+  near((n[2] - 0) * (20 - 100) - (n[3] - 100) * (50 - 0), 0);
+  // a bend close to the start (the curve is slow there): still no gap between head and shaft
+  const slow = arrowGeometry({ startX: 0, startY: 0, endX: 100, endY: 0, bend: { x: 25, y: 1 }, head: "start" }, 20)!;
+  const slowFrom = onShaft(slow.shaft, 0);
+  assert.ok(Math.abs(Math.hypot(slowFrom.x, slowFrom.y) - 10) < 0.05, JSON.stringify(slowFrom));
+  // so the bend handle is still on the drawn line
+  assert.ok(distToArrow(bent, 50, 60) < 1e-9);
+  // a short, sharp bend: the shaft never starts beyond the middle of the curve
+  const tight = arrowGeometry({ startX: 0, startY: 0, endX: 2, endY: 0, bend: { x: 1, y: 1 }, head: "start" }, 400)!;
+  const tightFrom = onShaft(tight.shaft, 0);
+  near(tightFrom.x, 1);
+  near(tightFrom.y, 1);
+});
+
+check("degenerate bends still give something to draw", () => {
+  // control point on the start (bend a quarter of the way along): the head falls back to the chord
+  const g = arrowGeometry({ ...straight, bend: { x: 75, y: 100 }, head: "start" }, 20)!;
+  assert.equal(arrowHeadPointsAttr(g.head!), "100,100 80,108 80,92");
+  assert.ok(!g.shaft.includes("NaN"));
+  // both ends on one point, bent: a loop out to the bend and back (the head follows the curve)
+  const loop = { startX: 5, startY: 5, endX: 5, endY: 5, bend: { x: 5, y: 25 } };
+  assert.equal(arrowGeometry({ ...loop, head: "none" }, 20)!.shaft, "M 5 5 Q 5 45 5 5");
+  assert.equal(arrowHeadPointsAttr(arrowGeometry({ ...loop, head: "start" }, 20)!.head!), "5,5 13,25 -3,25");
+  // everything on one point: only the loop of zero size, no head
+  const dot = arrowGeometry({ startX: 5, startY: 5, endX: 5, endY: 5, bend: { x: 5, y: 5 }, head: "start" }, 20)!;
+  assert.equal(dot.head, null);
+  // the bend handle is offered only when it is clear of both end handles
+  assert.equal(bendHandleClear(straight, 18), true);
+  assert.equal(bendHandleClear({ startX: 0, startY: 0, endX: 16, endY: 0 }, 18), false);
+  assert.equal(bendHandleClear({ ...straight, bend: { x: 95, y: 100 } }, 18), false);
+});
+
+check("hit testing measures against the curve, not the straight line", () => {
+  near(distToArrow(straight, 50, 110), 10);
+  near(distToArrow(straight, 120, 100), 20);
+  // the chord's middle is 40 px from the bent curve; the bend itself is on it
+  assert.ok(distToArrow(bent, 50, 100) > 35);
+  assert.ok(distToArrow(bent, 50, 61) < 1.5);
+  near(distToArrow({ startX: 3, startY: 4, endX: 3, endY: 4 }, 0, 0), 5);
+});
+
+check("bending, straightening and moving an end", () => {
+  const b = withArrowBend({ ...straight, id: "a" }, { x: 40, y: 70 });
+  assert.deepEqual(b.bend, { x: 40, y: 70 });
+  assert.equal(b.id, "a");
+  // dragged back onto the middle of the straight line: the key is gone, not undefined
+  const back = withArrowBend(b, { x: 51, y: 102 }, 4);
+  assert.equal("bend" in back, false);
+  assert.deepEqual(back, { ...straight, id: "a" });
+  assert.deepEqual(withArrowBend(b, { x: 51, y: 102 }, 1).bend, { x: 51, y: 102 });
+  assert.equal("bend" in straightenedArrow(b), false);
+  const s = { ...straight };
+  assert.equal(straightenedArrow(s), s);
+  // moving an end moves the bend by half as much (its offset from the chord's middle is kept)
+  const moved = withArrowEnd(bent, "end", { x: 20, y: 140 });
+  assert.deepEqual(moved, { startX: 100, startY: 100, endX: 20, endY: 140, bend: { x: 60, y: 80 } });
+  const movedStart = withArrowEnd(bent, "start", { x: 80, y: 100 });
+  assert.deepEqual(movedStart.bend, { x: 40, y: 60 });
+  assert.equal("bend" in withArrowEnd(straight, "end", { x: 1, y: 2 }), false);
 });
 
 if (failures > 0) {

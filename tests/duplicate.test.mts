@@ -100,6 +100,13 @@ check("duplicate, delete and undo keep the numbering consistent", () => {
   assert.deepEqual(again.map((s) => s.number), [1, 2, 3]);
 });
 
+check("offsetArrowCopy carries the bend along, and adds none to a straight arrow", () => {
+  const a = { id: "a", startX: 1, startY: 2, endX: 3, endY: 4, color: "#f00", thickness: 4, whiteStroke: true, dropShadow: true, head: "start" as const };
+  assert.equal("bend" in offsetArrowCopy(a, 5, -3, "b"), false);
+  const c = offsetArrowCopy({ ...a, bend: { x: 10, y: 20 } }, 5, -3, "b");
+  assert.deepEqual(c.bend, { x: 15, y: 17 });
+});
+
 if (failures > 0) {
   console.log(`${failures} test(s) failed`);
   process.exit(1);

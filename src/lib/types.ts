@@ -12,6 +12,12 @@ export interface Arrow {
   whiteStroke: boolean;
   dropShadow: boolean;
   head: ArrowHead;
+  /**
+   * Curved arrow / line (CYBERNEURA-DEV-1543): the point the curve passes through at its middle
+   * (t = 0.5 of a quadratic Bezier), in image natural-resolution px. Missing = straight.
+   * Geometry lives in arrowShape.ts
+   */
+  bend?: { x: number; y: number };
 }
 
 export interface ArrowSettings {

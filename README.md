@@ -93,6 +93,8 @@ fails, install them with `xcode-select --install`.
 - Timer capture (configurable delay: 3/5/10 seconds)
 - Arrow annotation tool (color, thickness, white stroke, drop shadow), with a Line shape (no arrowhead)
   for underlines, separators and dimension lines; hold Shift to snap to 0 / 45 / 90 degrees
+- Bend an arrow or line: drag the handle at the middle of a selected arrow to curve it around what it
+  would otherwise cross (the arrowhead follows the curve); double-click the handle to straighten it
 - Pen tool: draw freehand to circle or underline things that do not fit a rectangle. The line is
   smoothed and uses the arrow tool's color, thickness, white stroke and drop shadow; select a line
   to move, restyle, duplicate or delete it
