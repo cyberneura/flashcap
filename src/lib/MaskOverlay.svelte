@@ -343,12 +343,26 @@
     return urls;
   });
 
+  /** Drops a drag in progress (the image was replaced: a mask being drawn must not land on the new one) */
+  export function cancelGesture() {
+    drawingRect = null;
+    dragging = null;
+    dragStart = null;
+    dragOrigRect = null;
+    resizeHandle = null;
+    duplicateSource = null;
+  }
+
   export function deselect() {
     selectedId = null;
   }
 </script>
 
-<svelte:window onkeydown={handleKeyDown} />
+<!-- The release of a mask being drawn is also received on window: released outside the image (a mask
+     dragged to the edge) or after the tool was switched off mid-drag, the svg never sees it, and the
+     draft would stay on screen looking like a mask without being one (it is not exported, and the
+     next press replaces it) -->
+<svelte:window onkeydown={handleKeyDown} onmouseup={() => { if (dragging === "draw") handleMouseUp(); }} />
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <svg

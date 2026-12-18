@@ -1436,6 +1436,7 @@
     // A line being drawn on the previous image must not be committed onto this one on mouseup
     strokeOverlayRef?.cancelGesture();
     magnifierOverlayRef?.cancelGesture();
+    maskOverlayRef?.cancelGesture();
     arrows = restored ? restored.annotations.arrows : [];
     strokes = restored ? restored.annotations.strokes : [];
     masks = restored ? restored.annotations.masks : [];
@@ -3195,6 +3196,14 @@
     return `${imageGeneration}:${imageBase64?.length ?? 0}:${naturalWidth}x${naturalHeight}`;
   }
 
+  // A mask on its way is not in `masks` yet: one being drawn until the button is released (MaskOverlay's
+  // draft), and the ones "Redact sensitive text" will add while its OCR runs. What they are about to
+  // cover is not blanked yet, so the agent is not shown the image, nor given its text, meanwhile.
+  // Call after `await tick()` (the drawing flag is set by an effect)
+  function refuseWhileMaskIsDrawn() {
+    if (maskDrafting || redactBusy) throw new AgentToolError("The user is masking part of the image right now. Try again in a moment.");
+  }
+
   async function runAgentTool(tool: string, args: Record<string, unknown>): Promise<HostToolResult> {
     try {
       if (!imageBase64 || videoMode || isCapturing || isRecording) {
@@ -3222,6 +3231,7 @@
           // blanked areas may not belong together, and it is not sent. `editRevision` counts every
           // change, also one that is undone again (comparing the annotations before and after would miss that)
           await tick();
+          refuseWhileMaskIsDrawn();
           const revision = editRevision;
           const base = imageBase64;
           const hidden = hiddenImageRects($state.snapshot(masks), agentMayEditMask);
@@ -3230,6 +3240,7 @@
           const png = await renderComposite(hidden.length > 0 ? await blankedBase(base, hidden) : undefined);
           const data = await renderAgentView(png, plan, grid, hidden);
           await tick();
+          refuseWhileMaskIsDrawn();
           if (agentImageKey() !== image || imageBase64 !== base || editRevision !== revision) {
             throw new AgentToolError("The image changed while it was being drawn. Call view_image again.");
           }
@@ -3284,12 +3295,16 @@
         }
         case "read_text": {
           if (isWindows) throw new AgentToolError("Reading text is available on macOS only.");
+          await tick();
+          refuseWhileMaskIsDrawn();
           const base = imageBase64;
           // OCR reads the base image, which still has what is masked. What the user masked is blanked
           // before OCR sees it; lines under any mask are also dropped below
           const hidden = hiddenImageRects($state.snapshot(masks), agentMayEditMask);
           const readable = hidden.length > 0 ? (await blankedBase(base, hidden)).replace(/^data:image\/png;base64,/, "") : base;
           const lines = await invoke<OcrLine[]>("ocr_image_boxes", { dataBase64: readable });
+          await tick();
+          refuseWhileMaskIsDrawn();
           if (agentImageKey() !== image || imageBase64 !== base) {
             throw new AgentToolError("The image changed while it was being read. Call read_text again.");
           }

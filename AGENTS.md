@@ -1115,6 +1115,10 @@ image, and the agent annotates it with Flashcap's own tools ("blur the faces", "
     while the blanked areas are worked out before. It notes `editRevision` (which counts every change) before and after and sends
     nothing when it moved. **Not a comparison of the annotations before and after**: a mask dragged away and back during the render
     ends where it started.
+  - While a mask is on its way but not in `masks` yet — the user is drawing one (`maskDrafting`), or "Redact sensitive text" is
+    running (`redactBusy`) — `view_image` and `read_text` are refused, before and after their waits (`refuseWhileMaskIsDrawn`).
+    `MaskOverlay` also receives the release of a draw on window, so a mask released outside the image is committed instead of
+    staying on screen as a draft (which is not a mask, is not exported, and would keep the agent refused).
   - `read_text` runs OCR on the same blanked base, and also drops the lines that any mask touches (`visibleTextLines`; the overlap
     is tested on the boxes as OCR gave them, one pixel wider — not on the rounded boxes that are returned).
   - A mask the agent adds is clamped to the image like after a crop.
