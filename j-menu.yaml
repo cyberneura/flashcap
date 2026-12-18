@@ -18,33 +18,25 @@ menu:
       prevent していないのでプロセスごと落ちるため。
     shell: ( cd "$(git rev-parse --show-toplevel)" && pnpm tauri dev )
 
-  - title: ビルドして署名 (手元確認用。配布物ではない)
+  - title: ビルドして署名・公証し、この Mac にインストール
     help: >
-      この Mac のアーキテクチャ向けに .app と dmg を作り、Developer ID Application で署名する。
-      署名 identity は package.json の `tauri` スクリプトが env で渡している
-      (tauri.conf.json の signingIdentity "-" より env が優先されるため、素の
-      `pnpm exec tauri build` だと ad-hoc 署名になる。だからここは `pnpm tauri build` を使う)。
-      **公証 (notarization) と staple は通らない。** 公証クレデンシャルは GitHub Secrets に
-      しか無いので、この dmg を他人の Mac に配ると Gatekeeper に弾かれる。配布物を作るなら
-      下の「リリース」を使うこと。
-      **universal ではない。** `--target` を渡していないのでホストアーキ 1 つぶんしか作らない
-      (手元で動かして確かめるのが目的なので、両アーキ作る時間は無駄)。universal が要るなら
-      `--target universal-apple-darwin` を足す。CI (release.yml) はそちらでビルドしている。
-      成果物: src-tauri/target/release/bundle/dmg/
-    shell: ( cd "$(git rev-parse --show-toplevel)" && pnpm tauri build )
-
-  - title: リリース (GitHub Actions で署名+公証してビルド)
-    help: >
-      version を採番して main へ push し、その push で始まる GitHub Actions の release
-      ワークフローを完了まで watch する。公開されるのは署名+公証済みの universal dmg。
-      **作業ツリーがクリーンで、HEAD == origin/main でないと止まる** (ビルドは origin/main の
-      内容で走るため)。リリースするかは workflow が「その version が未リリースか」で決める
-      (build 失敗で draft が残っている間は、version を上げない push でも公開される)。
-      引数は patch / minor / major。
-    shell: ( cd "$(git rev-parse --show-toplevel)" && pnpm release {bump} )
-    args:
-      - name: bump
-        prompt: バージョンの上げ方 (patch / minor / major)
+      この Mac のアーキテクチャ向けに .app を作り、Developer ID Application で署名し、
+      Apple の公証を通して staple してから、/Applications/Flashcap.app を入れ替える
+      (`pnpm local-deploy` = scripts/local-deploy.sh)。
+      公証の認証情報は Keychain の notarytool プロファイル `cyberneura-notary` を使う
+      (無ければビルドの前に止まる)。公証の待ちがあるので、ビルドと合わせて数分〜十数分かかる。
+      **動いている Flashcap は止めない。** 終了して開き直すと新しい版になる。
+      入れ替えは同じボリュームの中の 1 回の rename (前の版と新しい版を交換) なので、
+      いつ止めても、/Applications にあるのは前の版 (初回なら何も無い) か新しい版の
+      どちらかで、中途半端な状態は無い。
+      同じチェックアウトから、または同じ入れ替え先へは、同時に 2 つ走らない
+      (ビルド出力と入れ替え先のそれぞれにロックを取る)。ロックは、それを持つプロセス
+      (このスクリプトと、それが待っている pnpm・公証) が全部終われば外れるので、手で消すものは無い。
+      **universal ではなく、dmg も作らない** (`--bundles app`、ホストアーキ 1 つぶん)。
+      配布物 (universal の dmg と Windows のインストーラー) は、main の version を上げて
+      push すると GitHub Actions が作る。
+      Homebrew の cask で入れている場合、次の `brew upgrade` で配布版に戻る。
+    shell: ( cd "$(git rev-parse --show-toplevel)" && pnpm local-deploy )
 
   - title: 型チェックとテスト
     help: >
