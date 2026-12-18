@@ -12,6 +12,7 @@
 #   - svelte / @sveltejs/kit: ランタイム (devDependencies にあるが、client bundle に入る)
 #   - esm-env: svelte と @sveltejs/kit が import する推移依存
 #   - tailwindcss: 生成 CSS に preflight と "tailwindcss v4 | MIT License" のバナーが入る
+# git submodule の vendor/beckwell-ai-chat (AI チャットのエンジン) も bundle に入るので載せる (VENDORED)。
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -83,16 +84,23 @@ function packageDir(name, from) {
   return path.join(root, name);
 }
 
+// git submodule で取り込み、vite が bundle に入れるもの。[名前, ディレクトリ, リポジトリ]。
+// node_modules には無いので、置いてある場所をそのまま読む
+const VENDORED = [["beckwell-ai-chat", "vendor/beckwell-ai-chat", "https://github.com/cyberneura/beckwell-ai-chat"]];
+
 const deps = Object.keys(JSON.parse(fs.readFileSync("package.json", "utf8")).dependencies);
-const entries = deps.map((name) => [name, null]).concat(BUNDLED_RUNTIME);
+const entries = deps
+  .map((name) => [name, null])
+  .concat(BUNDLED_RUNTIME)
+  .map(([name, from]) => [name, packageDir(name, from), null])
+  .concat(VENDORED);
 entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
-for (const [name, from] of entries) {
-  const dir = packageDir(name, from);
+for (const [name, dir, vendoredRepo] of entries) {
   const pkg = JSON.parse(fs.readFileSync(path.join(dir, "package.json"), "utf8"));
   const fallback = MISSING_METADATA[name] || {};
   const license = pkg.license || fallback.license;
   const repo =
-    (typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url) || fallback.repository;
+    (typeof pkg.repository === "string" ? pkg.repository : pkg.repository?.url) || fallback.repository || vendoredRepo;
   if (!license) {
     throw new Error(`${name} declares no license; add it to MISSING_METADATA after checking by hand`);
   }

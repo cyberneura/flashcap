@@ -38,6 +38,10 @@
     "allow-saved-image-thumbnail",
     "allow-make-share-image",
     "allow-load-image-project",
-    "allow-open-pin-window"
+    "allow-open-pin-window",
+    "allow-agent-reset",
+    "allow-agent-start",
+    "allow-agent-write",
+    "allow-agent-stop"
   ]
 }

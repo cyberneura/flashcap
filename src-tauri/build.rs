@@ -56,6 +56,10 @@ const APP_COMMANDS: &[&str] = &[
     "pin_zoom",
     "pin_close",
     "pin_show_menu",
+    "agent_reset",
+    "agent_start",
+    "agent_write",
+    "agent_stop",
 ];
 
 fn main() {

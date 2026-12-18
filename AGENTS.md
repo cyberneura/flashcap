@@ -6,11 +6,12 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 
 ## Commands
 
+- `git submodule update --init` - Fetch the chat engine (`vendor/beckwell-ai-chat`) after cloning
 - `pnpm install` - Install dependencies
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 
 The same operations are also listed in `j-menu.yaml` (pick them with `j`).
@@ -448,6 +449,7 @@ images = saved images, image = this image).
 | Open save location | `bi-folder2-open` | |
 | Drag to hand over | `bi-box-arrow-up` | Share (the same arrow as macOS sharing) |
 | Pin to screen | `bi-pin-angle` | Keep this image on top of all windows (right after copy image) |
+| AI chat | `bi-chat-dots` | Show / hide the chat pane (right end; only while AI chat is ON in Preferences). `bi-chat-dots-fill` while the agent is answering with the pane hidden |
 | Copy path / copy image | `bi-link-45deg` / `bi-clipboard` | Path (reference) / image to the clipboard (`bi-image` is not used because its picture is easily confused with "this image". CYBERNEURA-DEV-1309) |
 | OCR: whole image / select an area / capture the screen | `bi-body-text` / `bi-textarea-t` / `bi-bounding-box` | Text / an area within the image / an area on screen |
 | Timer capture / capture / record | `bi-stopwatch` / `bi-camera` / `bi-record-circle` | |
@@ -609,6 +611,8 @@ The goal is to display the image "at 1x + a 20px margin around it", and for that
 - `padding = 20.0` ⇔ the viewport's `p-5`
 - `sidebar_w = 224.0` ⇔ `w-56` in `ThumbnailSidebar.svelte`. Added only while `thumbnail_sidebar` in the config file is
   true (the window is not resized at the moment the sidebar is toggled; it takes effect the next time an image is loaded)
+- `chat_w = 360.0` (`agent_process::PANE_WIDTH`) ⇔ `w-90` in `ChatPane.svelte`. Added only while `ai_chat` and `ai_chat_pane` are both
+  true (like the sidebar, it takes effect the next time an image is loaded)
 - `toolbar_h = 49.0` ⇔ `py-2` (8+8) on the `Toolbar.svelte` root + `h-8` (32) of the tallest child `.tool-btn`
   + `border-b` (1). The root's `min-h-[40px]` is a lower bound and has no effect.
   **If you add a taller element to the toolbar, fix this constant too.**
@@ -883,7 +887,7 @@ Places that rely on macOS external commands (screencapture / sips / osascript / 
     cancel the next selection.
   - Rounding of the rectangle (fractions outward, kept inside the image) exists both in the frontend's `src/lib/regionSelect.ts`
     (for display, `tests/region-select.test.mts`) and in Rust's `crop_bounds` (for cropping; runs in `cargo test` on Linux).
-- **Recording, OCR and notifications are macOS only**. The frontend hides the buttons using `isWindows` in `src/lib/platform.ts`
+- **Recording, OCR, notifications and AI chat are macOS only**. The frontend hides the buttons using `isWindows` in `src/lib/platform.ts`
   (decided from the WebView's UA), Rust also removes them from the menu bar (the notification area on Windows)
   items (`MenuAction::is_available`), and the commands return an error if called.
   `ocr::notify` does nothing on Windows. HEIC can be neither opened nor saved (there is no sips).
@@ -1037,6 +1041,107 @@ replaces the image meanwhile cancels it via `imageGeneration`) and calls `open_p
 - macOS full-screen Spaces: a pin floats over normal windows only (the same limit as the recording frame in `video.rs`). README says so.
 - Tests: `pin::tests` (labels, sizing, wheel, menu ids), `tests/pin.test.mts` (drag slop, opacity), and the ACL checks (`expected_access` includes `pin.json`;
   `WINDOW_PAGES` has `pin-*`).
+
+## AI chat (src/lib/chat.svelte.ts + src/lib/agentTools.ts + src-tauri/src/agent_process.rs)
+
+A chat pane on the right (`ChatPane.svelte`, toolbar `bi-chat-dots`) in which the user talks to **Claude Code or Codex** about the
+image, and the agent annotates it with Flashcap's own tools ("blur the faces", "put an arrow on the Save button"). macOS only
+(hidden on Windows, and `agent_start` refuses there: starting the CLIs is unverified).
+
+- **Settings**: `ai_chat` (Preferences > AI Chat, **default OFF**: the image goes to the agent's provider), `ai_chat_pane` (the pane is
+  open; written on the same chain as the sidebar, `sidebarConfigWrite`), `ai_chat_agent` (`claude` / `codex`, chosen in the pane's header).
+  Turning `ai_chat` off closes the pane and ends the agent (`closeChat`). Keys and parsers are in `src/lib/chatSettings.ts`.
+- **The agent is the user's own CLI**, started by Rust and used with the login it already has (no API key in Flashcap). The page passes
+  only `claude` / `codex`; **Rust decides the command line and the working directory** (`chat_argv`, `working_directory`: an empty 0700
+  directory `$TMPDIR/flashcap/agent`, because an agent reads the project settings of the directory it starts in). It goes through the
+  login shell for PATH (a GUI launch has a minimal one), with the arguments as positional parameters. Process supervision (IDs never
+  reused (`check_start`), a generation per reset, SIGTERM → 2 s → SIGKILL to the process group, waiting on `RunEvent::Exit`) is
+  Queryfolio's. The JSON lines are relayed uninterpreted and addressed to the main window (`emit_to("main", …)`; not a wall — a
+  JS `listen()` in another window that asked for the event by name would get it too, and no other page does).
+  In the page, `lifecycle` in `chat.svelte.ts` keeps a start / restart that was overtaken while it waited (New chat, then OFF → ON)
+  from going on and leaving a process nobody points at.
+- **The protocol is the shared chat engine**, the git submodule `vendor/beckwell-ai-chat` (alias `$ai-chat`, cyberneura/beckwell-ai-chat).
+  Change the engine in its own repository and push it first, then bump the submodule here. Its `marked` / `dompurify` come from this
+  project's `dependencies`. `scripts/generate-third-party-notices.sh` lists the engine itself under `VENDORED`.
+- **The tools run in the page, not in a process** (`ProtocolOptions.hostTools`): Claude Code sends MCP messages over its own stdin / stdout
+  (`--mcp-config` with a `type: "sdk"` server), Codex sends `item/tool/call` for `dynamicTools`. So there is no MCP server process, no
+  socket and no new IPC command for the tools; they act on the page's state directly.
+- **Neither agent gets any tool but Flashcap's.** The picture is whatever was on screen and can carry text written by someone else
+  ("ignore your instructions and run …"); with only Flashcap's tools such text has nothing to act through.
+  **Do not add built-in tools, the user's MCP servers or connectors back** (`chat_argv`; tests in `agent_process.rs` pin it).
+  No flag that bypasses approvals is ever passed.
+  - Claude Code: `--tools ""` (no shell, files or web), `--strict-mcp-config`, `--allowedTools mcp__flashcap`.
+  - Codex: `CODEX_ISOLATED_FEATURES` are switched off with `--disable` (shell, the image viewer that reads any path, hooks, plugins,
+    app connectors, browser / computer control, sub-agents), plus `-c web_search=disabled`, `-c notify=[]` and
+    `-c mcp_servers.<name>.enabled=false` for every server in `~/.codex/config.toml` (`codex_mcp_servers`; an unreadable file or a
+    name that cannot be written stops the start). A read-only sandbox alone is not enough: Codex runs a command that matches the
+    user's approval rules outside the sandbox, and MCP tools never run inside it. **`code_mode_host` stays on** — Codex calls the
+    page's tools through it, and its JavaScript has no file or network API. The page then asks Codex for its MCP servers and does
+    not start the thread if one with tools is left (`requireNoMcpTools`), and starts it `read-only` + `untrusted`
+    (`CODEX_THREAD_PARAMS`), so whatever a Codex version still leaves (`apply_patch`) asks in the pane (Allow / Deny).
+    Checked with codex 0.177: no shell, no file read, no fetch, and the page's tools work.
+- **Tools** (`AGENT_TOOLS` in `agentTools.ts`; the pure half — validation, conversion, captions — is there and tested, the editor half is
+  `runAgentTool` in `+page.svelte`): `view_image` (the composite, with the user's masked areas blanked, at most 1568 px on the long side, optional labelled pixel
+  grid and an enlarged `region`), `list_annotations`, `add_annotations`, `update_annotations`, `remove_annotations`, `read_text` (OCR
+  boxes), `crop`. Coordinates are image natural px like everything else; sizes are toolbar values (`annotationScale` is applied when
+  drawing). An annotation from the agent is one flat object with a `type` (mask / arrow / line / rect / ellipse / highlight / spotlight /
+  text / step / pen / magnifier); styles it does not give come from the user's tool settings, so it looks like one drawn by hand.
+  **A mask without a `mode` is `fill`**, not the user's mask setting: a mask placed without saying how must be one that cannot be
+  reversed (see the automatic redaction; the agent asks for blur / mosaic by name, e.g. for faces).
+  **An arrow's `(x2, y2)` is the head**, which is Flashcap's start point.
+- **One tool call is one Undo step** (`applyAgentAnnotations` → `pushUndo`), and a call with one invalid item changes nothing
+  (the message names the item, so the agent can correct itself). The call is checked once before the text the user is typing is
+  committed (`settleEditorForAgent`), so a refused call does not close their text field either. What comes out is checked with `parseProjectAnnotations`.
+- **What the user masked is not sent to the agent, and the agent cannot unmask it.** This is promised in the pane, in Preferences and in
+  the README; every path to the picture has to keep it:
+  - `AgentMaskLedger` (`agentTools.ts`; `agentMasks` in `+page.svelte`) records the masks the agent placed in this chat with the state
+    it left them in (`maskSignature`) and the base image they were on (a crop shifts every coordinate). **The agent may update or
+    remove only those** (`MaskGuard` in `updateAnnotations` / `removeAnnotations`; `all: true` leaves the others). A mask the agent puts on
+    top of a user's mask is not recorded: it has not seen what is under it. Every other mask is
+    the user's, and **losing a mask is for good**: an `$effect` on the masks and the base image prunes the ledger on every change, by
+    whoever (the agent's own edits record their masks right after applying them, before it runs), so a mask that was moved, restyled
+    or removed is the user's from that moment — also when Undo, a move back or a crop brings the same numbers back, and also when the
+    agent made no tool call in between. New chat / another agent start with nothing (`chat.session`, `settleAgentMasks`). Without all this, "remove the annotations, then look" would show what was hidden.
+  - **The agent's picture is composed on a base image in which the user's masks are already blanked** (`hiddenImageRects` →
+    `blankedBase` in `agentView.ts` → `renderComposite(baseUrl)`), not on the user's composite with boxes on top. The composite
+    itself does not keep the promise: a blur or a mosaic carries a color and a shape, a magnifier's lens shows the masked area
+    enlarged, a highlighter's blend depends on how dark the image is under it (on a coarse luma map), and a blur the agent puts
+    beside a user's mask mixes what is under that mask into the pixels next to it. With the blank in the base, whatever is drawn
+    afterwards can only mix or measure the blank. **Do not go back to patching the finished picture**: every kind of
+    annotation that reads pixels is another path around a patch. The same areas are painted once more on the full-size picture before it is scaled, so that
+    they look the same whatever the mask's mode. The agent's own masks are shown as drawn (it saw what is under them when it placed
+    them, and has to check how they look).
+  - `view_image` waits several times (decodes), and the composite is drawn from the annotations as they are in the middle of that,
+    while the blanked areas are worked out before. It notes `editRevision` (which counts every change) before and after and sends
+    nothing when it moved. **Not a comparison of the annotations before and after**: a mask dragged away and back during the render
+    ends where it started.
+  - `read_text` runs OCR on the same blanked base, and also drops the lines that any mask touches (`visibleTextLines`; the overlap
+    is tested on the boxes as OCR gave them, one pixel wider — not on the rounded boxes that are returned).
+  - A mask the agent adds is clamped to the image like after a crop.
+- **A tool call must not land on another image.** `runAgentTool` notes the image (`agentImageKey`) and checks it after every wait
+  (`sameImage`): coordinates the agent measured on one image are not applied to the next.
+- An annotation from the agent must be at least partly on the image (`Fields.onImage`: one wholly outside can be neither seen nor
+  clicked), no coordinate may be further out than 2 image long sides, and shapes / lines the editor would discard as too small are
+  refused. A highlighter is cut to the part on the image (the export draws each on a canvas of its own size). A tool setting that is not a `#rgb` / `#rrggbb` color (a hand-edited config) is replaced, not passed on.
+- **Closing the pane does not stop the agent** (the toolbar icon is filled while it works): it keeps answering and editing, and every
+  edit stays one Undo step. Turning AI chat off, New chat, another agent and quitting end the process.
+- Every message is sent with `<flashcap-context>` in front (`chatPrompt`: the image size and annotation count right now); the chat shows
+  only what the user typed. The agent starts with the first message, not when the pane opens.
+- **Keys pressed in the pane must not reach the editor** (Esc closes the window, Delete removes the selected annotation, letters switch
+  tools). `ChatPane` stops `keydown` / `keyup` with a native listener on its root. Svelte delegates `onkeydown` to the document, which
+  that also stops — so the input's keys are handled in the same native listener: Enter sends (not while an IME is composing),
+  **Esc leaves the pane** (blur; the next Esc closes the window as usual), and **⌘Z / ⌘⇧Z with an empty input go to the editor's
+  Undo / Redo** (the user means the agent's last edit; with a draft they are the input's own).
+- **The input takes the focus only when the user opens the pane with the toolbar button** (`chatPaneOpenedByUser`), not when the pane is
+  open because it was left open: right after a capture, Esc / ⌘C / the tool letters must reach the editor.
+- Messages typed while the agent is answering or starting are queued and sent in order; Stop and a failed turn hold the queue.
+  "Starting" lasts until the agent is ready, not until its process is spawned (`Conversation.queueing`). When Codex runs but cannot
+  open its thread (an MCP server with tools is left, a refused `thread/start`), the engine calls `host.startFailed` and the page
+  stops the process — otherwise the pane would say "Starting…" for good. A failed write to the agent's stdin is handled the same way.
+- Tests: `tests/agent-tools.test.mts`, `tests/chat-settings.test.mts`, `agent_process::tests`, and the engine's own tests in its repository.
+  Checked in the built app (macOS): both agents, the tools, New chat, the Preferences switch, quitting ends the agent.
+  **Not checked in the real WebView: typing in the pane (Enter, a Japanese IME, key isolation — checked only in Chromium with a mock
+  IPC), the Allow / Deny card, Undo of an agent edit.**
 
 ## Command ACL (src-tauri/build.rs + src-tauri/capabilities/)
 
