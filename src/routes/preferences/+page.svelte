@@ -8,6 +8,7 @@
   import { flushConfig, loadConfig, rememberConfig, setConfig, setConfigDebounced } from "$lib/config";
   import { collapseHome } from "$lib/homePath";
   import { EDITABLE_REOPEN_KEY } from "$lib/editableProject";
+  import { AI_CHAT_KEY } from "$lib/chatSettings";
   import AboutLines from "$lib/AboutLines.svelte";
   import {
     SHELL_COMMANDS_KEY,
@@ -31,6 +32,7 @@
   let shareScaleDown = $state(false);
   // CYBERNEURA-DEV-1403: keep a project (base image + annotations) to reopen saved images editable
   let editableReopen = $state(false);
+  let aiChat = $state(false);
   let blurRadius = $state(5);
   let mosaicBlockSize = $state(7);
   let shellCommands = $state<ShellCommand[]>([]);
@@ -68,6 +70,7 @@
     showInMenuBar = config.show_in_menu_bar === true;
     shareScaleDown = config.share_scale_down === true;
     editableReopen = config[EDITABLE_REOPEN_KEY] === true;
+    aiChat = config[AI_CHAT_KEY] === true;
     if (typeof config.blur_radius === "number") blurRadius = config.blur_radius;
     if (typeof config.mosaic_block_size === "number") mosaicBlockSize = config.mosaic_block_size;
     shellCommands = parseShellCommands(config[SHELL_COMMANDS_KEY]);
@@ -140,6 +143,12 @@
     if (!loaded) return;
     editableReopen = value;
     if (!(await saveSetting(EDITABLE_REOPEN_KEY, value))) editableReopen = !value;
+  }
+
+  async function onAiChatChange(value: boolean) {
+    if (!loaded) return;
+    aiChat = value;
+    if (!(await saveSetting(AI_CHAT_KEY, value))) aiChat = !value;
   }
 
   async function onShowInMenuBarChange(value: boolean) {
@@ -538,6 +547,39 @@
         Open Logs Folder
       </button>
     </div>
+  </section>
+  {/if}
+
+  <!-- AI chat is macOS only: starting the agents' CLIs on Windows is unverified (src-tauri/src/agent_process.rs) -->
+  {#if !isWindows}
+  <section class="mt-8">
+    <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">
+      AI Chat
+    </h3>
+    <label class="flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer hover:bg-[#2d2d2d] transition-colors">
+      <input
+        type="checkbox"
+        checked={aiChat}
+        onchange={(e) => onAiChatChange((e.target as HTMLInputElement).checked)}
+        class="accent-blue-600"
+      />
+      <div>
+        <div class="text-sm font-medium">Chat with Claude Code or Codex about the image</div>
+        <div class="text-xs text-gray-500 mt-0.5">
+          Adds a <i class="bi bi-chat-dots"></i> button at the right end of the toolbar. In the chat you can ask about the
+          image or tell the agent what to change (“blur the faces”, “point an arrow at the Save button”): it looks at
+          the image and uses Flashcap's mask, arrow, line, shape, text, step, pen, magnifier and crop tools.
+          Every change can be undone.
+        </div>
+        <div class="text-xs text-gray-500 mt-1.5">
+          Flashcap starts the <code class="text-gray-300">claude</code> or <code class="text-gray-300">codex</code> command
+          installed on this Mac and uses the login it already has. <strong>The image is sent to that agent's provider</strong>
+          (Anthropic or OpenAI) when the agent looks at it; areas you have masked are not sent.
+          The agent gets no other tools than Flashcap's: its shell, file access, web access, MCP servers and connectors are
+          switched off for the chat.
+        </div>
+      </div>
+    </label>
   </section>
   {/if}
 

@@ -342,15 +342,29 @@ mod tests {
             })
             .collect();
 
+        // 生成スクリプトの VENDORED (git submodule で取り込み、bundle に入るもの)。pnpm-lock.yaml には
+        // 無いので、submodule 自身の package.json の version と比べる
+        let vendored: Vec<(String, String)> = [(
+            "beckwell-ai-chat",
+            include_str!("../../vendor/beckwell-ai-chat/package.json"),
+        )]
+        .iter()
+        .map(|(name, package_json)| {
+            let package: serde_json::Value = serde_json::from_str(package_json).unwrap();
+            (name.to_string(), package["version"].as_str().unwrap().to_string())
+        })
+        .collect();
+
         // Act
         let missing: Vec<&(String, String)> = resolved
             .iter()
             .chain(bundled.iter())
+            .chain(vendored.iter())
             .filter(|entry| !listed.contains(entry))
             .collect();
         let unknown: Vec<&(String, String)> = listed
             .iter()
-            .filter(|entry| !locked.contains(entry))
+            .filter(|entry| !locked.contains(entry) && !vendored.contains(entry))
             .collect();
 
         // Assert

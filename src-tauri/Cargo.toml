@@ -44,6 +44,9 @@ reqwest = { version = "0.12", default-features = false, features = [
   "rustls-tls",
 ] }
 
+# AI チャットで Codex を起動する時に、~/.codex/config.toml の MCP サーバーの名前を読む (agent_process.rs)
+toml = "0.9"
+
 [target.'cfg(unix)'.dependencies]
 # 一時ディレクトリの祖先の所有者検査 (getuid)。std には現在の uid を取る API が無い
 libc = "0.2"

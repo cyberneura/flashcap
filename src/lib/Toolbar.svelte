@@ -96,6 +96,10 @@
     onZoomView,
     sidebarToggleReady,
     onToggleSidebar,
+    chatAvailable,
+    chatVisible,
+    chatBusy,
+    onToggleChat,
   }: {
     arrowToolActive: boolean;
     penToolActive: boolean;
@@ -185,6 +189,12 @@
     /** 設定ファイルを読み終えたか (読む前は押せない) */
     sidebarToggleReady: boolean;
     onToggleSidebar: () => void;
+    /** AI chat is turned on in Preferences (the button is not shown otherwise) */
+    chatAvailable: boolean;
+    chatVisible: boolean;
+    /** The agent is answering (shown on the button while the pane is hidden) */
+    chatBusy: boolean;
+    onToggleChat: () => void;
   } = $props();
 
   // 図形の設定を出す種別。選択中の図形があればその種別 (ツールが別の種別でも)、無ければ有効なツールの種別
@@ -1106,6 +1116,22 @@
     <div class="toolbar-divider"></div>
     <ShellCommandMenu commands={shellCommands} onRun={onRunShellCommand} onOpenLogs={onOpenShellLogs} />
   {/if}
+
+  <!-- AI chat (src/lib/ChatPane.svelte): at the right end, next to the pane it opens. Only while it is turned on in Preferences -->
+  {#if chatAvailable}
+    <div class="toolbar-divider"></div>
+    <button
+      class="tool-btn tooltip-end"
+      class:active={chatVisible}
+      onclick={onToggleChat}
+      disabled={!sidebarToggleReady}
+      aria-label={chatVisible ? "Hide the AI chat" : "Show the AI chat"}
+      aria-pressed={chatVisible}
+      data-tooltip={chatVisible ? "Hide the AI chat" : "Show the AI chat"}
+    >
+      <i class="bi {chatBusy && !chatVisible ? 'bi-chat-dots-fill' : 'bi-chat-dots'}"></i>
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -1249,6 +1275,11 @@
   /* ウインドウの左端にあるボタンは、中央揃えだと吹き出しが左にはみ出すので左端に揃える */
   [data-tooltip].tooltip-start::after {
     @apply left-0 translate-x-0;
+  }
+
+  /* The last button before a pane at the right edge: centered, its tooltip would be cut off */
+  [data-tooltip].tooltip-end::after {
+    @apply left-auto right-0 translate-x-0;
   }
 
   .color-picker {

@@ -27,6 +27,30 @@
   import Toolbar from "$lib/Toolbar.svelte";
   import VideoTrimmer from "$lib/VideoTrimmer.svelte";
   import ThumbnailSidebar from "$lib/ThumbnailSidebar.svelte";
+  import ChatPane from "$lib/ChatPane.svelte";
+  import { chat, closeChat, configureChat, initChatAgent, setChatAgent } from "$lib/chat.svelte";
+  import { AI_CHAT_AGENT_KEY, AI_CHAT_KEY, AI_CHAT_PANE_KEY, parseChatAgent, type ChatAgent } from "$lib/chatSettings";
+  import {
+    AGENT_TOOLS,
+    AGENT_TOOLS_DESCRIPTION,
+    AGENT_TOOLS_NAME,
+    AgentToolError,
+    addAnnotations,
+    chatPrompt,
+    cropArea,
+    hiddenImageRects,
+    hiddenInView,
+    listAnnotations,
+    AgentMaskLedger,
+    planView,
+    removeAnnotations,
+    updateAnnotations,
+    viewCaption,
+    visibleTextLines,
+    type AgentToolContext,
+  } from "$lib/agentTools";
+  import { blankedBase, renderAgentView } from "$lib/agentView";
+  import type { HostToolResult } from "$ai-chat/types.ts";
   import { THUMBNAIL_SIDEBAR_KEY } from "$lib/thumbnailBrowser";
   import { isModKey, isWindows } from "$lib/platform";
   import {
@@ -107,6 +131,7 @@
     buildProjectInput,
     restoreProject,
     type ImageProject,
+    type ProjectAnnotations,
     type ProjectInput,
     type RestoredProject,
   } from "$lib/editableProject";
@@ -159,7 +184,7 @@
   // 共有用の縮小の設定キー (詳細は下の shareScaleDown)
   const SHARE_SCALE_DOWN_KEY = "share_scale_down";
   // Preferences ウインドウが書くキー。変わったら読み直す
-  const PREFERENCE_KEYS = ["timer_delay", "blur_radius", "mosaic_block_size", AUTO_COPY_KEY, SHELL_COMMANDS_KEY, SHARE_SCALE_DOWN_KEY, EDITABLE_REOPEN_KEY];
+  const PREFERENCE_KEYS = ["timer_delay", "blur_radius", "mosaic_block_size", AUTO_COPY_KEY, SHELL_COMMANDS_KEY, SHARE_SCALE_DOWN_KEY, EDITABLE_REOPEN_KEY, AI_CHAT_KEY];
 
   function applyPreferences(config: ConfigValues) {
     if (typeof config.timer_delay === "number") timerDelay = config.timer_delay;
@@ -169,6 +194,11 @@
     if (typeof config.mosaic_block_size === "number") maskSettings.mosaicBlockSize = config.mosaic_block_size;
     autoCopyMode = parseAutoCopyMode(config[AUTO_COPY_KEY]);
     shellCommands = runnableShellCommands(parseShellCommands(config[SHELL_COMMANDS_KEY]));
+    const chatWasEnabled = chatEnabled;
+    // Not on Windows: starting the CLIs there is unverified (Rust refuses it too)
+    chatEnabled = !isWindows && config[AI_CHAT_KEY] === true;
+    // Turned off in Preferences: end the agent with it, not only hide the pane
+    if (chatWasEnabled && !chatEnabled) void closeChat();
   }
   let imageUrl = $state<string | null>(null);
   let imageBase64 = $state<string | null>(null);
@@ -323,6 +353,15 @@
   let sidebarVisible = $state(false);
   // 一覧を読み直させるための通し番号。画像の書き戻しや保存先の変更で上げる
   let sidebarRefresh = $state(0);
+  // AI chat (src/lib/chat.svelte.ts). `chatEnabled` is the Preferences switch (`ai_chat`, OFF unless set);
+  // `chatPaneVisible` is whether the pane is open (`ai_chat_pane`; Rust's resize_window_for_image makes room for it)
+  let chatEnabled = $state(false);
+  let chatPaneVisible = $state(false);
+  let chatPanePersisted = false;
+  let chatPaneWriteSeq = 0;
+  // The pane was opened with the toolbar button in this run (its input then takes the focus). A pane that
+  // is open because it was left open must not take the keys away from the editor at startup
+  let chatPaneOpenedByUser = $state(false);
   // サイドバーからドラッグ中のパス。自分のウインドウに落とされた時はクリックと同じ扱いにする
   let sidebarDragPath: string | null = null;
   // 画像と注釈の中身 (と書き出す絵に効く設定) が変わるたびに進む番号。サイドバーで画像を切り替える間に編集されたかを見る。
@@ -1202,6 +1241,9 @@
     cropSnapEnabled = pick(config, CROP_SNAP_KEY, cropSnapEnabled);
     sidebarVisible = pick(config, THUMBNAIL_SIDEBAR_KEY, sidebarVisible);
     sidebarPersisted = sidebarVisible;
+    chatPaneVisible = pick(config, AI_CHAT_PANE_KEY, chatPaneVisible);
+    chatPanePersisted = chatPaneVisible;
+    initChatAgent(parseChatAgent(config[AI_CHAT_AGENT_KEY]));
 
     for (const key of [ARROW_SETTINGS_KEY, MASK_SETTINGS_KEY, SHAPE_SETTINGS_KEY, TEXT_SETTINGS_KEY, STEP_SETTINGS_KEY, MAGNIFIER_SETTINGS_KEY, CROP_SNAP_KEY, THUMBNAIL_SIDEBAR_KEY]) {
       rememberConfig(key, config[key]);
@@ -1280,6 +1322,33 @@
           toast.error("Could not save the sidebar setting", { description: String(e), duration: 15000 });
         }
       );
+  }
+
+  // The chat pane is written like the sidebar, and on the same chain: resize_window_for_image reads
+  // both from the config file when an image is loaded, and opening an image waits for this chain
+  function toggleChatPane() {
+    if (!configLoaded || !chatEnabled) return;
+    const visible = !chatPaneVisible;
+    chatPaneVisible = visible;
+    chatPaneOpenedByUser = visible;
+    const seq = ++chatPaneWriteSeq;
+    sidebarConfigWrite = sidebarConfigWrite
+      .then(() => setConfig(AI_CHAT_PANE_KEY, visible))
+      .then(
+        () => {
+          chatPanePersisted = visible;
+        },
+        (e) => {
+          if (seq === chatPaneWriteSeq) chatPaneVisible = chatPanePersisted;
+          toast.error("Could not save the chat setting", { description: String(e), duration: 15000 });
+        }
+      );
+  }
+
+  function changeChatAgent(agent: ChatAgent) {
+    void setChatAgent(agent);
+    // Only which agent the next chat starts with; the chat itself already switched
+    setConfig(AI_CHAT_AGENT_KEY, agent).catch((e) => console.error("Failed to save the chat agent:", e));
   }
 
 
@@ -1367,6 +1436,7 @@
     // A line being drawn on the previous image must not be committed onto this one on mouseup
     strokeOverlayRef?.cancelGesture();
     magnifierOverlayRef?.cancelGesture();
+    maskOverlayRef?.cancelGesture();
     arrows = restored ? restored.annotations.arrows : [];
     strokes = restored ? restored.annotations.strokes : [];
     masks = restored ? restored.annotations.masks : [];
@@ -1957,7 +2027,9 @@
   });
 
   // Render arrows onto a canvas and return PNG bytes
-  function renderComposite(): Promise<Uint8Array> {
+  // `baseUrl`: another base image to compose on, of the same size (the chat agent's picture is composed
+  // on a base with the user's masked areas blanked, see hiddenImageRects). Everything else passes nothing
+  function renderComposite(baseUrl?: string): Promise<Uint8Array> {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
@@ -2380,7 +2452,7 @@
           blob!.arrayBuffer().then((buf) => resolve(new Uint8Array(buf)));
         }, "image/png");
       };
-      img.src = `data:image/png;base64,${imageBase64}`;
+      img.src = baseUrl ?? `data:image/png;base64,${imageBase64}`;
     });
   }
 
@@ -2624,17 +2696,20 @@
     await waitForImageDecode();
     // await の間に Esc でのキャンセルや 2 回目の適用が入りうるので状態を取り直す
     if (!cropToolActive || !cropRect || !imageBase64 || !imgEl) return;
-    const rect = cropRect;
+    if (cropImageTo(cropRect) === "whole") cancelCrop();
+  }
 
+  // The crop itself (the crop tool's Apply, and the chat agent's crop): the base image becomes the
+  // area and the annotations move along, as one undo step. `imgEl` must already show the current
+  // image (waitForImageDecode). "whole" / "empty": nothing was cropped
+  function cropImageTo(rect: CropRect): "cropped" | "whole" | "empty" {
+    if (!imageBase64 || !imgEl) return "empty";
     const cropX = Math.max(0, Math.round(rect.x));
     const cropY = Math.max(0, Math.round(rect.y));
     const cropW = Math.min(Math.round(rect.width), naturalWidth - cropX);
     const cropH = Math.min(Math.round(rect.height), naturalHeight - cropY);
-    if (cropW < 1 || cropH < 1) return;
-    if (cropX === 0 && cropY === 0 && cropW === naturalWidth && cropH === naturalHeight) {
-      cancelCrop();
-      return;
-    }
+    if (cropW < 1 || cropH < 1) return "empty";
+    if (cropX === 0 && cropY === 0 && cropW === naturalWidth && cropH === naturalHeight) return "whole";
 
     pushUndo();
 
@@ -2676,6 +2751,7 @@
     cropToolActive = false;
     cropRect = null;
     bumpImageRevision();
+    return "cropped";
   }
 
   function toggleArrowTool() {
@@ -3001,6 +3077,285 @@
   function openShellLogDir() {
     invoke("open_shell_log_dir").catch((e) => toast.error("Could not open the logs folder", { description: String(e) }));
   }
+
+  // --- AI chat: the tools the agent calls ---
+  //
+  // What the agent may send and how it becomes annotations is pure and tested (src/lib/agentTools.ts).
+  // This half touches the editor. Every edit goes through pushUndo, so ⌘Z takes back one tool call.
+
+  function annotationState(): ProjectAnnotations {
+    return {
+      arrows: $state.snapshot(arrows),
+      strokes: $state.snapshot(strokes),
+      masks: $state.snapshot(masks),
+      shapes: $state.snapshot(shapes),
+      texts: $state.snapshot(textAnnotations),
+      steps: $state.snapshot(steps),
+      magnifiers: $state.snapshot(magnifiers),
+    };
+  }
+
+  // New annotations look like ones drawn by hand: the styles the agent does not give come from the toolbar's settings
+  function agentToolContext(): AgentToolContext {
+    return {
+      imageWidth: naturalWidth,
+      imageHeight: naturalHeight,
+      annotationScale,
+      arrow: $state.snapshot(arrowSettings),
+      mask: { color: maskSettings.color },
+      shape: $state.snapshot(shapeSettings),
+      text: $state.snapshot(textSettings),
+      step: $state.snapshot(stepSettings),
+      magnifier: $state.snapshot(magnifierSettings),
+      newId: () => crypto.randomUUID(),
+    };
+  }
+
+  function annotationCount(): number {
+    return arrows.length + strokes.length + masks.length + shapes.length + textAnnotations.length + steps.length + magnifiers.length;
+  }
+
+  // One undo step. Only the lists that changed are assigned (the others keep their objects)
+  function applyAgentAnnotations(before: ProjectAnnotations, next: ProjectAnnotations) {
+    pushUndo();
+    if (next.arrows !== before.arrows) arrows = next.arrows;
+    if (next.strokes !== before.strokes) strokes = next.strokes;
+    if (next.masks !== before.masks) masks = next.masks;
+    if (next.shapes !== before.shapes) shapes = next.shapes;
+    if (next.texts !== before.texts) textAnnotations = next.texts;
+    if (next.steps !== before.steps) steps = next.steps;
+    if (next.magnifiers !== before.magnifiers) magnifiers = next.magnifiers;
+  }
+
+  // Text being typed lives only in TextOverlay until it is committed: commit it, so that an edit
+  // by the agent neither loses it nor is built on a list that is about to change
+  async function settleEditorForAgent() {
+    textOverlayRef?.deselect();
+    await tick();
+  }
+
+  function deselectAllAnnotations() {
+    arrowOverlayRef?.deselect();
+    strokeOverlayRef?.deselect();
+    maskOverlayRef?.deselect();
+    shapeOverlayRef?.deselect();
+    textOverlayRef?.deselect();
+    stepOverlayRef?.deselect();
+    magnifierOverlayRef?.deselect();
+  }
+
+  // The masks the agent placed in this chat and nobody has touched since (AgentMaskLedger). The agent may
+  // change or remove only these. Any other mask hides something from the agent: if the agent could move
+  // or remove it, its next view_image / read_text would show what is under it
+  const agentMasks = new AgentMaskLedger();
+  let agentMasksSession = -1;
+  // The base image, as a number that advances whenever it is another one (a crop, its undo, a new image)
+  let agentMasksBase: string | null = null;
+  let agentMasksBaseEpoch = 0;
+
+  function agentBaseEpoch(): number {
+    if (imageBase64 !== agentMasksBase) {
+      agentMasksBase = imageBase64;
+      agentMasksBaseEpoch++;
+    }
+    return agentMasksBaseEpoch;
+  }
+
+  // At the start of every tool call: a new chat (or another agent) owns nothing, and a mask the user
+  // has changed since the agent placed it is the user's from now on
+  function settleAgentMasks() {
+    if (agentMasksSession !== chat.session) {
+      agentMasks.clear();
+      agentMasksSession = chat.session;
+    }
+    agentMasks.prune($state.snapshot(masks), agentBaseEpoch());
+  }
+
+  // Whenever the masks or the base image change, by whoever: a mask that is no longer as the agent left
+  // it is the user's from that moment, not from the agent's next tool call — a move that is undone
+  // again before the agent does anything has still been the user's decision about that mask.
+  // (The agent's own edits record their masks right after applying them, before this runs.)
+  $effect(() => {
+    void imageBase64;
+    const current = $state.snapshot(masks);
+    untrack(() => agentMasks.prune(current, agentBaseEpoch()));
+  });
+
+  const agentMayEditMask = (mask: MaskRect): boolean => agentMasks.owns(mask, agentBaseEpoch());
+
+  // After a tool call: the masks it added or changed are the agent's, in the state they are in now
+  function recordAgentMasks(ids: readonly (string | undefined)[], state: readonly MaskRect[]) {
+    agentMasks.record(ids, state, agentBaseEpoch());
+  }
+
+  const agentText = (text: string): HostToolResult => ({ content: [{ type: "text", text }] });
+
+  // What a tool call must not outlive: the image it was asked about. A step that waited (a decode, OCR,
+  // rendering) checks this before it goes on, so that an edit meant for one image does not land on the next
+  function agentImageKey(): string {
+    return `${imageGeneration}:${imageBase64?.length ?? 0}:${naturalWidth}x${naturalHeight}`;
+  }
+
+  // A mask on its way is not in `masks` yet: one being drawn until the button is released (MaskOverlay's
+  // draft), and the ones "Redact sensitive text" will add while its OCR runs. What they are about to
+  // cover is not blanked yet, so the agent is not shown the image, nor given its text, meanwhile.
+  // Call after `await tick()` (the drawing flag is set by an effect)
+  function refuseWhileMaskIsDrawn() {
+    if (maskDrafting || redactBusy) throw new AgentToolError("The user is masking part of the image right now. Try again in a moment.");
+  }
+
+  async function runAgentTool(tool: string, args: Record<string, unknown>): Promise<HostToolResult> {
+    try {
+      if (!imageBase64 || videoMode || isCapturing || isRecording) {
+        throw new AgentToolError("No image is open in the editor right now.");
+      }
+      const generation = imageGeneration;
+      // Right after an image was opened its size is not known until it has decoded
+      if (naturalWidth <= 0 || naturalHeight <= 0) await waitForImageDecode();
+      if (imageGeneration !== generation) throw new AgentToolError("The image was replaced. Look at the new one with view_image first.");
+      if (!imageBase64 || naturalWidth <= 0 || naturalHeight <= 0) {
+        throw new AgentToolError("The image is still loading. Try again.");
+      }
+      settleAgentMasks();
+      const image = agentImageKey();
+      const sameImage = () => {
+        if (agentImageKey() !== image) throw new AgentToolError("The image changed while this was being done. Look at it again with view_image.");
+      };
+      switch (tool) {
+        case "view_image": {
+          const grid = args.grid === true;
+          const plan = planView(naturalWidth, naturalHeight, args.region);
+          // Rendering waits several times (decodes), and the composite is drawn from the annotations as
+          // they are in the middle of that. The hidden areas are worked out here, before: if anything at
+          // all changes meanwhile — the user adds a mask, or drags one and back — the picture and the
+          // blanked areas may not belong together, and it is not sent. `editRevision` counts every
+          // change, also one that is undone again (comparing the annotations before and after would miss that)
+          await tick();
+          refuseWhileMaskIsDrawn();
+          const revision = editRevision;
+          const base = imageBase64;
+          const hidden = hiddenImageRects($state.snapshot(masks), agentMayEditMask);
+          const count = annotationCount();
+          // What the user masked is blanked in the base image before anything is drawn on it
+          const png = await renderComposite(hidden.length > 0 ? await blankedBase(base, hidden) : undefined);
+          const data = await renderAgentView(png, plan, grid, hidden);
+          await tick();
+          refuseWhileMaskIsDrawn();
+          if (agentImageKey() !== image || imageBase64 !== base || editRevision !== revision) {
+            throw new AgentToolError("The image changed while it was being drawn. Call view_image again.");
+          }
+          return {
+            content: [
+              { type: "text", text: viewCaption(plan, naturalWidth, naturalHeight, grid, count, hiddenInView(plan, hidden)) },
+              { type: "image", data, mimeType: "image/jpeg" },
+            ],
+          };
+        }
+        case "list_annotations":
+          return agentText(
+            JSON.stringify({ image: { width: naturalWidth, height: naturalHeight }, annotations: listAnnotations(annotationState()) }),
+          );
+        case "add_annotations": {
+          // A call that will be refused must not commit the text the user is typing: check it first
+          addAnnotations(annotationState(), args.annotations, agentToolContext());
+          await settleEditorForAgent();
+          sameImage();
+          const before = annotationState();
+          const { next, changed } = addAnnotations(before, args.annotations, agentToolContext());
+          applyAgentAnnotations(before, next);
+          recordAgentMasks(changed.map((a) => a.id), next.masks);
+          return agentText(`Added ${changed.length} annotation${changed.length === 1 ? "" : "s"}:\n${JSON.stringify(changed)}`);
+        }
+        case "update_annotations": {
+          updateAnnotations(annotationState(), args.changes, agentToolContext(), agentMayEditMask);
+          await settleEditorForAgent();
+          sameImage();
+          const before = annotationState();
+          const { next, changed } = updateAnnotations(before, args.changes, agentToolContext(), agentMayEditMask);
+          applyAgentAnnotations(before, next);
+          recordAgentMasks(changed.map((a) => a.id), next.masks);
+          return agentText(`Changed ${changed.length} annotation${changed.length === 1 ? "" : "s"}. They are now:\n${JSON.stringify(changed)}`);
+        }
+        case "remove_annotations": {
+          removeAnnotations(annotationState(), args, agentMayEditMask);
+          await settleEditorForAgent();
+          sameImage();
+          const before = annotationState();
+          const { next, removed, kept } = removeAnnotations(before, args, agentMayEditMask);
+          if (removed > 0) {
+            // A removed annotation may be the selected one
+            deselectAllAnnotations();
+            applyAgentAnnotations(before, next);
+          }
+          const left =
+            kept.length > 0
+              ? ` ${kept.length} mask${kept.length === 1 ? " was" : "s were"} left in place: the user placed or changed ${kept.length === 1 ? "it" : "them"}, and only the user can remove ${kept.length === 1 ? "it" : "them"}.`
+              : "";
+          return agentText(`Removed ${removed} annotation${removed === 1 ? "" : "s"}.${left}`);
+        }
+        case "read_text": {
+          if (isWindows) throw new AgentToolError("Reading text is available on macOS only.");
+          await tick();
+          refuseWhileMaskIsDrawn();
+          const base = imageBase64;
+          // OCR reads the base image, which still has what is masked. What the user masked is blanked
+          // before OCR sees it; lines under any mask are also dropped below
+          const hidden = hiddenImageRects($state.snapshot(masks), agentMayEditMask);
+          const readable = hidden.length > 0 ? (await blankedBase(base, hidden)).replace(/^data:image\/png;base64,/, "") : base;
+          const lines = await invoke<OcrLine[]>("ocr_image_boxes", { dataBase64: readable });
+          await tick();
+          refuseWhileMaskIsDrawn();
+          if (agentImageKey() !== image || imageBase64 !== base) {
+            throw new AgentToolError("The image changed while it was being read. Call read_text again.");
+          }
+          // The masks are read after the wait: one the user added meanwhile counts
+          const visible = visibleTextLines(lines, $state.snapshot(masks));
+          return agentText(JSON.stringify({ image: { width: naturalWidth, height: naturalHeight }, lines: visible }));
+        }
+        case "crop": {
+          const area = cropArea(args, naturalWidth, naturalHeight);
+          if (!area) return agentText(`That is the whole image (${naturalWidth} x ${naturalHeight}). Nothing was cropped.`);
+          await settleEditorForAgent();
+          // The displayed <img> is what the crop is cut from
+          await waitForImageDecode();
+          sameImage();
+          deactivateAllTools();
+          // The crop moves and clamps the masks: the agent's own stay the agent's
+          const ownMasks = agentMasks.owned($state.snapshot(masks), agentBaseEpoch());
+          // The crop tool's own code: it moves the annotations, clamps the masks and pushes the undo step
+          if (cropImageTo(area) !== "cropped") throw new AgentToolError("The image could not be cropped.");
+          recordAgentMasks(ownMasks, $state.snapshot(masks));
+          return agentText(
+            `Cropped. The image is now ${naturalWidth} x ${naturalHeight} px, and every position moved by (-${area.x}, -${area.y}).`,
+          );
+        }
+        default:
+          throw new AgentToolError(`Unknown tool: ${tool}`);
+      }
+    } catch (e) {
+      // A problem with what the agent sent goes back to it as the tool's error, so that it can correct itself
+      if (e instanceof AgentToolError) return { content: [{ type: "text", text: e.message }], isError: true };
+      console.error(`Chat tool ${tool} failed:`, e);
+      return { content: [{ type: "text", text: `Flashcap could not do that: ${String(e)}` }], isError: true };
+    }
+  }
+
+  configureChat({
+    tools: {
+      name: AGENT_TOOLS_NAME,
+      description: AGENT_TOOLS_DESCRIPTION,
+      tools: AGENT_TOOLS,
+      call: runAgentTool,
+    },
+    // The agent cannot see the editor: every message says what is open right now
+    prompt: (text) =>
+      chatPrompt(
+        text,
+        imageBase64 && !videoMode && naturalWidth > 0
+          ? { width: naturalWidth, height: naturalHeight, annotations: annotationCount() }
+          : null,
+      ),
+  });
 </script>
 
 <div class="flex flex-col h-screen bg-neutral-900 text-white font-[-apple-system,BlinkMacSystemFont,'Segoe_UI',Roboto,sans-serif]">
@@ -3079,6 +3434,10 @@
     onZoomView={applyZoomAction}
     sidebarToggleReady={configLoaded}
     onToggleSidebar={toggleSidebar}
+    chatAvailable={chatEnabled}
+    chatVisible={chatPaneVisible}
+    chatBusy={chat.busy}
+    onToggleChat={toggleChatPane}
   />
 
   <div class="flex-1 flex min-h-0">
@@ -3290,6 +3649,15 @@
       <div class="text-neutral-500 text-sm">No image</div>
     {/if}
   </div>
+  {#if chatEnabled && chatPaneVisible}
+    <ChatPane
+      hasImage={imageUrl != null && !videoMode}
+      autofocus={chatPaneOpenedByUser}
+      onChangeAgent={changeChatAgent}
+      onHistory={(action) => (action === "undo" ? undo() : redo())}
+      onClose={toggleChatPane}
+    />
+  {/if}
   </div>
 </div>
 

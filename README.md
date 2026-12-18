@@ -142,6 +142,15 @@ fails, install them with `xcode-select --install`.
   copy the image, change the opacity (100 / 70 / 40%) or close. Pin as many as you like; a pin does not change with later edits.
   Pins are hidden while Flashcap takes a screenshot so they do not show up in it (they do show up in screen recordings).
   On macOS a pin floats over normal windows, not over apps in their own full-screen Space
+- **AI chat** (macOS; Preferences > AI Chat, off by default): a chat pane with [Claude Code](https://claude.com/claude-code)
+  or [Codex](https://developers.openai.com/codex), opened with the chat button at the right end of the toolbar. Ask about the
+  image, or tell the agent what to change — "blur the faces", "put an arrow on the Save button", "hide the email addresses" —
+  and it looks at the image and uses Flashcap's mask, arrow, line, shape, text, step, pen, magnifier and crop tools. Every
+  change can be undone. Flashcap starts the `claude` / `codex` command installed on your Mac and uses the login it already
+  has; no API key is set in Flashcap. **The image is sent to that agent's provider** (Anthropic or OpenAI) when the agent
+  looks at it; areas you have masked are not sent. The agent gets no other tools than Flashcap's: its shell, file access,
+  web access, MCP servers and connectors are switched off for the chat. A mask it places is a solid fill unless you ask for
+  blur or mosaic. Where the agent puts things is its own estimate: check the result
 - Saved-images sidebar (toggle at the left end of the toolbar): thumbnails of the save folder,
   newest first. Click one to save the current image and open it; drag one to another app like a
   file from Finder
@@ -253,6 +262,7 @@ shortcut or launcher to start a capture directly.
 ## Development
 
 ```bash
+git submodule update --init   # the chat engine (vendor/beckwell-ai-chat)
 pnpm install
 pnpm tauri dev
 ```
@@ -299,12 +309,15 @@ src/                          # SvelteKit frontend
     MaskOverlay.svelte        # Mask (mosaic/blur/fill) overlay
     CropOverlay.svelte        # Crop selection overlay
     ThumbnailSidebar.svelte   # Saved-images sidebar (thumbnail browser)
+    ChatPane.svelte           # AI chat pane (state in chat.svelte.ts, the agent's tools in agentTools.ts)
     types.ts                  # Shared types
 src-tauri/                    # Rust backend (Tauri)
   src/lib.rs                  # Tauri commands & app setup
   src/licenses.rs             # Embeds THIRD-PARTY-NOTICES.txt
   src/thumbnails.rs           # Lists the save folder and makes thumbnails for the sidebar
   src/projects.rs             # Editable projects (original image + annotations) for reopening
+  src/agent_process.rs        # Starts Claude Code / Codex for the AI chat and relays their JSON lines
+vendor/beckwell-ai-chat/      # Chat engine shared with Beckwell and its sibling apps (git submodule)
 ```
 
 ## License
