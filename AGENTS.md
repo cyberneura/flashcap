@@ -13,8 +13,15 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm check` - TypeScript type check
 - `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
+- `pnpm local-deploy` - Build the `.app` for this Mac's architecture, sign it with the Developer ID, notarize and staple it
+  (`scripts/notarize-app.sh`, the notarytool Keychain profile `cyberneura-notary`), and swap it into `/Applications`
+  (`scripts/local-deploy.sh`; one atomic rename exchanges the new app with the previous one, so a run that stops
+  anywhere leaves the previous app, or the new one, whole; a running Flashcap is not stopped). One run at a time per
+  checkout and per destination: it holds a `flock` on `src-tauri/target/local-deploy.lock` and on the destination
+  folder, which the kernel drops when the script and the pnpm / notarization it waits for have ended.
+  `DEST_DIR` installs somewhere else. Not a distribution build: one architecture, no dmg
 
-The same operations are also listed in `j-menu.yaml` (pick them with `j`).
+`j-menu.yaml` (pick with `j`) has the dev server, `pnpm local-deploy`, the checks and tests, and opening the save folder.
 
 ## Architecture
 
