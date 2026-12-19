@@ -55,7 +55,7 @@ const SCHEMAS: Record<keyof ProjectAnnotations, Record<string, FieldKind>> = {
     startX: "number", startY: "number", endX: "number", endY: "number",
     color: "string", thickness: "number", whiteStroke: "boolean", dropShadow: "boolean",
     // Missing = with a head (`hasArrowHead`), so only a present value is checked
-    head: (v) => v === undefined || v === "start" || v === "none",
+    head: (v) => v === undefined || v === "start" || v === "none" || v === "both",
     // Missing = straight (projects saved before CYBERNEURA-DEV-1543)
     bend: (v) =>
       v === undefined ||

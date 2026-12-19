@@ -91,8 +91,9 @@ fails, install them with `xcode-select --install`.
 
 - Screenshot capture with interactive area selection (on Windows, within the monitor under the cursor)
 - Timer capture (configurable delay: 3/5/10 seconds)
-- Arrow annotation tool (color, thickness, white stroke, drop shadow), with a Line shape (no arrowhead)
-  for underlines, separators and dimension lines; hold Shift to snap to 0 / 45 / 90 degrees
+- Arrow annotation tool (color, thickness, white stroke, drop shadow), with a Double-headed shape
+  (arrowheads at both ends) for dimension lines and ranges, and a Line shape (no arrowhead) for
+  underlines and separators; hold Shift to snap to 0 / 45 / 90 degrees
 - Bend an arrow or line: drag the handle at the middle of a selected arrow to curve it around what it
   would otherwise cross (the arrowhead follows the curve); double-click the handle to straighten it
 - Pen tool: draw freehand to circle or underline things that do not fit a rectangle. The line is

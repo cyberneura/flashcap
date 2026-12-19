@@ -1,5 +1,6 @@
 /** 矢印の形。`start` = 始点側に頭 (Skitch 式)、`none` = 頭なしの直線 (CYBERNEURA-DEV-1402) */
-export type ArrowHead = "start" | "none";
+/** start = head at the start point (Skitch style), none = a line, both = heads at both ends (CYBERNEURA-DEV-1591) */
+export type ArrowHead = "start" | "none" | "both";
 
 export interface Arrow {
   id: string;

@@ -8,7 +8,9 @@ import {
   arrowMidpoint,
   bendHandleClear,
   distToArrow,
+  arrowHeads,
   hasArrowHead,
+  hasEndHead,
   parseArrowHead,
   snapEndpoint,
   straightenedArrow,
@@ -32,6 +34,7 @@ check("parseArrowHead keeps existing settings as the arrow with a head", () => {
   assert.equal(DEFAULT_ARROW_HEAD, "start");
   assert.equal(parseArrowHead("none"), "none");
   assert.equal(parseArrowHead("start"), "start");
+  assert.equal(parseArrowHead("both"), "both");
   assert.equal(parseArrowHead(undefined), "start");
   assert.equal(parseArrowHead("end"), "start");
   assert.equal(parseArrowHead(0), "start");
@@ -96,7 +99,13 @@ check("a straight arrow draws exactly what it drew before bends existed", () => 
   // an arrow from before `head` existed has a head
   assert.ok(arrowGeometry(straight, 20)!.head);
   // both ends on one point: a dot (round caps), no head
-  assert.deepEqual(arrowGeometry({ startX: 5, startY: 5, endX: 5, endY: 5 }, 20), { shaft: "M 5 5 L 5 5", head: null });
+  assert.deepEqual(arrowGeometry({ startX: 5, startY: 5, endX: 5, endY: 5 }, 20), {
+    shaft: "M 5 5 L 5 5",
+    head: null,
+    endHead: null,
+  });
+  assert.equal(g.endHead, null);
+  assert.equal(line.endHead, null);
 });
 
 check("the curve passes through the bend at its middle", () => {
@@ -235,6 +244,71 @@ check("bending, straightening and moving an end", () => {
   const movedStart = withArrowEnd(bent, "start", { x: 80, y: 100 });
   assert.deepEqual(movedStart.bend, { x: 40, y: 60 });
   assert.equal("bend" in withArrowEnd(straight, "end", { x: 1, y: 2 }), false);
+});
+
+
+check("a double-headed straight arrow mirrors the head at the end", () => {
+  const g = arrowGeometry({ ...straight, head: "both" }, 20)!;
+  assert.equal(arrowHeadPointsAttr(g.head!), "100,100 80,108 80,92");
+  assert.equal(arrowHeadPointsAttr(g.endHead!), "0,100 20,92 20,108");
+  // the shaft starts and ends half a head inside each head
+  assert.equal(g.shaft, "M 90 100 L 10 100");
+  assert.equal(arrowHeads(g).length, 2);
+  assert.equal(arrowHeads(arrowGeometry({ ...straight, head: "start" }, 20)!).length, 1);
+  assert.equal(arrowHeads(arrowGeometry({ ...straight, head: "none" }, 20)!).length, 0);
+  assert.ok(hasArrowHead({ head: "both" }));
+  assert.ok(hasEndHead({ head: "both" }));
+  assert.ok(!hasEndHead({ head: "start" }));
+  assert.ok(!hasEndHead({}));
+});
+
+check("a double-headed bent arrow follows the curve at both ends and keeps the same curve", () => {
+  const both = arrowGeometry({ ...bent, head: "both" }, 20)!;
+  const start = arrowGeometry({ ...bent, head: "start" }, 20)!;
+  // the start head is the same as a single-headed arrow's
+  assert.deepEqual(both.head, start.head);
+  // the end head is the start head of the same arrow drawn the other way round
+  const reversed = arrowGeometry(
+    { startX: bent.endX, startY: bent.endY, endX: bent.startX, endY: bent.startY, bend: bent.bend, head: "start" },
+    20,
+  )!;
+  assert.deepEqual(both.endHead, reversed.head);
+  // the shaft is a piece of the full curve: its points lie on it, and it stops inside both heads
+  const full = arrowGeometry({ ...bent, head: "none" }, 20)!.shaft;
+  const fullPts = Array.from({ length: 201 }, (_, i) => onShaft(full, i / 200));
+  for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+    const p = onShaft(both.shaft, t);
+    const d = Math.min(...fullPts.map((q) => Math.hypot(q.x - p.x, q.y - p.y)));
+    assert.ok(d < 0.5, `t=${t}: ${d}`);
+  }
+  const first = onShaft(both.shaft, 0);
+  const last = onShaft(both.shaft, 1);
+  assert.ok(Math.hypot(first.x - bent.startX, first.y - bent.startY) > 1);
+  assert.ok(Math.hypot(last.x - bent.endX, last.y - bent.endY) > 1);
+  // the bend handle is still on the drawn line (t = 0.5 of the full curve)
+  const mid = onShaft(full, 0.5);
+  assert.ok(Math.abs(mid.x - 50) < 1e-9 && Math.abs(mid.y - 60) < 1e-9);
+});
+
+check("a short, tightly bent double-headed arrow does not cross its own ends", () => {
+  const g = arrowGeometry({ startX: 0, startY: 0, endX: 2, endY: 0, bend: { x: 1, y: 1 }, head: "both" }, 400)!;
+  assert.ok(g.head && g.endHead);
+  assert.ok(!g.shaft.includes("NaN"), g.shaft);
+  // both trims stop at the bend at the latest: the piece runs from the start side to the end side
+  const first = onShaft(g.shaft, 0);
+  const last = onShaft(g.shaft, 1);
+  assert.ok(first.x <= last.x + 1e-9, g.shaft);
+});
+
+check("a double-headed arrow shorter than two heads shrinks them to half the line each", () => {
+  const g = arrowGeometry({ startX: 10, startY: 0, endX: 0, endY: 0, head: "both" }, 16)!;
+  // each head is 5 long (half of 10): the tips are the ends and the bases meet in the middle
+  assert.equal(g.head!.map((p) => `${p.x},${p.y}`).join(" "), "10,0 5,2 5,-2");
+  assert.equal(g.endHead!.map((p) => `${p.x},${p.y}`).join(" "), "0,0 5,-2 5,2");
+  // the shaft runs forward, from inside the start head to inside the end head
+  assert.equal(g.shaft, "M 7.5 0 L 2.5 0");
+  // a single head is not shrunk
+  assert.equal(arrowGeometry({ startX: 10, startY: 0, endX: 0, endY: 0, head: "start" }, 16)!.head![1].x, -6);
 });
 
 if (failures > 0) {
