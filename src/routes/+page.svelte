@@ -941,12 +941,21 @@
       // them, so write back once more while the image is still shown (CYBERNEURA-DEV-1589;
       // nothing is written when the file is already current). If that fails, stop the recording
       // rather than lose the annotations
-      if (!(await writeBackUntilSettled("The image kept changing; the recording was stopped"))) {
-        invoke("stop_video_recording").catch((e) =>
-          console.error("Failed to stop the recording:", e)
-        );
-        notify("Flashcap", "Recording stopped: the current image could not be saved");
-        return;
+      // isCapturing keeps the toolbar from starting another capture / recording meanwhile (a second
+      // region selection would replace this recording) while the image and its overlays stay shown
+      isCapturing = true;
+      try {
+        if (!(await writeBackUntilSettled("The image kept changing; the recording was stopped"))) {
+          try {
+            await invoke("stop_video_recording");
+          } catch (e) {
+            console.error("Failed to stop the recording:", e);
+          }
+          notify("Flashcap", "Recording stopped: the current image could not be saved");
+          return;
+        }
+      } finally {
+        isCapturing = false;
       }
       isRecording = true;
       recordElapsedMs = performance.now() - start;
