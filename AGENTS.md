@@ -11,7 +11,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / thumbnail-pick / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 - `pnpm local-deploy` - Build the `.app` for this Mac's architecture, sign it with the Developer ID, notarize and staple it
   (`scripts/notarize-app.sh`, the notarytool Keychain profile `cyberneura-notary`), and swap it into `/Applications`
@@ -690,6 +690,25 @@ The request said "the far left of the menu bar", but we read it as the in-app to
   The button cannot be pressed until the setting has been read (a toggle before reading would not be saved and would be reverted by the load).
   Writes run in order, and if the last requested write fails, the display is reverted to the last value successfully written (`sidebarPersisted`)
   (so the screen and the value Rust reads never disagree).
+- **Move to Trash** (CYBERNEURA-DEV-1590): right-click a thumbnail (menu `data-sidebar-menu`) or press Delete / Backspace on a focused one.
+  ⌘ / Ctrl-click toggles and Shift-click picks a range without opening (`pickImage` / `trashTargets` in `thumbnailBrowser.ts`,
+  `tests/thumbnail-pick.test.mts`); acting on an image outside the picked set acts on that one alone. `trash_saved_images` (thumbnails.rs,
+  in `APP_COMMANDS` and `default.json`) runs the same `resolve_within` check before moving anything (`trash_within`; a refused path never
+  reaches the mover, one failure does not stop the others), moves the file to the **OS Trash** — macOS `NSFileManager trashItemAtURL`
+  (objc, an autorelease pool of its own since it runs on a blocking worker; Apple documents the move only, so Finder's Put Back is not
+  promised), Windows `SHFileOperationW` with `FOF_ALLOWUNDO` + **`FOF_WANTNUKEWARNING`** (the shell deletes for good when an item cannot
+  be recycled — no Recycle Bin on the drive, a network folder, larger than the bin — and this flag makes it ask first, like Explorer; No =
+  reported as not moved), unsupported elsewhere — and then removes the editable project (`projects::remove_for_trashed_image`) instead of
+  waiting for the next cleanup. Undo is the OS Trash; nothing goes on the app's undo stack. **While the paths are moved, nothing is
+  written to them**: `writeImageFile` checks `trashingPaths` when a queued write runs (a write-back after the move would create the file
+  again), and the write already running is awaited first. **The open image leaves the editor (`clearImageState`) only if it is in
+  `outcome.trashed`**, so a failed move keeps its unsaved edits. Loads of those paths are refused meanwhile, and a load that started
+  before is not applied afterwards (`trashedWhileLoading`; loading the path again later is allowed, after a Put Back). Refused while
+  capturing / recording / opening from the sidebar. The item's Delete / Backspace stops propagation (the page deletes the selected
+  annotation on Delete), and the menu's Escape is taken in the capture phase and the page's Escape skips `defaultPrevented` keys (it
+  would close the window). Known limit: the path is checked and then handed to the OS by name, so a file swapped in between (a synced
+  folder) is the one moved. Rust tests: `trash_moves_only_images_directly_inside_and_removes_their_projects`,
+  `trash_reports_a_failed_move_and_keeps_going` (with a fake mover). The macOS / Windows movers are not compiled or run on Linux.
 - Thumbnails are requested two at a time, starting with those that come into view (IntersectionObserver; ones merely scrolled past are removed from the queue). Finished ones are
   kept under `thumbnailCacheKey` (path + modification time + size), so images whose annotations were written back are regenerated.
 - The list is reloaded when the image is replaced (`filePath` / `imageRevision`), on write-back (`sidebarRefresh`),

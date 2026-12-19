@@ -36,6 +36,7 @@
     "allow-check-ffmpeg-available",
     "allow-list-saved-images",
     "allow-saved-image-thumbnail",
+    "allow-trash-saved-images",
     "allow-make-share-image",
     "allow-load-image-project",
     "allow-open-pin-window",
