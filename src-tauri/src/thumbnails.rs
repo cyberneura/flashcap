@@ -8,6 +8,10 @@
 //!   パスを渡されても、他の場所の画像を読んで返す口にしない (一覧と同じ範囲に揃える)。
 //! - **symlink は一覧にも載せず、サムネイルも作らない。** 保存先に置かれたリンク越しに
 //!   フォルダの外のファイルを読ませないため。
+//! - **Move to Trash (CYBERNEURA-DEV-1590)** is the only thing here that changes files: the
+//!   same "directly inside the save folder, not a symlink" check (`resolve_within`) runs before
+//!   anything is moved, the file goes to the OS Trash (never deleted outright, so it can be put
+//!   back from there), and its editable project (`flashcap-projects/<name>/`) is removed with it.
 //! - asset プロトコルで原寸の画像を直接見せる形にはしていない。scope を保存先 (任意の
 //!   フォルダになりうる) へ広げることになり、Retina のスクリーンショットを原寸のまま
 //!   何十枚も WebView に読ませることにもなるため。
@@ -171,6 +175,210 @@ pub(crate) async fn saved_image_thumbnail(
     .map_err(|e| format!("Failed to make a thumbnail: {}", e))?
 }
 
+/// What happened to each path given to [`trash_saved_images`]
+#[derive(Debug, Serialize, PartialEq)]
+pub(crate) struct TrashOutcome {
+    /// Paths that are now in the Trash (as given, so the frontend can match them)
+    pub trashed: Vec<String>,
+    /// One line per path that was refused or could not be moved
+    pub errors: Vec<String>,
+    /// Images that went to the Trash but whose editable project could not be removed
+    pub warnings: Vec<String>,
+}
+
+/// Moves each path to the Trash with `move_to_trash`, after checking it is a regular file directly
+/// inside `save_dir` (canonical). A refused path is never handed to `move_to_trash`. One failure
+/// does not stop the others
+fn trash_within(
+    save_dir: &Path,
+    paths: &[String],
+    mut move_to_trash: impl FnMut(&Path) -> Result<(), String>,
+) -> TrashOutcome {
+    let mut outcome = TrashOutcome {
+        trashed: vec![],
+        errors: vec![],
+        warnings: vec![],
+    };
+    for path in paths {
+        let target = match resolve_within(save_dir, path) {
+            Ok(target) => target,
+            Err(e) => {
+                outcome.errors.push(e);
+                continue;
+            }
+        };
+        if !crate::is_supported_image_path(&target) {
+            outcome.errors.push(format!(
+                "'{}' is not an image Flashcap lists",
+                target.display()
+            ));
+            continue;
+        }
+        if let Err(e) = move_to_trash(&target) {
+            outcome.errors.push(format!(
+                "Could not move '{}' to the Trash: {}",
+                target.display(),
+                e
+            ));
+            continue;
+        }
+        outcome.trashed.push(path.clone());
+        if let Err(e) = crate::projects::remove_for_trashed_image(save_dir, &target) {
+            outcome.warnings.push(e);
+        }
+    }
+    outcome
+}
+
+/// macOS: NSFileManager's trashItemAtURL, which moves the file into the Trash. Apple documents
+/// only the move; whether Finder offers "Put Back" for it is not guaranteed
+#[cfg(target_os = "macos")]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    use objc::runtime::{Object, BOOL, NO};
+    use objc::{class, msg_send, sel, sel_impl};
+    use std::ffi::CStr;
+
+    let path = path
+        .to_str()
+        .ok_or_else(|| "the path is not valid UTF-8".to_string())?;
+    // UTF-8 = NSUTF8StringEncoding
+    const UTF8: usize = 4;
+    unsafe {
+        // Called from a blocking worker thread, which has no autorelease pool of its own
+        let pool: *mut Object = msg_send![class!(NSAutoreleasePool), new];
+        let ns_path: *mut Object = msg_send![class!(NSString), alloc];
+        let ns_path: *mut Object =
+            msg_send![ns_path, initWithBytes: path.as_ptr() length: path.len() encoding: UTF8];
+        let result = if ns_path.is_null() {
+            Err("the path could not be converted".to_string())
+        } else {
+            let url: *mut Object = msg_send![class!(NSURL), fileURLWithPath: ns_path];
+            let manager: *mut Object = msg_send![class!(NSFileManager), defaultManager];
+            let mut error: *mut Object = std::ptr::null_mut();
+            let resulting: *mut *mut Object = std::ptr::null_mut();
+            let ok: BOOL = msg_send![manager, trashItemAtURL: url resultingItemURL: resulting error: &mut error];
+            let _: () = msg_send![ns_path, release];
+            if ok != NO {
+                Ok(())
+            } else if error.is_null() {
+                Err("unknown error".to_string())
+            } else {
+                let description: *mut Object = msg_send![error, localizedDescription];
+                let utf8: *const std::os::raw::c_char = msg_send![description, UTF8String];
+                Err(if utf8.is_null() {
+                    "unknown error".to_string()
+                } else {
+                    CStr::from_ptr(utf8).to_string_lossy().into_owned()
+                })
+            }
+        };
+        let _: () = msg_send![pool, drain];
+        result
+    }
+}
+
+/// Windows: the Recycle Bin through the shell's SHFileOperationW, the call Explorer's Delete makes.
+/// `FOF_ALLOWUNDO` asks for the Recycle Bin, but the shell deletes for good when the item cannot
+/// be recycled (a drive without a Recycle Bin, a network folder, a file larger than the bin).
+/// **`FOF_WANTNUKEWARNING` makes it ask first in that case** (it overrides `FOF_NOCONFIRMATION`
+/// for exactly that question), as Explorer does; answering No leaves the file, which is reported
+/// as not moved. Other dialogs and progress are off. Not compiled on the Linux dev host; the
+/// Windows CI job is its compiler
+#[cfg(windows)]
+fn move_to_trash(path: &Path) -> Result<(), String> {
+    use std::ffi::c_void;
+    use std::os::windows::ffi::OsStrExt;
+
+    // shellapi.h. 64-bit layout; 32-bit Windows packs the struct to 1 byte
+    #[cfg_attr(target_pointer_width = "32", repr(C, packed(1)))]
+    #[cfg_attr(not(target_pointer_width = "32"), repr(C))]
+    // Fields keep the shell's names; most are only written, for the shell to read
+    #[allow(non_snake_case, dead_code)]
+    struct SHFILEOPSTRUCTW {
+        hwnd: *mut c_void,
+        wFunc: u32,
+        pFrom: *const u16,
+        pTo: *const u16,
+        fFlags: u16,
+        fAnyOperationsAborted: i32,
+        hNameMappings: *mut c_void,
+        lpszProgressTitle: *const u16,
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHFileOperationW(op: *mut SHFILEOPSTRUCTW) -> i32;
+    }
+    const FO_DELETE: u32 = 3;
+    const FOF_SILENT: u16 = 0x0004;
+    const FOF_NOCONFIRMATION: u16 = 0x0010;
+    const FOF_ALLOWUNDO: u16 = 0x0040;
+    const FOF_NOERRORUI: u16 = 0x0400;
+    const FOF_WANTNUKEWARNING: u16 = 0x4000;
+
+    // The path is canonical (`\\?\C:\...`); the shell does not take the verbatim prefix
+    let text = path.as_os_str().to_string_lossy();
+    let plain = if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        text.into_owned()
+    };
+    // pFrom is a list of paths, each ending in NUL, closed by one more NUL
+    let mut from: Vec<u16> = std::ffi::OsStr::new(&plain).encode_wide().collect();
+    if from.contains(&0) {
+        return Err("the path contains a NUL character".to_string());
+    }
+    from.extend([0, 0]);
+    let mut op = SHFILEOPSTRUCTW {
+        hwnd: std::ptr::null_mut(),
+        wFunc: FO_DELETE,
+        pFrom: from.as_ptr(),
+        pTo: std::ptr::null(),
+        fFlags: FOF_ALLOWUNDO
+            | FOF_NOCONFIRMATION
+            | FOF_SILENT
+            | FOF_NOERRORUI
+            | FOF_WANTNUKEWARNING,
+        fAnyOperationsAborted: 0,
+        hNameMappings: std::ptr::null_mut(),
+        lpszProgressTitle: std::ptr::null(),
+    };
+    let code = unsafe { SHFileOperationW(&mut op) };
+    let aborted = op.fAnyOperationsAborted;
+    if code != 0 {
+        Err(format!("the shell refused it (code {code:#x})"))
+    } else if aborted != 0 {
+        Err("cancelled (it could not go to the Recycle Bin)".to_string())
+    } else if path.exists() {
+        Err("the file is still there".to_string())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn move_to_trash(_path: &Path) -> Result<(), String> {
+    Err("moving to the Trash is only supported on macOS and Windows".to_string())
+}
+
+/// Moves images of the sidebar to the OS Trash (macOS Trash / Windows Recycle Bin) and removes
+/// their editable projects. Only regular files directly inside the save folder; anything else is
+/// refused and reported in `errors`
+#[tauri::command]
+pub(crate) async fn trash_saved_images(
+    app: tauri::AppHandle,
+    paths: Vec<String>,
+) -> Result<TrashOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let save_dir = dunce::canonicalize(crate::prepare_save_directory(&app)?)
+            .map_err(|e| format!("Failed to resolve save directory: {}", e))?;
+        Ok(trash_within(&save_dir, &paths, move_to_trash))
+    })
+    .await
+    .map_err(|e| format!("Failed to move images to the Trash: {}", e))?
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -296,6 +504,76 @@ mod tests {
                 bad.display()
             );
         }
+    }
+
+    #[test]
+    fn trash_moves_only_images_directly_inside_and_removes_their_projects() {
+        let dir = TempDir::new("trash");
+        let outside = TempDir::new("trash-outside");
+        write_png(&dir.0.join("a.png"), 2, 2);
+        write_png(&dir.0.join("b.png"), 2, 2);
+        write_png(&outside.0.join("secret.png"), 2, 2);
+        std::fs::write(dir.0.join("notes.txt"), "x").unwrap();
+        std::os::unix::fs::symlink(outside.0.join("secret.png"), dir.0.join("link.png")).unwrap();
+        // The editable project of a.png (only Flashcap's own files, so it may be removed)
+        let project = dir.0.join(crate::projects::PROJECTS_DIR_NAME).join("a.png");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("project.json"), "{}").unwrap();
+        write_png(&project.join("original.png"), 2, 2);
+
+        let path = |p: PathBuf| p.to_string_lossy().to_string();
+        let given = vec![
+            path(dir.0.join("a.png")),
+            path(outside.0.join("secret.png")),
+            path(dir.0.join("link.png")),
+            path(dir.0.join("notes.txt")),
+            path(project.join("original.png")),
+            path(dir.0.join("missing.png")),
+        ];
+        let mut moved = vec![];
+        let outcome = trash_within(&dir.0, &given, |p| {
+            moved.push(p.to_path_buf());
+            std::fs::remove_file(p).map_err(|e| e.to_string())
+        });
+
+        // Only a.png reached the mover; everything else was refused before it
+        assert_eq!(moved, [dir.0.join("a.png")]);
+        assert_eq!(outcome.trashed, [path(dir.0.join("a.png"))]);
+        assert_eq!(outcome.errors.len(), 5, "{:?}", outcome.errors);
+        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert!(!project.exists(), "the project goes with the image");
+        // Nothing else was touched
+        assert!(dir.0.join("b.png").is_file());
+        assert!(outside.0.join("secret.png").is_file());
+        assert!(dir.0.join("notes.txt").is_file());
+    }
+
+    #[test]
+    fn trash_reports_a_failed_move_and_keeps_going() {
+        let dir = TempDir::new("trash-fail");
+        write_png(&dir.0.join("a.png"), 2, 2);
+        write_png(&dir.0.join("b.png"), 2, 2);
+        let project = dir.0.join(crate::projects::PROJECTS_DIR_NAME).join("a.png");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("project.json"), "{}").unwrap();
+
+        let given = vec![
+            dir.0.join("a.png").to_string_lossy().to_string(),
+            dir.0.join("b.png").to_string_lossy().to_string(),
+        ];
+        let outcome = trash_within(&dir.0, &given, |p| {
+            if p.ends_with("a.png") {
+                Err("no Trash here".to_string())
+            } else {
+                std::fs::remove_file(p).map_err(|e| e.to_string())
+            }
+        });
+        assert_eq!(outcome.trashed, [given[1].clone()]);
+        assert_eq!(outcome.errors.len(), 1);
+        assert!(outcome.errors[0].contains("no Trash here"));
+        // The image stayed, so its project stays too
+        assert!(dir.0.join("a.png").is_file());
+        assert!(project.join("project.json").is_file());
     }
 
     #[test]

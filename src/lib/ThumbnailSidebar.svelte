@@ -7,7 +7,11 @@
   import {
     formatFileSize,
     formatRelativeTime,
+    pickImage,
     thumbnailCacheKey,
+    trashTargets,
+    type PickMode,
+    type Picked,
     type SavedImage,
   } from "$lib/thumbnailBrowser";
 
@@ -16,6 +20,7 @@
     refreshToken,
     onSelect,
     onDragOut,
+    onTrash,
   }: {
     /** メイン画面に出ている画像のパス (強調表示する) */
     currentPath: string | null;
@@ -23,6 +28,8 @@
     refreshToken: unknown;
     onSelect: (path: string) => void;
     onDragOut: (path: string) => void;
+    /** Move these images to the OS Trash (CYBERNEURA-DEV-1590); the list reloads afterwards */
+    onTrash: (paths: string[]) => Promise<void>;
   } = $props();
 
   let images = $state<SavedImage[]>([]);
@@ -45,6 +52,12 @@
       if (seq !== listSeq) return;
       images = result;
       loadError = null;
+      // Picked images that left the folder are no longer picked
+      const listed = new Set(result.map((image) => image.path));
+      picked = {
+        paths: picked.paths.filter((p) => listed.has(p)),
+        anchor: picked.anchor && listed.has(picked.anchor) ? picked.anchor : null,
+      };
       now = Date.now();
       // 一覧から消えたもの・中身が変わったものの取り置きを捨てる
       const keep = new Set(result.map(thumbnailCacheKey));
@@ -177,24 +190,91 @@
     press = null;
   }
 
-  function handleClick(path: string) {
+  function handleClick(e: MouseEvent, path: string) {
     // ドラッグを始めた押下の click は無視する (ドラッグ先によっては click が届く)
     if (dragged) {
       dragged = false;
       return;
     }
-    onSelect(path);
+    // ⌘ / Ctrl-click and Shift-click pick several images (for Move to Trash) without opening one
+    const mode: PickMode = e.metaKey || e.ctrlKey ? "toggle" : e.shiftKey ? "range" : "plain";
+    picked = pickImage(
+      picked,
+      images.map((image) => image.path),
+      path,
+      mode
+    );
+    if (mode === "plain") onSelect(path);
   }
 
   function handleKeydown(e: KeyboardEvent, path: string) {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       onSelect(path);
+    } else if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      // Not on to the window: the page deletes the selected annotation on Delete
+      e.stopPropagation();
+      void trash(trashTargets(picked.paths, path));
+    }
+  }
+
+  // --- Move to Trash (CYBERNEURA-DEV-1590) ---
+  /** Images picked with ⌘ / Shift-click (a plain click picks just the one it opens) */
+  let picked = $state<Picked>({ paths: [], anchor: null });
+  const pickedSet = $derived(new Set(picked.paths));
+  /** The right-click menu: where it is and which images it acts on */
+  let menu = $state<{ x: number; y: number; paths: string[] } | null>(null);
+  let trashing = $state(false);
+
+  function openMenu(e: MouseEvent, path: string) {
+    e.preventDefault();
+    // Right-clicking an image outside the picked set acts on that image alone (Finder does the same)
+    if (!pickedSet.has(path)) picked = { paths: [path], anchor: path };
+    menu = { x: e.clientX, y: e.clientY, paths: trashTargets(picked.paths, path) };
+  }
+
+  async function trash(paths: string[]) {
+    menu = null;
+    if (trashing || paths.length === 0) return;
+    trashing = true;
+    try {
+      await onTrash(paths);
+      picked = { paths: [], anchor: null };
+    } finally {
+      trashing = false;
+    }
+    // No reload here: the page bumps refreshToken when the move ends, which reloads the list
+  }
+
+  // Keep the menu inside the window (a right-click near the bottom or the right edge)
+  function keepInWindow(node: HTMLElement) {
+    const rect = node.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight - 4) {
+      node.style.top = `${Math.max(4, window.innerHeight - rect.height - 4)}px`;
+    }
+    if (rect.right > window.innerWidth - 4) {
+      node.style.left = `${Math.max(4, window.innerWidth - rect.width - 4)}px`;
     }
   }
 </script>
 
-<svelte:window onmousemove={handleWindowMouseMove} onmouseup={handleWindowMouseUp} />
+<svelte:window
+  onmousemove={handleWindowMouseMove}
+  onmouseup={handleWindowMouseUp}
+  onmousedown={(e) => {
+    if (menu && !(e.target instanceof Element && e.target.closest("[data-sidebar-menu]"))) menu = null;
+  }}
+  onkeydowncapture={(e) => {
+    // Capture phase, so the page's Escape (close the window / stop recording) never sees it
+    if (menu && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      menu = null;
+    }
+  }}
+  onblur={() => (menu = null)}
+/>
 
 <aside class="w-56 shrink-0 flex flex-col bg-neutral-800/60 border-r border-neutral-700 min-h-0">
   <div class="flex items-center gap-2 px-3 py-2 border-b border-neutral-700 text-xs text-neutral-400">
@@ -209,7 +289,7 @@
     </button>
   </div>
 
-  <div bind:this={listEl} class="flex-1 overflow-y-auto p-2 flex flex-col gap-2">
+  <div bind:this={listEl} class="flex-1 overflow-y-auto p-2 flex flex-col gap-2" onscroll={() => (menu = null)}>
     {#if loadError}
       <div class="text-xs text-red-400 break-words p-1">Could not read the save folder: {loadError}</div>
     {:else if loaded && images.length === 0}
@@ -222,12 +302,15 @@
       <div
         class="group rounded-md p-1.5 cursor-pointer select-none outline-none hover:bg-neutral-700/70 focus-visible:ring-2 focus-visible:ring-blue-500"
         class:selected={image.path === currentPath}
+        class:picked={pickedSet.has(image.path)}
+        aria-pressed={pickedSet.has(image.path)}
         role="button"
         tabindex="0"
         title={image.path}
         use:lazyThumbnail={image}
         onmousedown={(e) => handleMouseDown(e, image.path)}
-        onclick={() => handleClick(image.path)}
+        onclick={(e) => handleClick(e, image.path)}
+        oncontextmenu={(e) => openMenu(e, image.path)}
         onkeydown={(e) => handleKeydown(e, image.path)}
       >
         <div class="h-28 flex items-center justify-center rounded bg-neutral-900/70 overflow-hidden">
@@ -248,6 +331,26 @@
   </div>
 </aside>
 
+{#if menu}
+  <div
+    data-sidebar-menu
+    class="fixed z-50 min-w-40 rounded-md border border-neutral-600 bg-neutral-800 py-1 shadow-lg text-xs text-neutral-200"
+    style="left: {menu.x}px; top: {menu.y}px"
+    role="menu"
+    use:keepInWindow
+  >
+    <button
+      class="flex w-full items-center gap-2 px-3 py-1.5 border-none bg-transparent text-left text-neutral-200 hover:bg-neutral-700 cursor-pointer disabled:opacity-50"
+      role="menuitem"
+      disabled={trashing}
+      onclick={() => menu && trash(menu.paths)}
+    >
+      <i class="bi bi-trash"></i>
+      {menu.paths.length === 1 ? "Move to Trash" : `Move ${menu.paths.length} Images to Trash`}
+    </button>
+  </div>
+{/if}
+
 <style>
   @reference "../app.css";
 
@@ -257,5 +360,14 @@
 
   .selected:hover {
     @apply bg-blue-600/40;
+  }
+
+  /* Picked with ⌘ / Shift-click for Move to Trash. The ring also shows on the open image, so
+     un-picking it with ⌘-click is visible (Delete then acts on the focused image alone) */
+  .picked {
+    @apply ring-2 ring-blue-400/80;
+  }
+  .picked:not(.selected) {
+    @apply bg-neutral-600/60;
   }
 </style>

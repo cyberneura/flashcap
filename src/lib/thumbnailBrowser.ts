@@ -55,3 +55,56 @@ export function formatFileSize(bytes: number): string {
 export function thumbnailCacheKey(image: SavedImage): string {
   return `${image.path}\u0000${image.modified_ms}\u0000${image.size}`;
 }
+
+// --- Picking several images for Move to Trash (CYBERNEURA-DEV-1590) ---
+
+/** How a click changes the picked set: plain = just this one, toggle = ⌘ / Ctrl, range = Shift */
+export type PickMode = "plain" | "toggle" | "range";
+
+export interface Picked {
+  /** Picked paths, in list order */
+  paths: string[];
+  /** Where a Shift-click range starts (the last plain or toggle click) */
+  anchor: string | null;
+}
+
+/**
+ * The picked set after clicking `clicked` in the list `order` (paths, as shown). A range runs from
+ * the anchor to the clicked one and replaces the set (Finder's Shift-click); without an anchor
+ * still in the list it picks just the clicked one. Paths no longer in the list are dropped.
+ */
+export function pickImage(current: Picked, order: string[], clicked: string, mode: PickMode): Picked {
+  const inOrder = (set: Set<string>) => order.filter((p) => set.has(p));
+  if (mode === "toggle") {
+    const set = new Set(current.paths);
+    if (set.has(clicked)) set.delete(clicked);
+    else set.add(clicked);
+    return { paths: inOrder(set), anchor: clicked };
+  }
+  if (mode === "range") {
+    const from = current.anchor ? order.indexOf(current.anchor) : -1;
+    const to = order.indexOf(clicked);
+    if (from < 0 || to < 0) return { paths: to < 0 ? [] : [clicked], anchor: clicked };
+    const [lo, hi] = from <= to ? [from, to] : [to, from];
+    return { paths: order.slice(lo, hi + 1), anchor: current.anchor };
+  }
+  return { paths: [clicked], anchor: clicked };
+}
+
+/**
+ * The images a Move to Trash acts on, when it is asked for on `target` (right-clicked or focused):
+ * the picked set when the target is in it, otherwise just the target.
+ */
+export function trashTargets(picked: string[], target: string): string[] {
+  return picked.includes(target) ? picked : [target];
+}
+
+/** Rust の `thumbnails::TrashOutcome` (trash_saved_images) */
+export interface TrashOutcome {
+  /** Paths now in the Trash, as given */
+  trashed: string[];
+  /** One line per path refused or not moved */
+  errors: string[];
+  /** Moved, but the editable project could not be removed */
+  warnings: string[];
+}

@@ -387,6 +387,17 @@ fn remove(save_dir: &Path, name: &str) -> Result<(), String> {
     remove_project_dir(&dir)
 }
 
+/// Delete the project of an image that was just moved to the Trash (CYBERNEURA-DEV-1590), right
+/// away instead of at the next cleanup. `image` is the path it had directly inside `save_dir`
+pub(crate) fn remove_for_trashed_image(save_dir: &Path, image: &Path) -> Result<(), String> {
+    if image.parent() != Some(save_dir) {
+        return Ok(());
+    }
+    let name = file_name_of(image)?;
+    let _guard = lock();
+    remove(save_dir, name)
+}
+
 /// Delete projects that can no longer be restored (see the module docs). Returns how many were removed.
 /// Only directories directly inside `<save_dir>/flashcap-projects` that hold nothing but Flashcap's own
 /// files are touched; stray files, symlinks and folders with other content are left alone

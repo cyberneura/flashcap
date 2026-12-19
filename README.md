@@ -154,7 +154,8 @@ fails, install them with `xcode-select --install`.
   blur or mosaic. Where the agent puts things is its own estimate: check the result
 - Saved-images sidebar (toggle at the left end of the toolbar): thumbnails of the save folder,
   newest first. Click one to save the current image and open it; drag one to another app like a
-  file from Finder
+  file from Finder; right-click (or select and press Delete) to move images to the Trash, ⌘ / Shift-click
+  to pick several
 - "Keep annotations editable" (Preferences, off by default): reopening a saved image from the sidebar
   or a file brings back the original image with movable annotations. The original (without masks)
   and the annotations are kept in `flashcap-projects` inside the save folder, and are deleted when

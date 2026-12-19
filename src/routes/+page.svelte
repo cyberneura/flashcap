@@ -51,7 +51,7 @@
   } from "$lib/agentTools";
   import { blankedBase, renderAgentView } from "$lib/agentView";
   import type { HostToolResult } from "$ai-chat/types.ts";
-  import { THUMBNAIL_SIDEBAR_KEY } from "$lib/thumbnailBrowser";
+  import { THUMBNAIL_SIDEBAR_KEY, type TrashOutcome } from "$lib/thumbnailBrowser";
   import { isModKey, isWindows } from "$lib/platform";
   import {
     anchorScrollDelta,
@@ -1035,6 +1035,8 @@
         return;
       }
       if (e.key === "Escape") {
+        // Already handled (the sidebar's context menu closes on Escape)
+        if (e.defaultPrevented) return;
         e.preventDefault();
         if (isRecording) {
           // 録画中の Esc は停止 (アプリを閉じて録画プロセスを孤立させない)
@@ -1443,6 +1445,27 @@
   // ScreenshotResult を画面に反映し、注釈・履歴・寸法キャッシュをリセットする
   // `restored`: the editable project of a reopened image (CYBERNEURA-DEV-1403). The base image and the
   // annotations come from it instead of the flat file
+  // Empty the editor ("No image"): the image, its annotations, undo history and tools. Bumps
+  // imageGeneration, so a write-back that is still waiting gives up instead of writing the old
+  // image (stopRecording before the video view; Move to Trash of the open image)
+  function clearImageState() {
+    imageUrl = null;
+    imageBase64 = null;
+    filePath = null;
+    arrows = [];
+    strokes = [];
+    masks = [];
+    shapes = [];
+    textAnnotations = [];
+    steps = [];
+    magnifiers = [];
+    clearEditHistory(editHistory);
+    deactivateAllTools();
+    cropToolActive = false;
+    cropRect = null;
+    imageGeneration++;
+  }
+
   function applyScreenshotResult(
     result: ScreenshotResult,
     source: "capture" | "paste" | "file",
@@ -1548,7 +1571,12 @@
   let writeTail: Promise<void> = Promise.resolve();
 
   function writeImageFile(path: string, dataBase64: string, project: ProjectInput | null): Promise<string | null> {
-    const run = writeTail.then(() => invoke<string | null>("write_image_to_file", { path, dataBase64, project }));
+    // Checked when the write runs, not when it is queued: a write queued before a Move to Trash
+    // started must not recreate the file while (or after) it goes to the Trash
+    const run = writeTail.then(() => {
+      if (trashingPaths.has(path)) throw new Error("The image is being moved to the Trash");
+      return invoke<string | null>("write_image_to_file", { path, dataBase64, project });
+    });
     writeTail = run.then(
       () => {},
       () => {
@@ -1601,6 +1629,7 @@
 
   async function loadImageFile(path: string) {
     const seq = ++fileOpenSeq;
+    if (refuseTrashingPath(path)) return;
     try {
       // 今の画像の注釈・トリミングを先にファイルへ書き戻す (CYBERNEURA-DEV-1541。サイドバーと同じ:
       // 書き戻せなければ開かない — 開くと失われる)。書き戻しと読み込みの間にも編集や撮影は
@@ -1626,6 +1655,7 @@
         await tick();
         if (seq !== fileOpenSeq) return;
         if (imageGeneration !== generation || editRevision !== edits) continue;
+        if (trashedWhileLoading(path)) return;
         applyScreenshotResult(result, "file", restored);
         return;
       }
@@ -1846,19 +1876,7 @@
     try {
       const result = await invoke<{ file_path: string }>("stop_video_recording");
       // 画像状態をクリアして動画モードへ
-      imageUrl = null;
-      imageBase64 = null;
-      filePath = null;
-      arrows = [];
-      strokes = [];
-      masks = [];
-      shapes = [];
-      textAnnotations = [];
-      steps = [];
-      magnifiers = [];
-      clearEditHistory(editHistory);
-      deactivateAllTools();
-      imageGeneration++;
+      clearImageState();
       videoPath = result.file_path;
       videoUrl = convertFileSrc(result.file_path);
       videoMode = true;
@@ -3058,6 +3076,7 @@
   async function openOneFromSidebar(path: string) {
     if (isCapturing || isRecording) return;
     if (path === filePath && !videoMode) return;
+    if (refuseTrashingPath(path)) return;
     const generation = imageGeneration;
     // 書き戻しや読み込みの間にも編集はできるので、その後に変わったかを見る目印。
     // **書き戻しを始める前に取る** — 書き戻しは途中で描画した絵を書くので、
@@ -3092,10 +3111,78 @@
       if (!(await writeBackBeforeSwitching())) return;
       if (imageGeneration !== generation) return;
     }
+    if (trashedWhileLoading(path)) return;
     applyScreenshotResult(result, "file", restored);
     invoke("fit_window_to_image", { width: result.width, height: result.height }).catch((e) =>
       console.error("Failed to resize the window:", e)
     );
+  }
+
+  // Move to Trash from the sidebar (CYBERNEURA-DEV-1590). The OS Trash is the undo; nothing goes
+  // on the app's undo stack.
+  // **While the paths are moved, nothing is written to them** (writeImageFile checks
+  // `trashingPaths` when the write runs): a write-back after the move would create the file again in
+  // the save folder. The write already running is waited for, so the Trash gets that version.
+  // **The open image leaves the editor only if it really went to the Trash** — if the move fails,
+  // its unsaved edits stay and the next write-back writes them.
+  // Loads of these paths are refused meanwhile, and a load that started before is not applied
+  // afterwards (`trashedWhileLoading`), so a trashed image cannot be reopened and saved back
+  let sidebarTrashing = false;
+  const trashingPaths = new Set<string>();
+  const trashedPaths = new Set<string>();
+
+  // A load of `path` is starting. false = go on. A path trashed earlier may load again (Put Back)
+  function refuseTrashingPath(path: string): boolean {
+    if (trashingPaths.has(path)) {
+      toast.error("The image is being moved to the Trash");
+      return true;
+    }
+    trashedPaths.delete(path);
+    return false;
+  }
+
+  function trashedWhileLoading(path: string): boolean {
+    return trashingPaths.has(path) || trashedPaths.has(path);
+  }
+
+  async function trashFromSidebar(paths: string[]) {
+    if (sidebarTrashing || paths.length === 0) return;
+    if (isCapturing || isRecording || sidebarOpening) {
+      toast.error("Try again once the current capture or image has finished loading");
+      return;
+    }
+    sidebarTrashing = true;
+    for (const path of paths) trashingPaths.add(path);
+    try {
+      await writeTail;
+      const outcome = await invoke<TrashOutcome>("trash_saved_images", { paths });
+      for (const path of outcome.trashed) trashedPaths.add(path);
+      if (!videoMode && filePath !== null && outcome.trashed.includes(filePath)) {
+        clearImageState();
+      }
+      const moved = outcome.trashed.length;
+      if (outcome.errors.length > 0) {
+        toast.error(
+          moved > 0
+            ? `Moved ${moved} of ${paths.length} images to the Trash`
+            : "Could not move to the Trash",
+          { description: outcome.errors.join("\n"), duration: 15000 }
+        );
+      } else {
+        toast.success(moved === 1 ? "Moved to the Trash" : `Moved ${moved} images to the Trash`, {
+          duration: 3000,
+        });
+      }
+      for (const warning of outcome.warnings) {
+        toast.warning("The editable copy was not removed", { description: warning, duration: 15000 });
+      }
+    } catch (e) {
+      toast.error("Could not move to the Trash", { description: String(e), duration: 15000 });
+    } finally {
+      for (const path of paths) trashingPaths.delete(path);
+      sidebarTrashing = false;
+      sidebarRefresh++;
+    }
   }
 
   // サムネイルをドラッグした: Finder からファイルをドラッグするのと同じく、ファイルそのものを渡す
@@ -3515,6 +3602,7 @@
       refreshToken={`${filePath}|${imageRevision}|${sidebarRefresh}`}
       onSelect={openFromSidebar}
       onDragOut={dragFromSidebar}
+      onTrash={trashFromSidebar}
     />
   {/if}
 
