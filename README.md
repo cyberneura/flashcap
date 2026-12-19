@@ -6,6 +6,27 @@ A screenshot capture & annotation app for macOS and Windows.
 
 Website: https://www.cyberneura.com/app/flashcap
 
+![Drawing a box, numbered steps and an arrow on a screenshot, then hiding the email, API key and IP address with one click](docs/images/demo.gif)
+
+## What it can do
+
+**[See every feature with screenshots →](docs/features.md)**
+
+- **Point at things.** Arrows (which you can bend around things), lines, pen, rectangles, ellipses and text with an
+  optional background box. Every shape can be moved, resized and restyled afterwards.
+- **Numbered steps.** Click to place 1, 2, 3…; delete one and the rest are numbered again.
+- **Spotlight, highlighter and magnifier.** Darken everything except one area, mark a line of text, or show a small
+  area larger in a lens next to it.
+- **Hide secrets with one click (macOS).** Redact sensitive text covers emails, IP addresses, API keys and card
+  numbers with solid masks. Mosaic, blur and fill masks by hand on both macOS and Windows.
+- **AI chat (macOS, off by default).** Tell Claude Code or Codex "hide the email addresses" or "put an arrow on the
+  Save button", and it edits the image with Flashcap's own tools.
+- **Pin to screen.** Keep the image in a small window on top of all other windows.
+- **Saved-images sidebar.** Reopen earlier screenshots, optionally with their annotations still editable.
+- **Copy text on screen (macOS).** Read the text in an area and copy it, also without opening the window.
+- **Share fast.** Drag the image into Slack, copy the image or its path, or copy every new capture automatically.
+- **Screen recording (macOS).** Record an area and save it as MP4 or animated GIF.
+
 ## Who it's for / goal
 
 Flashcap is built as its developer's own everyday tool: take a screenshot, point at things
