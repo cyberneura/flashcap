@@ -926,11 +926,39 @@
       newImageFromClipboard();
     });
 
+    // The menu bar's Record (menu_bar.rs start_recording): write back, then open the selector.
+    // payload = the timer's seconds, or null. Anything else is treated as no timer
+    const unlistenStartRecording = listen<number | null>("start-recording", (event) => {
+      const delay = event.payload;
+      captureVideo(typeof delay === "number" && Number.isInteger(delay) && delay > 0 ? delay : null);
+    });
+
     // 範囲選択完了で録画が開始された: アプリ内タイマーを動かす
-    const unlistenRecStart = listen("recording-started", () => {
-      isRecording = true;
-      recordElapsedMs = 0;
+    const unlistenRecStart = listen("recording-started", async () => {
       const start = performance.now();
+      // Annotations can still change while the region is selected (a redaction finishing, an edit
+      // during the countdown). The recording view below unmounts the overlays and stopping clears
+      // them, so write back once more while the image is still shown (CYBERNEURA-DEV-1589;
+      // nothing is written when the file is already current). If that fails, stop the recording
+      // rather than lose the annotations
+      // isCapturing keeps the toolbar from starting another capture / recording meanwhile (a second
+      // region selection would replace this recording) while the image and its overlays stay shown
+      isCapturing = true;
+      try {
+        if (!(await writeBackUntilSettled("The image kept changing; the recording was stopped"))) {
+          try {
+            await invoke("stop_video_recording");
+          } catch (e) {
+            console.error("Failed to stop the recording:", e);
+          }
+          notify("Flashcap", "Recording stopped: the current image could not be saved");
+          return;
+        }
+      } finally {
+        isCapturing = false;
+      }
+      isRecording = true;
+      recordElapsedMs = performance.now() - start;
       stopRecordTimer();
       recordTimer = setInterval(() => {
         recordElapsedMs = performance.now() - start;
@@ -1176,6 +1204,7 @@
       unlistenDoCapture.then((fn) => fn());
       unlistenRecStart.then((fn) => fn());
       unlistenNewFromClipboard.then((fn) => fn());
+      unlistenStartRecording.then((fn) => fn());
       unlistenOpenFile.then((fn) => fn());
       unlistenDragDrop.then((fn) => fn());
       stopRecordTimer();
@@ -1621,10 +1650,13 @@
       if (!confirmed) return;
     }
 
+    // Write the current image back first, the same as New Image from Clipboard (CYBERNEURA-DEV-1589)
+    if (isCapturing || isRecording || isCreatingFromClipboard) return;
+    isCreatingFromClipboard = true;
     try {
-      applyScreenshotResult(await storeClipboardImage(clipboardImage), "paste");
-    } catch (e) {
-      console.error("Failed to paste image:", e);
+      await replaceWithClipboardImage(clipboardImage);
+    } finally {
+      isCreatingFromClipboard = false;
     }
   }
 
@@ -1645,43 +1677,57 @@
         return;
       }
 
-      // 書き戻しに失敗したら差し替えない (差し替えると注釈が失われる)。
-      // 書き戻し・保存の間にも編集はできるので、openOneFromSidebar と同じく
-      // **書き戻しを始める前に editRevision を控え**、差し替える直前に変わっていたら書き戻し直す。
-      // 間に撮影・貼り付け等で画像が変わっていたら、そちらを優先して何もしない
-      // 入力中で未確定のテキストは TextOverlay の中にしか無く、注釈にも editRevision にも
-      // 入っていない。確定させてから (effect が editRevision を進めるのを待ってから) 書き戻す。
-      // 確定させないと書き戻しから漏れ、しかも差し替え後の画像に乗ってしまう
-      textOverlayRef?.deselect();
-      await tick();
-      const generation = imageGeneration;
-      let edits = editRevision;
-      if (!(await writeBackBeforeSwitching())) return;
-      if (imageGeneration !== generation) return;
-
-      let result: ScreenshotResult;
-      try {
-        result = await storeClipboardImage(clipboardImage);
-      } catch (e) {
-        console.error("Failed to create an image from the clipboard:", e);
-        toast.error("Could not read the image on the clipboard", { description: String(e) });
-        return;
-      }
-      if (imageGeneration !== generation) return;
-      // 最後の確認から applyScreenshotResult までは await を挟まない
-      for (let round = 0; editRevision !== edits; round++) {
-        if (round >= 5) {
-          toast.error("The image kept changing; it was not replaced");
-          return;
-        }
-        edits = editRevision;
-        if (!(await writeBackBeforeSwitching())) return;
-        if (imageGeneration !== generation) return;
-      }
-      applyScreenshotResult(result, "paste");
+      await replaceWithClipboardImage(clipboardImage);
     } finally {
       isCreatingFromClipboard = false;
     }
+  }
+
+  // Replace the current image with a clipboard image after writing the current one back.
+  // Shared by ⌘V (pasteImage) and New Image from Clipboard; the caller holds isCreatingFromClipboard
+  async function replaceWithClipboardImage(
+    clipboardImage: Awaited<ReturnType<typeof readImage>>
+  ) {
+    // 書き戻しに失敗したら差し替えない (差し替えると注釈が失われる)。
+    // 書き戻し・保存の間にも編集はできるので、openOneFromSidebar と同じく
+    // **書き戻しを始める前に editRevision を控え**、差し替える直前に変わっていたら書き戻し直す。
+    // 間に撮影・貼り付け等で画像が変わっていたら、そちらを優先して何もしない
+    // 入力中で未確定のテキストは TextOverlay の中にしか無く、注釈にも editRevision にも
+    // 入っていない。確定させてから (effect が editRevision を進めるのを待ってから) 書き戻す。
+    // 確定させないと書き戻しから漏れ、しかも差し替え後の画像に乗ってしまう
+    textOverlayRef?.deselect();
+    await tick();
+    const generation = imageGeneration;
+    let edits = editRevision;
+    if (!(await writeBackBeforeSwitching())) return;
+    if (imageGeneration !== generation) return;
+
+    let result: ScreenshotResult;
+    try {
+      result = await storeClipboardImage(clipboardImage);
+    } catch (e) {
+      console.error("Failed to create an image from the clipboard:", e);
+      toast.error("Could not read the image on the clipboard", { description: String(e) });
+      return;
+    }
+    if (imageGeneration !== generation) return;
+    // Text typed while waiting is only in TextOverlay until committed; commit it before each
+    // comparison so it is written back instead of staying on the pasted image
+    textOverlayRef?.deselect();
+    await tick();
+    // 最後の確認から applyScreenshotResult までは await を挟まない
+    for (let round = 0; editRevision !== edits; round++) {
+      if (round >= 5) {
+        toast.error("The image kept changing; it was not replaced");
+        return;
+      }
+      edits = editRevision;
+      if (!(await writeBackBeforeSwitching())) return;
+      if (imageGeneration !== generation) return;
+      textOverlayRef?.deselect();
+      await tick();
+    }
+    applyScreenshotResult(result, "paste");
   }
 
   // クリップボードの画像を PNG にして保存先へ書く (表示中の画像は差し替えない)
@@ -1724,29 +1770,7 @@
     // 履歴を空にして差し替えるので、書かないと付けた注釈が失われる。書き戻せなければ撮影しない。
     // ウィンドウを隠す前に行い (隠した後は描画が止まりうる)、入力中のテキストは確定させてから書く。
     // 書き戻しの間の編集も拾うまで繰り返す (isCapturing の間も画面は操作できる)
-    try {
-      for (let round = 0; ; round++) {
-        textOverlayRef?.deselect();
-        await tick();
-        const edits = editRevision;
-        if (!(await writeBackBeforeSwitching())) {
-          isCapturing = false;
-          return;
-        }
-        // 書き戻しの間に打ち始めたテキストは、確定するまで editRevision に現れない。
-        // 比べる前に確定させる (しないと、その文字が撮影後の画像に載る)
-        textOverlayRef?.deselect();
-        await tick();
-        if (editRevision === edits) break;
-        if (round >= 5) {
-          // 書き戻しのたびに編集が重なって追いつけない。撮ると最後の編集が失われるのでやめる
-          toast.error("The image kept changing; the capture was not started");
-          isCapturing = false;
-          return;
-        }
-      }
-    } catch (e) {
-      console.error("Failed to write back before capturing:", e);
+    if (!(await writeBackUntilSettled("The image kept changing; the capture was not started"))) {
       isCapturing = false;
       return;
     }
@@ -1782,12 +1806,26 @@
 
   // 動画録画開始: 範囲選択オーバーレイを開く
   // (Rust が範囲選択ウィンドウを出し、選択完了で recording-started イベントが届く)
-  async function captureVideo() {
-    if (isCapturing || isRecording) return;
+  //
+  // The recording view replaces the image (its annotation overlays unmount) and stopping drops the
+  // annotations, so the current image is written back first; if that fails, nothing is recorded
+  // (CYBERNEURA-DEV-1589). The menu bar's Record comes here too, through start-recording.
+  // isCapturing is held meanwhile so a capture / paste cannot start in between
+  async function captureVideo(delaySeconds: number | null = null) {
+    if (isCapturing || isRecording || isCreatingFromClipboard) return;
+    isCapturing = true;
     try {
-      await invoke("open_region_selector");
+      if (!(await writeBackUntilSettled("The image kept changing; the recording was not started"))) {
+        // Started from the menu bar the window may be hidden; show it so the toast is seen
+        await getCurrentWindow().show().catch(() => {});
+        return;
+      }
+      await invoke("open_region_selector", { delaySeconds });
     } catch (e) {
       console.error("Failed to open region selector:", e);
+      notify("Flashcap", `Failed to start recording: ${e}`);
+    } finally {
+      isCapturing = false;
     }
   }
 
@@ -2976,6 +3014,32 @@
     }
   }
 
+  // Write the current image back, repeating until no edit arrived meanwhile (captureScreen,
+  // captureVideo). Text being typed is committed first; it only reaches editRevision once
+  // committed, so it is committed again before comparing (otherwise those characters would end up
+  // on the next image). false = not written back (a toast says why), so do not replace the image
+  async function writeBackUntilSettled(keptChangingMessage: string): Promise<boolean> {
+    try {
+      for (let round = 0; ; round++) {
+        textOverlayRef?.deselect();
+        await tick();
+        const edits = editRevision;
+        if (!(await writeBackBeforeSwitching())) return false;
+        textOverlayRef?.deselect();
+        await tick();
+        if (editRevision === edits) return true;
+        if (round >= 5) {
+          // Edits keep landing during each write-back; going on would lose the last one
+          toast.error(keptChangingMessage);
+          return false;
+        }
+      }
+    } catch (e) {
+      console.error("Failed to write back the current image:", e);
+      return false;
+    }
+  }
+
   async function writeBackBeforeSwitching(): Promise<boolean> {
     if (!imageUrl || videoMode) return true;
     try {
@@ -3412,7 +3476,7 @@
     onOcrRegionSelect={ocrRegionSelect}
     onOcrCaptureRegion={ocrCaptureRegion}
     onCapture={captureScreen}
-    onCaptureVideo={captureVideo}
+    onCaptureVideo={() => captureVideo()}
     {videoMode}
     onDragFile={handleDragFile}
     onUpdateArrowSetting={updateArrowSetting}

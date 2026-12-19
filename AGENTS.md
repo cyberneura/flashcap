@@ -760,7 +760,21 @@ the editor shows something else than the file holds.
 - **Paths that replace the image write back first** and keep the image when that fails: sidebar, New Image from Clipboard,
   and since DEV-1541 `captureScreen` (before the window is hidden) and `loadImageFile` (Open With / argv / drop). Text being
   typed is committed first (`textOverlayRef.deselect()` + `tick()`). A new way to replace the image must do the same.
-  The exception is ⌘V (`pasteImage`), which asks before replacing and does not write back.
+  Since DEV-1589 also ⌘V (`pasteImage`, after its confirmation; it shares `replaceWithClipboardImage` with New Image
+  from Clipboard) and recording (`captureVideo`, before the region selector opens). The loop "write back until
+  `editRevision` stops moving" is `writeBackUntilSettled` (captureScreen / captureVideo).
+- **Recording writes back when it starts, not when it stops**: once `recording-started` arrives the recording view
+  replaces the image (the annotation overlays unmount, so text being typed would be lost) and `stopRecording` clears
+  the annotations. The menu bar's Record therefore does not open the selector from Rust: after frontend-ready it sends
+  `start-recording` (payload: timer seconds or null) to main, and `captureVideo` writes back, then invokes
+  `open_region_selector` with `delaySeconds` (`run` only accepts Record after frontend-ready; if the event cannot be
+  sent, nothing is recorded and an OS notification says so). If the write-back fails, nothing is recorded and the
+  window is shown with the toast. `isCapturing` is held during the write-back, so a capture or paste from the window
+  cannot start in between; `open_region_selector` refuses while a capture or the menu bar's screen OCR is in progress
+  (`is_capture_in_progress`).
+- Annotations can still change while the region is selected (a redaction finishing, an edit during the countdown),
+  so `recording-started` writes back once more before it sets `isRecording` (nothing is written when the file is
+  current). If that fails, the recording is stopped (`stop_video_recording`, the video is not opened) with a notification.
 - The noted state is only trusted when `editRevision` did not move between noting it and the end of the write
   (`writtenFileState`): `renderComposite` reads the live annotations after an async decode, so an edit made and undone
   while rendering would not show in the signature. Writes are serialized (`writeImageFile`), and a write-back waits for
