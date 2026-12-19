@@ -336,6 +336,12 @@ pub fn open_region_selector(
     app: tauri::AppHandle,
     delay_seconds: Option<u32>,
 ) -> Result<(), String> {
+    // The front end writes the image back before calling this (CYBERNEURA-DEV-1589), and a
+    // capture or the menu bar's screen OCR can start meanwhile. Do not lay a second selector over
+    // it (nor hide / show the main window under it); the window is left as it is
+    if crate::is_capture_in_progress() {
+        return Err("A capture is in progress".to_string());
+    }
     let result = open_region_selector_impl(&app, delay_seconds);
     if result.is_err() {
         // 失敗時: 既に作成済みのオーバーレイを閉じ、メインウィンドウと

@@ -33,6 +33,10 @@ pub(crate) const NEW_IMAGE_FROM_CLIPBOARD_LABEL: &str = "New Image from Clipboar
 /// フロント (`+page.svelte`) が受けて、今の画像を書き戻してからクリップボードの画像で差し替える
 const NEW_IMAGE_FROM_CLIPBOARD_EVENT: &str = "new-image-from-clipboard";
 
+/// Asks the main window to start recording (payload: the timer's seconds or null). The front
+/// end writes the current image back, then opens the region selector itself (CYBERNEURA-DEV-1589)
+const START_RECORDING_EVENT: &str = "start-recording";
+
 /// メニューバーのアイコン (36x36 のテンプレート画像。scripts/make-tray-icons.py で生成)。
 /// tray-icon crate が高さ 18pt に揃えるので、Retina で等倍になる
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -297,8 +301,14 @@ fn run(app: &tauri::AppHandle, action: MenuAction) {
 }
 
 /// 録画の範囲選択を始める
+///
+/// Once recording starts, the main window shows the recording view instead of the image and the
+/// annotations are dropped when it stops, so the front end writes the current image back before
+/// it opens the region selector — the same as the toolbar's record button (CYBERNEURA-DEV-1589).
+/// (`run` only gets here after frontend-ready.) If the event cannot be sent, nothing is recorded:
+/// opening the selector from here would skip the write-back
 fn start_recording(app: &tauri::AppHandle, delay_seconds: Option<u32>) {
-    if let Err(e) = crate::video::open_region_selector(app.clone(), delay_seconds) {
+    if let Err(e) = app.emit_to("main", START_RECORDING_EVENT, delay_seconds) {
         crate::ocr::notify("Flashcap", &format!("Failed to start recording: {}", e));
     }
 }
