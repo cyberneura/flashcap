@@ -284,6 +284,12 @@ restyle and `annotationScale` are all the arrow's.
   `hasArrowHead` is false. The ends are round (`lineCap = "round"`) in both.
 - Shift while drawing or dragging an end point snaps to 0 / 45 / 90 degrees around the other end (`snapEndpoint`; for both shapes).
 - Tests are in `tests/arrow-shape.test.mts`.
+- **`"both"` (CYBERNEURA-DEV-1591)** puts a head at the end too, for dimension lines and ranges ("from here to here"). Toolbar button
+  between Arrow and Line (`bi-arrows`); no key of its own. `parseArrowHead` reads it from the config, `editableProject`
+  keeps it (an older Flashcap opens such a project flat, like any value it does not know). `arrowGeometry` returns it as `endHead`:
+  the start head of the same arrow drawn the other way round (`headAt` with S and E swapped; the control point through the same bend
+  is the same either way), and the shaft is cut half a head inside both heads. The heads shrink to half the line each when the line is shorter than two heads (`pathLength`). Draw heads with `arrowHeads(geo)` (screen: one
+  polygon each; export: both triangles in one path), not `geo.head` alone. The agent's type is `double_arrow` (`(x1, y1)` = start).
 
 ### Bent arrows and lines (`Arrow.bend`, CYBERNEURA-DEV-1543)
 
@@ -300,6 +306,8 @@ double-clicking it (or dragging it back within `STRAIGHTEN_SNAP_PX` screen px of
 - The head points away from the point of the curve one head length along (its base sits on the curve) — not along the tangent at the
   start, which detaches the head when the bend is close to the start. The shaft starts half a head inside the head, like the
   straight arrow (earlier when a tight bend leaves the triangle before that: the start is always inside the head); for a curve that is the same curve cut at the matching `t` (de Casteljau), so the middle stays on `bend`.
+  With a head at both ends the piece between `t0` and `t1` is taken (control point = the blossom `B(t0, t1)`); each trim stops at
+  the bend (`t <= 0.5` from its end), so they never cross.
 - Hit testing uses the flattened curve (`distToArrow` / `arrowCurvePoints`, 16 segments), so a bent arrow is picked on the line the user sees.
 - Moving an end keeps the bend's offset from the middle of the straight line (`withArrowEnd`). `offsetArrowCopy` (⌘D, Option+drag, the
   shift after a crop) moves `bend` too. Straightening removes the key (`straightenedArrow`) rather than setting it to `undefined` — the
@@ -442,7 +450,7 @@ images = saved images, image = this image).
 |---|---|---|
 | Thumbnail browser | `bi-images` | List of saved images |
 | Arrow / rectangle / ellipse / step / text | `bi-arrow-up-right` / `bi-square` / `bi-circle` / `bi-1-circle-fill` / `bi-fonts` | The shape of the thing being drawn |
-| Arrow shape: arrow / line | `bi-arrow-up-right` / `bi-slash-lg` | In the arrow tool's settings (with an arrowhead / a plain line) |
+| Arrow shape: arrow / double-headed / line | `bi-arrow-up-right` / `bi-arrows` / `bi-slash-lg` | In the arrow tool's settings (with an arrowhead / heads at both ends / a plain line) |
 | Pen | `bi-pencil` | Freehand line (next to the arrow) |
 | Magnify | `bi-zoom-in` | Enlarged callout of an area (after the step tool). The connector toggle is `bi-bezier2`; zoom and lens shape are selects |
 | Highlighter | `bi-highlighter` | Semi-transparent fill that makes text stand out (a type of the shape tool, like rectangle / ellipse) |
@@ -1105,7 +1113,7 @@ image, and the agent annotates it with Flashcap's own tools ("blur the faces", "
   `runAgentTool` in `+page.svelte`): `view_image` (the composite, with the user's masked areas blanked, at most 1568 px on the long side, optional labelled pixel
   grid and an enlarged `region`), `list_annotations`, `add_annotations`, `update_annotations`, `remove_annotations`, `read_text` (OCR
   boxes), `crop`. Coordinates are image natural px like everything else; sizes are toolbar values (`annotationScale` is applied when
-  drawing). An annotation from the agent is one flat object with a `type` (mask / arrow / line / rect / ellipse / highlight / spotlight /
+  drawing). An annotation from the agent is one flat object with a `type` (mask / arrow / double_arrow / line / rect / ellipse / highlight / spotlight /
   text / step / pen / magnifier); styles it does not give come from the user's tool settings, so it looks like one drawn by hand.
   **A mask without a `mode` is `fill`**, not the user's mask setting: a mask placed without saying how must be one that cannot be
   reversed (see the automatic redaction; the agent asks for blur / mosaic by name, e.g. for faces).

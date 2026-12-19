@@ -21,7 +21,7 @@ import type {
 } from "./types.ts";
 import type { ProjectAnnotations } from "./editableProject.ts";
 import { parseProjectAnnotations } from "./editableProject.ts";
-import { hasArrowHead } from "./arrowShape.ts";
+import { hasArrowHead, hasEndHead } from "./arrowShape.ts";
 import { MAX_MAGNIFIER_ZOOM, MIN_MAGNIFIER_SOURCE, MIN_MAGNIFIER_ZOOM, placeLens } from "./magnify.ts";
 import { renumber } from "./steps.ts";
 import { strokeLength } from "./stroke.ts";
@@ -39,6 +39,7 @@ export const AGENT_TOOLS_DESCRIPTION =
 export const AGENT_ANNOTATION_TYPES = [
   "mask",
   "arrow",
+  "double_arrow",
   "line",
   "rect",
   "ellipse",
@@ -89,6 +90,7 @@ const ANNOTATION_PROPERTIES: Record<string, unknown> = {
     description:
       `mask: hides an area (${RECT}; mode). ` +
       "arrow: from (x1, y1) to (x2, y2), the head is at (x2, y2), the thing it points at. " +
+      "double_arrow: heads at both (x1, y1) and (x2, y2), for a distance or a range (from here to here). " +
       "line: straight line from (x1, y1) to (x2, y2). " +
       `rect / ellipse: outline (${RECT}). ` +
       `highlight: semi-transparent marker over text (${RECT}). ` +
@@ -108,7 +110,7 @@ const ANNOTATION_PROPERTIES: Record<string, unknown> = {
   y2: { type: "number" },
   bend: {
     type: ["object", "null"],
-    description: "arrow / line: a point the middle of the line passes through, which makes it a curve. null = straight",
+    description: "arrow / double_arrow / line: a point the middle of the line passes through, which makes it a curve. null = straight",
     properties: { x: { type: "number" }, y: { type: "number" } },
     required: ["x", "y"],
   },
@@ -191,7 +193,7 @@ export const AGENT_TOOLS: AgentToolSpec[] = [
     name: "update_annotations",
     description:
       "Change annotations that exist: move, resize or restyle them. Give the id and only the fields to change (same fields as add_annotations). " +
-      "The type cannot be changed, except between rect / ellipse / highlight / spotlight and between arrow / line. " +
+      "The type cannot be changed, except between rect / ellipse / highlight / spotlight and between arrow / double_arrow / line. " +
       "A mask the user placed (or changed) cannot be changed: it hides something from you on purpose.",
     inputSchema: {
       type: "object",
@@ -362,6 +364,7 @@ type Built =
 const KIND_OF_TYPE: Record<AgentAnnotationType, Kind> = {
   mask: "masks",
   arrow: "arrows",
+  double_arrow: "arrows",
   line: "arrows",
   rect: "shapes",
   ellipse: "shapes",
@@ -518,6 +521,7 @@ export function buildAnnotation(input: unknown, ctx: AgentToolContext, id: strin
       return { kind: "masks", value: { id, x: left, y: top, width, height, mode, color: f.color("color", redactMaskStyle(ctx.mask.color).color) } };
     }
     case "arrow":
+    case "double_arrow":
     case "line": {
       const from = { x: f.coordinate("x1"), y: f.coordinate("y1") };
       const to = { x: f.coordinate("x2"), y: f.coordinate("y2") };
@@ -533,7 +537,7 @@ export function buildAnnotation(input: unknown, ctx: AgentToolContext, id: strin
         thickness: f.range("thickness", 1, 40, style.thickness),
         whiteStroke: style.whiteStroke,
         dropShadow: style.dropShadow,
-        head: type === "arrow" ? "start" : "none",
+        head: type === "arrow" ? "start" : type === "double_arrow" ? "both" : "none",
       };
       // Straight = no key at all (arrows are compared as JSON for Undo and the write-back check)
       if (f.has("bend")) arrow.bend = f.point(input.bend, "bend");
@@ -679,10 +683,11 @@ export function describeAnnotation(built: Built): AgentAnnotation {
     }
     case "arrows": {
       const a = built.value;
-      const arrow = hasArrowHead(a);
+      // Only the single-headed arrow is turned round: its head (Flashcap's start) is the agent's (x2, y2)
+      const arrow = hasArrowHead(a) && !hasEndHead(a);
       return {
         id: a.id,
-        type: arrow ? "arrow" : "line",
+        type: arrow ? "arrow" : hasEndHead(a) ? "double_arrow" : "line",
         x1: arrow ? a.endX : a.startX,
         y1: arrow ? a.endY : a.startY,
         x2: arrow ? a.startX : a.endX,

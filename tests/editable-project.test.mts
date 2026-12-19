@@ -58,13 +58,17 @@ check("an arrow without head reads as the arrow shape (head is optional)", () =>
   assert.ok(parseProjectAnnotations({ arrows: [noHead] }));
 });
 
+check("a double-headed arrow is kept (CYBERNEURA-DEV-1591)", () => {
+  assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, head: "both" }] })?.arrows[0].head, "both");
+});
+
 check("anything that is not a drawable annotation rejects the whole project", () => {
   assert.equal(parseProjectAnnotations(null), null);
   assert.equal(parseProjectAnnotations([]), null);
   assert.equal(parseProjectAnnotations({ arrows: "x" }), null);
   assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, id: "" }] }), null);
   assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, startX: "1" }] }), null);
-  assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, head: "both" }] }), null);
+  assert.equal(parseProjectAnnotations({ arrows: [{ ...arrow, head: "end" }] }), null);
   // bend (CYBERNEURA-DEV-1543): optional, kept when valid, a reason to open flat when not
   assert.deepEqual(parseProjectAnnotations({ arrows: [{ ...arrow, bend: { x: 1, y: 2 } }] })?.arrows[0].bend, { x: 1, y: 2 });
   assert.equal("bend" in parseProjectAnnotations({ arrows: [arrow] })!.arrows[0], false);

@@ -119,6 +119,18 @@ check("a line keeps its direction, has no head, and a straight one has no bend k
   assert.deepEqual(bent.changed[0].bend, { x: 50, y: 30 });
 });
 
+check("a double_arrow has heads at both ends and keeps the agent's direction (CYBERNEURA-DEV-1591)", () => {
+  const { next, changed } = addAnnotations(empty(), [{ type: "double_arrow", x1: 10, y1: 20, x2: 200, y2: 20 }], context());
+  assert.deepEqual(next.arrows[0], { id: "id1", startX: 10, startY: 20, endX: 200, endY: 20, color: "#e32400", thickness: 4, whiteStroke: true, dropShadow: true, head: "both" });
+  assert.deepEqual(changed, [{ id: "id1", type: "double_arrow", x1: 10, y1: 20, x2: 200, y2: 20, color: "#e32400", thickness: 4 }]);
+  // and can be turned into a single arrow and back, seen in the same direction each time
+  const single = updateAnnotations(next, [{ id: "id1", type: "arrow" }], context());
+  assert.deepEqual(single.changed[0], { id: "id1", type: "arrow", x1: 10, y1: 20, x2: 200, y2: 20, color: "#e32400", thickness: 4 });
+  assert.equal(single.next.arrows[0].head, "start");
+  const back = updateAnnotations(single.next, [{ id: "id1", type: "double_arrow" }], context());
+  assert.deepEqual([back.next.arrows[0].head, back.next.arrows[0].startX, back.next.arrows[0].endX], ["both", 10, 200]);
+});
+
 check("an arrow shorter than 5 px is refused (the editor discards those too)", () => {
   fails(() => addAnnotations(empty(), [{ type: "arrow", x1: 0, y1: 0, x2: 3, y2: 0 }], context()), /shorter than 5 px/);
 });
@@ -193,6 +205,7 @@ check("every annotation type can be added and comes back from listAnnotations wi
   const rect = { x: 10, y: 10, width: 40, height: 40 };
   const inputs = [
     { type: "mask", ...rect }, { type: "arrow", x1: 0, y1: 0, x2: 50, y2: 50 }, { type: "line", x1: 0, y1: 0, x2: 50, y2: 50 },
+    { type: "double_arrow", x1: 0, y1: 0, x2: 50, y2: 50 },
     { type: "rect", ...rect }, { type: "ellipse", ...rect }, { type: "highlight", ...rect }, { type: "spotlight", ...rect },
     { type: "text", x: 1, y: 1, text: "a" }, { type: "step", x: 1, y: 1 }, { type: "pen", points: [{ x: 0, y: 0 }, { x: 9, y: 9 }] },
     { type: "magnifier", ...rect },

@@ -4,6 +4,7 @@
   import { offsetArrowCopy } from "./duplicate";
   import {
     arrowGeometry,
+    arrowHeads,
     arrowHeadPointsAttr,
     arrowMidpoint,
     bendHandleClear,
@@ -321,7 +322,8 @@
   {#each allArrows as arrow (arrow.id)}
     {@const geo = geometry(arrow)}
     {@const shaft = geo?.shaft ?? ""}
-    {@const hp = geo?.head ? arrowHeadPointsAttr(geo.head) : ""}
+    <!-- One head, two for a double-headed arrow (CYBERNEURA-DEV-1591), none for a line -->
+    {@const hps = geo ? arrowHeads(geo).map(arrowHeadPointsAttr) : []}
     {@const isSelected = arrow.id === selectedId}
 
     {#if arrow.dropShadow && arrow.whiteStroke}
@@ -333,7 +335,7 @@
           stroke-width={(arrow.thickness + 4) * annotationScale}
           stroke-linecap="round"
         />
-        {#if hp}<polygon points={hp} fill="white" stroke="white" stroke-width={4 * annotationScale} stroke-linejoin="round" />{/if}
+        {#each hps as hp}<polygon points={hp} fill="white" stroke="white" stroke-width={4 * annotationScale} stroke-linejoin="round" />{/each}
       </g>
       <!-- 本体は影なし -->
       <path
@@ -342,7 +344,7 @@
         stroke-width={arrow.thickness * annotationScale}
         stroke-linecap="round"
       />
-      {#if hp}<polygon points={hp} fill={arrow.color} />{/if}
+      {#each hps as hp}<polygon points={hp} fill={arrow.color} />{/each}
     {:else if arrow.dropShadow}
       <!-- 影あり・白枠なし -->
       <g filter="url(#arrow-shadow)">
@@ -352,7 +354,7 @@
           stroke-width={arrow.thickness * annotationScale}
           stroke-linecap="round"
         />
-        {#if hp}<polygon points={hp} fill={arrow.color} />{/if}
+        {#each hps as hp}<polygon points={hp} fill={arrow.color} />{/each}
       </g>
     {:else}
       <!-- 影なし -->
@@ -363,7 +365,7 @@
           stroke-width={(arrow.thickness + 4) * annotationScale}
           stroke-linecap="round"
         />
-        {#if hp}<polygon points={hp} fill="white" stroke="white" stroke-width={4 * annotationScale} stroke-linejoin="round" />{/if}
+        {#each hps as hp}<polygon points={hp} fill="white" stroke="white" stroke-width={4 * annotationScale} stroke-linejoin="round" />{/each}
       {/if}
       <path
         d={shaft} fill="none"
@@ -371,7 +373,7 @@
         stroke-width={arrow.thickness * annotationScale}
         stroke-linecap="round"
       />
-      {#if hp}<polygon points={hp} fill={arrow.color} />{/if}
+      {#each hps as hp}<polygon points={hp} fill={arrow.color} />{/each}
     {/if}
 
     {#if isSelected}

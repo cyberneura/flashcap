@@ -125,7 +125,7 @@
   let textOverlayRef = $state<ReturnType<typeof TextOverlay> | null>(null);
   let stepOverlayRef = $state<ReturnType<typeof StepOverlay> | null>(null);
   let magnifierOverlayRef = $state<ReturnType<typeof MagnifierOverlay> | null>(null);
-  import { DEFAULT_ARROW_HEAD, arrowGeometry, parseArrowHead } from "$lib/arrowShape";
+  import { DEFAULT_ARROW_HEAD, arrowGeometry, arrowHeads, parseArrowHead } from "$lib/arrowShape";
   import {
     EDITABLE_REOPEN_KEY,
     buildProjectInput,
@@ -2297,15 +2297,19 @@
           const geo = arrowGeometry(arrow, t * 4);
           if (!geo) continue;
           const shaft = new Path2D(geo.shaft);
-          const head = geo.head;
+          // One head, two for a double-headed arrow (CYBERNEURA-DEV-1591), none for a line
+          const heads = arrowHeads(geo);
+          const head = heads.length > 0;
 
+          // Both triangles in one path: filled and stroked together, as the screen draws them
           function traceHead(c: CanvasRenderingContext2D) {
-            if (!head) return;
             c.beginPath();
-            c.moveTo(head[0].x, head[0].y);
-            c.lineTo(head[1].x, head[1].y);
-            c.lineTo(head[2].x, head[2].y);
-            c.closePath();
+            for (const h of heads) {
+              c.moveTo(h[0].x, h[0].y);
+              c.lineTo(h[1].x, h[1].y);
+              c.lineTo(h[2].x, h[2].y);
+              c.closePath();
+            }
           }
 
           // 描画ヘルパー: 白枠を指定コンテキストに描画

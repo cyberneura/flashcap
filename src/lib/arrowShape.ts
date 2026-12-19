@@ -10,12 +10,17 @@ export const DEFAULT_ARROW_HEAD: ArrowHead = "start";
 
 /** 設定ファイルの値を形に直す。知らない値・無い値は既定 (頭あり) */
 export function parseArrowHead(value: unknown): ArrowHead {
-  return value === "none" ? "none" : DEFAULT_ARROW_HEAD;
+  return value === "none" || value === "both" ? value : DEFAULT_ARROW_HEAD;
 }
 
-/** 頭を描くか。`head` を持たない古い矢印は頭あり */
+/** 頭を描くか (始点側)。`head` を持たない古い矢印は頭あり */
 export function hasArrowHead(arrow: { head?: ArrowHead }): boolean {
   return arrow.head !== "none";
+}
+
+/** Whether the end point gets a head too (a double-headed arrow, CYBERNEURA-DEV-1591) */
+export function hasEndHead(arrow: { head?: ArrowHead }): boolean {
+  return arrow.head === "both";
 }
 
 /**
@@ -144,11 +149,74 @@ export function distToArrow(arrow: ArrowLine, px: number, py: number): number {
   return best;
 }
 
+type HeadTriangle = [ArrowPoint, ArrowPoint, ArrowPoint];
+
 export interface ArrowGeometry {
   /** SVG path data of the shaft: `M x y L x y` when straight, `M x y Q cx cy x y` when bent */
   shaft: string;
-  /** The head triangle (tip first), or null for a line without a head */
-  head: [ArrowPoint, ArrowPoint, ArrowPoint] | null;
+  /** The head triangle at the start (tip first), or null for a line without a head */
+  head: HeadTriangle | null;
+  /** The head triangle at the end (tip first) of a double-headed arrow, null otherwise */
+  endHead: HeadTriangle | null;
+}
+
+/** The triangles to draw: the start head and, for a double-headed arrow, the end head */
+export function arrowHeads(geo: ArrowGeometry): HeadTriangle[] {
+  return [geo.head, geo.endHead].filter((h): h is HeadTriangle => h !== null);
+}
+
+/**
+ * The head at `s` of the line S-(C)-E and the unit vector it points along, or null when the whole
+ * arrow is on one point. Used for the start, and with S and E swapped for the end (the control
+ * point of the curve through the same bend is the same either way round).
+ */
+function headAt(
+  s: ArrowPoint,
+  c: ArrowPoint | null,
+  e: ArrowPoint,
+  headSize: number,
+  withHead: boolean,
+): { ux: number; uy: number; head: HeadTriangle | null } | null {
+  // Direction the head points in: from a point of the line back to the start. Straight: the end.
+  // Bent: the point of the curve one head length away, so the head's axis is the chord across the
+  // stretch of curve it covers and its base sits on the curve. (The tangent at the start alone is
+  // wrong when the control point is close to the start: the curve turns away within the head and
+  // would leave it through the side, detached from the base.)
+  // A loop shorter than the head (the ends on one point, a small bend) never gets a head length
+  // away: aim at its farthest point instead of at the end, which is the start itself.
+  const toward = c ? headTarget(s, c, e, headSize) : e;
+  const len = Math.hypot(s.x - toward.x, s.y - toward.y);
+  if (len === 0) return null;
+  const ux = (s.x - toward.x) / len;
+  const uy = (s.y - toward.y) / len;
+  if (!withHead) return { ux, uy, head: null };
+  const bx = s.x - ux * headSize;
+  const by = s.y - uy * headSize;
+  const halfW = headSize * 0.4;
+  return {
+    ux,
+    uy,
+    head: [
+      { x: s.x, y: s.y },
+      { x: bx - uy * halfW, y: by + ux * halfW },
+      { x: bx + uy * halfW, y: by - ux * halfW },
+    ],
+  };
+}
+
+/**
+ * Where the shaft of the curve S-C-E starts when S has a head: half a head along, or as far as the
+ * curve stays inside the head (a tight bend leaves the triangle through its side before that, and a
+ * shaft starting out there would not touch it). Never beyond the bend (t <= 0.5), so the two ends
+ * of a double-headed arrow never cross.
+ */
+function shaftStartParam(s: ArrowPoint, c: ArrowPoint, e: ArrowPoint, head: HeadTriangle, headSize: number): number {
+  let t = curveParamAtDistance(s, c, e, headSize * 0.5, 0.5);
+  const tMax = t;
+  for (let i = TRIM_STEPS; i > 0 && !inTriangle(quadPoint(s, c, e, t), head); i--) {
+    t = (tMax * (i - 1)) / TRIM_STEPS;
+  }
+  return t;
 }
 
 /**
@@ -161,58 +229,57 @@ export interface ArrowGeometry {
  * matching t (de Casteljau), not a different curve, so the bend handle stays on the line. The shaft
  * of a short, sharply bent arrow never starts beyond the bend (t <= 0.5).
  */
-export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, headSize: number): ArrowGeometry | null {
+export function arrowGeometry(arrow: ArrowLine & { head?: ArrowHead }, size: number): ArrowGeometry | null {
   const s = { x: arrow.startX, y: arrow.startY };
   const e = { x: arrow.endX, y: arrow.endY };
   const c = arrowControlPoint(arrow);
-  // Direction the head points in: from a point of the line back to the start. Straight: the end.
-  // Bent: the point of the curve one head length away, so the head's axis is the chord across the
-  // stretch of curve it covers and its base sits on the curve. (The tangent at the start alone is
-  // wrong when the control point is close to the start: the curve turns away within the head and
-  // would leave it through the side, detached from the base.)
-  // A loop shorter than the head (the ends on one point, a small bend) never gets a head length
-  // away: aim at its farthest point instead of at the end, which is the start itself.
-  const toward = c ? headTarget(s, c, e, headSize) : e;
-  const len = Math.hypot(s.x - toward.x, s.y - toward.y);
-  if (len === 0) {
+  // Two heads longer together than the line would overlap and turn the shaft inside out: shrink
+  // them to half the line each, so a short double arrow stays a pair of heads meeting in the middle
+  const headSize = hasEndHead(arrow) ? Math.min(size, pathLength(s, c, e) / 2) : size;
+  const start = headAt(s, c, e, headSize, hasArrowHead(arrow));
+  if (!start) {
     // Everything on one point (an end dragged onto the other, no bend left): a dot, as the round
     // line caps draw it
-    return { shaft: `M ${s.x} ${s.y} L ${e.x} ${e.y}`, head: null };
+    return { shaft: `M ${s.x} ${s.y} L ${e.x} ${e.y}`, head: null, endHead: null };
   }
-  const ux = (s.x - toward.x) / len;
-  const uy = (s.y - toward.y) / len;
-  const withHead = hasArrowHead(arrow);
-
-  let head: ArrowGeometry["head"] = null;
-  if (withHead) {
-    const bx = s.x - ux * headSize;
-    const by = s.y - uy * headSize;
-    const halfW = headSize * 0.4;
-    head = [
-      { x: s.x, y: s.y },
-      { x: bx - uy * halfW, y: by + ux * halfW },
-      { x: bx + uy * halfW, y: by - ux * halfW },
-    ];
-  }
+  // The end head is the start head of the same arrow drawn the other way round
+  const end = hasEndHead(arrow) ? headAt(e, c, s, headSize, true) : null;
+  const head = start.head;
+  const endHead = end?.head ?? null;
 
   if (!c) {
-    const from = withHead ? { x: s.x - ux * headSize * 0.5, y: s.y - uy * headSize * 0.5 } : s;
-    return { shaft: `M ${from.x} ${from.y} L ${e.x} ${e.y}`, head };
+    const from = head ? { x: s.x - start.ux * headSize * 0.5, y: s.y - start.uy * headSize * 0.5 } : s;
+    const to = end && endHead ? { x: e.x - end.ux * headSize * 0.5, y: e.y - end.uy * headSize * 0.5 } : e;
+    return { shaft: `M ${from.x} ${from.y} L ${to.x} ${to.y}`, head, endHead };
   }
-  if (!withHead) return { shaft: `M ${s.x} ${s.y} Q ${c.x} ${c.y} ${e.x} ${e.y}`, head };
-  // Half a head along, or as far as the curve stays inside the head: a tight bend leaves the
-  // triangle through its side before that, and a shaft starting out there would not touch it
-  let t = curveParamAtDistance(s, c, e, headSize * 0.5, 0.5);
-  if (head) {
-    const tMax = t;
-    for (let i = TRIM_STEPS; i > 0 && !inTriangle(quadPoint(s, c, e, t), head); i--) {
-      t = (tMax * (i - 1)) / TRIM_STEPS;
-    }
+  if (!head && !endHead) return { shaft: `M ${s.x} ${s.y} Q ${c.x} ${c.y} ${e.x} ${e.y}`, head, endHead };
+  // The shaft is the same curve cut at t0 (start) and t1 (end), not a different curve, so the bend
+  // handle stays on the line. The control point of the piece is the blossom B(t0, t1); with t1 = 1
+  // it is (1 - t0) C + t0 E (de Casteljau)
+  const t0 = head ? shaftStartParam(s, c, e, head, headSize) : 0;
+  const t1 = endHead ? 1 - shaftStartParam(e, c, s, endHead, headSize) : 1;
+  const from = t0 === 0 ? s : quadPoint(s, c, e, t0);
+  const to = t1 === 1 ? e : quadPoint(s, c, e, t1);
+  const control = t1 === 1
+    ? { x: (1 - t0) * c.x + t0 * e.x, y: (1 - t0) * c.y + t0 * e.y }
+    : {
+        x: (1 - t0) * (1 - t1) * s.x + ((1 - t0) * t1 + t0 * (1 - t1)) * c.x + t0 * t1 * e.x,
+        y: (1 - t0) * (1 - t1) * s.y + ((1 - t0) * t1 + t0 * (1 - t1)) * c.y + t0 * t1 * e.y,
+      };
+  return { shaft: `M ${from.x} ${from.y} Q ${control.x} ${control.y} ${to.x} ${to.y}`, head, endHead };
+}
+
+/** Length of the line S-E, or of the curve S-C-E (sampled). */
+function pathLength(s: ArrowPoint, c: ArrowPoint | null, e: ArrowPoint): number {
+  if (!c) return Math.hypot(e.x - s.x, e.y - s.y);
+  let total = 0;
+  let prev = s;
+  for (let i = 1; i <= TRIM_STEPS; i++) {
+    const p = quadPoint(s, c, e, i / TRIM_STEPS);
+    total += Math.hypot(p.x - prev.x, p.y - prev.y);
+    prev = p;
   }
-  const u = 1 - t;
-  const from = quadPoint(s, c, e, t);
-  const control = { x: u * c.x + t * e.x, y: u * c.y + t * e.y };
-  return { shaft: `M ${from.x} ${from.y} Q ${control.x} ${control.y} ${e.x} ${e.y}`, head };
+  return total;
 }
 
 /** Steps used to find where the shaft of a bent arrow starts */
