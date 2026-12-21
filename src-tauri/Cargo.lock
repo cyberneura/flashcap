@@ -1486,6 +1486,7 @@ name = "flashcap"
 version = "0.9.0"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "chrono",
  "core-foundation",
  "dirs",
@@ -1493,6 +1494,8 @@ dependencies = [
  "image",
  "libc",
  "objc",
+ "objc2-app-kit",
+ "objc2-foundation",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

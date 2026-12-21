@@ -1,0 +1,60 @@
+# Menu for j-menu (https://github.com/cyberneura/j-menu).
+#
+# j-menu builds each entry's command and **evals it in the calling shell**. So chain the steps
+# with `&&` to fail fast (j-menu only joins the lines of a list with newlines; it adds neither
+# `set -e` nor `&&`). Entries that `cd` run in a subshell so the working directory does not move.
+menu:
+  - title: Start the dev server
+    help: >
+      Starts vite's dev server and then opens Tauri's native window
+      (it loads devUrl http://localhost:1420, not frontendDist).
+      **Opening that URL in a normal browser shows nothing.** The frontend gets its data over
+      Tauri's IPC (invoke), so initialization fails in a browser without it.
+      Check the look in the native window too.
+      Rust changes are rebuilt automatically, so the first launch after one takes longer.
+      Stop it with Ctrl-C. **Pressing Esc in the app can also end the whole dev session** — unless
+      Flashcap stays in the menu bar (then Esc only hides the window), Esc closes the window, and when
+      main is the only window and `ExitRequested` is not prevented, the process exits.
+    shell: ( cd "$(git rev-parse --show-toplevel)" && pnpm tauri dev )
+
+  - title: Build and install locally
+    help: >
+      Build, sign, notarize and staple the .app, then install it in /Applications.
+      Builds the .app for this Mac's architecture, signs it with Developer ID Application,
+      notarizes and staples it, then replaces /Applications/Flashcap.app
+      (`pnpm local-deploy` = scripts/local-deploy.sh).
+      The notarization credentials come from the notarytool Keychain profile `cyberneura-notary`
+      (it stops before the build if there is none). With the wait for notarization this takes
+      several minutes to over ten.
+      **A running Flashcap is not stopped.** Quit it and open it again to get the new version.
+      The swap is one rename within the same volume (exchanging the old and new versions), so
+      whenever it stops, /Applications holds either the old version (nothing on the first run) or
+      the new one, never something half-done.
+      Two runs never go at once from the same checkout or to the same destination (it takes a lock
+      on the build output and on the destination). A lock is released once every process holding it
+      (this script and the pnpm and notarization it waits for) has ended, so nothing needs removing by hand.
+      **Not universal, and no dmg** (`--bundles app`, the host architecture only).
+      The distributed files (the universal dmg and the Windows installer) are built by GitHub
+      Actions when the version is bumped and pushed on main.
+      If it was installed with the Homebrew cask, the next `brew upgrade` goes back to the released version.
+    shell: ( cd "$(git rev-parse --show-toplevel)" && pnpm local-deploy )
+
+  - title: Type check and tests
+    help: >
+      Runs the frontend (svelte-check) → the frontend unit tests (pnpm test) → Rust (cargo test)
+      in order.
+      It fails fast, so it stops at the first failure.
+      For checking before a commit. cargo test has to run in src-tauri, so it cds in a subshell.
+      The 60 or so svelte-check warnings come from VS Code's CSS language server not knowing
+      Tailwind's `@apply`; 0 errors means it passed.
+    shell: >-
+      ( cd "$(git rev-parse --show-toplevel)" && pnpm check && pnpm test &&
+      cd src-tauri && cargo test )
+
+  - title: Open the save folder
+    help: >
+      Opens the default save folder for screenshots ($TMPDIR/flashcap) in Finder.
+      **Not /tmp.** /tmp is mode 1777 and other accounts on the same Mac can read it, while what
+      this app writes is exactly what was on the screen, so it uses the owner-only $TMPDIR.
+      If the save folder was changed in Preferences, this opens the default one, so the contents differ.
+    shell: open "${TMPDIR%/}/flashcap"
