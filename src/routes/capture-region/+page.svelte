@@ -25,7 +25,7 @@
   let rect = $derived<Rect | null>(
     anchor && pointer ? dragRect(anchor.x, anchor.y, pointer.x, pointer.y, viewW, viewH) : null,
   );
-  // The displayed dimensions are the pixel count of the captured image (differs from CSS px on high DPI)
+  // The displayed width and height are in pixels of the captured image (differs from CSS px on high DPI)
   let imageRect = $derived(
     rect && imageEl ? toImageRect(rect, viewW, viewH, imageEl.naturalWidth, imageEl.naturalHeight) : null,
   );

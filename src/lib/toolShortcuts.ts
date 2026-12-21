@@ -22,7 +22,7 @@ export const TOOL_SHORTCUTS: readonly { key: string; tool: ShortcutTool }[] = [
   { key: "c", tool: "crop" },
 ];
 
-/** How the key is written next to the tooltip (e.g. "A"). No modifier key, so it does not vary by OS */
+/** How the key is written inside the tooltip (e.g. "A"). No modifier key, so it does not vary by OS */
 export function toolShortcutLabel(tool: ShortcutTool): string {
   const entry = TOOL_SHORTCUTS.find((s) => s.tool === tool);
   return entry ? entry.key.toUpperCase() : "";

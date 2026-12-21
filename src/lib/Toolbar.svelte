@@ -1282,7 +1282,7 @@
     @apply opacity-100;
   }
 
-  /* Buttons at the window's left edge are left-aligned, since a centered tooltip would overflow to the left */
+  /* For buttons at the window's left edge the tooltip is aligned to the button's left edge, since a centered one would overflow to the left */
   [data-tooltip].tooltip-start::after {
     @apply left-0 translate-x-0;
   }

@@ -231,7 +231,7 @@
 
   /**
    * Applies the coordinates while drawing / moving an end point. While Shift is held, snaps to 0 / 45 / 90 degrees (for both arrows and straight lines).
-   * Also called on mouseup (so it snaps even when Shift is pressed and released while stationary)
+   * Also called on mouseup (so it snaps even when the mouse is released with Shift held without moving)
    */
   function applyEndpointDrag(pt: { x: number; y: number }, shift: boolean) {
     if (dragging === "draw" && drawingArrow) {
@@ -264,7 +264,7 @@
       if (pt) applyEndpointDrag(pt, e.shiftKey);
     }
     endpointMoved = false;
-    // Option / Alt was just pressed and released: select without duplicating
+    // Pressed with Option / Alt and released without dragging: select without duplicating
     if (dragging === "duplicate" && duplicateSource) selectedId = duplicateSource.id;
     duplicateSource = null;
     duplicateStart = null;

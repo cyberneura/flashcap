@@ -194,7 +194,7 @@ check("dragging the top edge handle past the fixed edge does not grow it the oth
   assert.ok(near(heights[heights.length - 1], MIN_CROP_SIZE), `final ${heights[heights.length - 1]}`);
 });
 
-check("a frame touching the left and right edges can also be grown with a vertical edge handle", () => {
+check("a frame touching the left and right edges can also be grown with the top edge handle", () => {
   // Arrange
   const atLeft: CropRect = { x: 0, y: 300, width: 200, height: 200 };
   // Act

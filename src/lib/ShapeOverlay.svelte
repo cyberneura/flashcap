@@ -299,7 +299,7 @@
   }
 
   function handleMouseUp() {
-    // Option / Alt was just pressed and released: select without duplicating
+    // Pressed with Option / Alt and released without dragging: select without duplicating
     if (dragging === "duplicate" && duplicateSource) selectedId = duplicateSource.id;
     duplicateSource = null;
     if (dragging === "draw" && drawingShape && drawingShape.width > 3 && drawingShape.height > 3) {

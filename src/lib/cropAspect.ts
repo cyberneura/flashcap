@@ -2,7 +2,7 @@ import type { CropRect } from "./types";
 
 /**
  * Minimum size of the crop frame (natural-resolution pixels).
- * With a fixed aspect ratio only one axis never shrinks on its own, so neither axis may go below this.
+ * With a fixed aspect ratio neither axis can shrink on its own, so neither axis may go below this.
  */
 export const MIN_CROP_SIZE = 8;
 

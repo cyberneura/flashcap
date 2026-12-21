@@ -31,7 +31,7 @@ http_status() {
 # as published would stop publish forever, so on 200 it also checks whether it is a draft.
 #
 # Only 404 is read as "not found". Reading a rate limit or an outage that way would build an already
-# published version again and publish it a second time.
+# published version again and try to publish it a second time.
 status=$(http_status "repos/${GH_REPO}/releases/tags/v${VERSION}")
 case "$status" in
   404) ;;

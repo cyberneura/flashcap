@@ -4,7 +4,7 @@ use std::process::Stdio;
 #[cfg(target_os = "macos")]
 use tauri::Manager;
 
-/// OCR relies on macOS's Vision Framework (a swift script), which other OSes do not have
+/// OCR relies on macOS's Vision Framework (called through a Swift script), which other OSes do not have
 #[cfg(not(target_os = "macos"))]
 const OCR_UNSUPPORTED: &str = "Text recognition (OCR) is only available on macOS";
 

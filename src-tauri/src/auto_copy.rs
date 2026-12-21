@@ -146,7 +146,7 @@ fn is_latest_capture(generation: u64) -> bool {
 }
 
 /// Turns a base64 PNG into an image for the clipboard. If `screen` is given (scaling down is on),
-/// decides and scales it to 1/2. Otherwise passes the PNG through as before
+/// halves it when the capture qualifies. Otherwise passes the PNG through as before
 fn decode_image(
     data_base64: &str,
     screen: Option<crate::share_scale::ScreenInfo>,

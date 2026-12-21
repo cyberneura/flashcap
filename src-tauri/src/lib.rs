@@ -1258,8 +1258,8 @@ fn headless_ocr_requested() -> bool {
 /// The capture start routes (--capture cold start / single-instance relaunch / macOS's
 /// flashcap://capture) are all unified on the design "do not show the window, only send do-capture,
 /// and leave showing it to the show in captureScreen() after the capture finishes".
-/// However, on a cold start (WebView not yet loaded) do-capture reaches a listener that is not
-/// registered yet and is dropped, so it must be emitted after frontend-ready is received.
+/// However, on a cold start (WebView not yet loaded) no listener is registered yet, so do-capture
+/// reaches nobody and is dropped; it must be emitted after frontend-ready is received.
 ///
 /// **The routes that open files (Finder's "Open With" / dropping onto the Dock) drop events the same
 /// way.** macOS sends application:openURLs: right after launch, so opening from a state where the app
@@ -2353,7 +2353,7 @@ mod tests {
         std::os::unix::fs::symlink(elsewhere.join("share"), base.join("share")).unwrap();
 
         share_image::cleanup_share_dir_with(|| Ok(base.clone()));
-        assert!(victim.exists(), "must not follow a symlinked share");
+        assert!(victim.exists(), "the symlink target must survive");
     }
 
     #[test]

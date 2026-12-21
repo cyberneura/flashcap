@@ -200,7 +200,7 @@
       fill={s.color}
       filter={s.dropShadow && !s.whiteStroke ? "url(#step-shadow)" : undefined}
     />
-    <!-- The digits are centered with the alphabetic baseline + a fixed offset (same geometry as the canvas side; see steps.ts) -->
+    <!-- The digits are centered with the alphabetic baseline + a fixed downward offset from the badge center (same geometry as the canvas side; see steps.ts) -->
     <text
       x={s.x} y={stepLabelBaseline(s.y, fontSize)}
       fill="white"
