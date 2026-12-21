@@ -12,6 +12,8 @@ mod menu_bar;
 mod ocr;
 mod ocr_lines;
 mod projects;
+#[cfg(target_os = "macos")]
+mod quit;
 mod region_capture;
 mod share_image;
 mod share_scale;
@@ -1573,7 +1575,8 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
             &PredefinedMenuItem::hide(handle, None)?,
             &PredefinedMenuItem::hide_others(handle, None)?,
             &PredefinedMenuItem::separator(handle)?,
-            &PredefinedMenuItem::quit(handle, None)?,
+            // Not the predefined Quit: ⌘Q asks first, a click does not (quit.rs)
+            &quit::menu_item(handle)?,
         ],
     )?;
 
@@ -1718,7 +1721,17 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             set_app_menu(app.handle())?;
 
+            // ⌘Q asks before quitting (quit.rs). setup runs on the main thread, as the monitor needs
+            #[cfg(target_os = "macos")]
+            quit::watch_command_q(app.handle());
+
             app.on_menu_event(move |app, event| {
+                #[cfg(target_os = "macos")]
+                if event.id() == quit::MENU_ID {
+                    // Only a click: the item has no shortcut (see quit::menu_item)
+                    app.exit(0);
+                    return;
+                }
                 if event.id() == "preferences" {
                     let _ = open_preferences_window(app);
                 } else if event.id() == about::MENU_ID {
