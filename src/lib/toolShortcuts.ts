@@ -1,12 +1,12 @@
-// 注釈ツールを 1 文字のキーで切り替える (CYBERNEURA-DEV-1265)
+// Switching annotation tools with single-letter keys (CYBERNEURA-DEV-1265)
 //
-// キー → ツールの対応と「今このキーに反応してよいか」の判定。DOM に触らない形にして
-// tests/tool-shortcuts.test.mts から直接呼ぶ。実際の切り替えは +page.svelte が
-// ツールバーのボタンと同じ toggle…Tool を呼ぶ (もう一度押すと解除、というトグルのまま)。
+// The key → tool mapping and the check for "may we react to this key now". Written not to touch the DOM and
+// called directly from tests/tool-shortcuts.test.mts. The actual switching is done by +page.svelte, which calls
+// the same toggle…Tool as the toolbar buttons (still a toggle: pressing again turns it off).
 
 export type ShortcutTool = "arrow" | "line" | "pen" | "rect" | "ellipse" | "highlight" | "spotlight" | "step" | "magnifier" | "text" | "mask" | "crop";
 
-/** キー (小文字) → ツール。ツールバーの並び順 */
+/** Key (lowercase) → tool. In toolbar order */
 export const TOOL_SHORTCUTS: readonly { key: string; tool: ShortcutTool }[] = [
   { key: "a", tool: "arrow" },
   { key: "l", tool: "line" },
@@ -22,7 +22,7 @@ export const TOOL_SHORTCUTS: readonly { key: string; tool: ShortcutTool }[] = [
   { key: "c", tool: "crop" },
 ];
 
-/** ツールチップに併記するキーの表記 (例: "A")。修飾キーが無いので OS で変わらない */
+/** How the key is written inside the tooltip (e.g. "A"). No modifier key, so it does not vary by OS */
 export function toolShortcutLabel(tool: ShortcutTool): string {
   const entry = TOOL_SHORTCUTS.find((s) => s.tool === tool);
   return entry ? entry.key.toUpperCase() : "";
@@ -34,9 +34,9 @@ export interface ToolKeyEvent {
   ctrlKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
-  /** IME の変換中 */
+  /** IME composition in progress */
   isComposing: boolean;
-  /** 押しっぱなしの自動リピート */
+  /** Auto-repeat from holding the key down */
   repeat: boolean;
 }
 
@@ -46,9 +46,9 @@ export interface ToolKeyTarget {
 }
 
 /**
- * フォーカスがフォーム部品にあるか。文字を打つ欄 (テキスト注釈の textarea、パス欄) だけでなく、
- * `<select>` (文字キーで選択肢へ飛ぶ) と他の `<input>` も含める。ここで反応すると、
- * 太さの select にフォーカスがある時の "T" が選択肢の移動とツールの切り替えの両方に効く。
+ * Whether focus is on a form control. Not only text fields (the text annotation's textarea, the path field) but also
+ * `<select>` (letter keys jump to options) and other `<input>`s are included. Reacting here would make
+ * a "T" pressed while the width select has focus both move the option and switch the tool.
  */
 export function isFormControlTarget(target: ToolKeyTarget | null | undefined): boolean {
   if (!target) return false;
@@ -58,18 +58,18 @@ export function isFormControlTarget(target: ToolKeyTarget | null | undefined): b
 }
 
 export interface ToolKeyContext {
-  /** 画像が開かれている (動画モードではない) */
+  /** An image is open (not video mode) */
   hasImage: boolean;
-  /** 撮影中・録画中 */
+  /** Capturing or recording */
   busy: boolean;
 }
 
 /**
- * キー入力がどのツールの切り替えに当たるか。当たらなければ null。
+ * Which tool switch a key press corresponds to. null if none.
  *
- * 反応しないのは: 修飾キー (⌘ / Ctrl / Alt / Shift) が押されている (⌘C などの既存の
- * ショートカットを素通しする)、フォーカスがフォーム部品にある、IME の変換中、
- * キーの自動リピート (押しっぱなしでトグルが点滅する)、画像が開かれていない、撮影中・録画中。
+ * It does not react when: a modifier key (⌘ / Ctrl / Alt / Shift) is pressed (to pass through existing shortcuts
+ * such as ⌘C), focus is on a form control, IME composition is in progress,
+ * the key is auto-repeating (holding it would make the toggle flicker), no image is open, or capturing / recording is in progress.
  */
 export function toolForKey(
   e: ToolKeyEvent,
@@ -78,10 +78,10 @@ export function toolForKey(
 ): ShortcutTool | null {
   if (!context.hasImage || context.busy) return null;
   if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return null;
-  // 変換中の keydown は isComposing が立つか、key が "Process" になる (WebView2)
+  // A keydown during composition has isComposing set, or its key is "Process" (WebView2)
   if (e.isComposing || e.key === "Process" || e.repeat) return null;
   if (isFormControlTarget(target)) return null;
-  // CapsLock 中は Shift 無しでも大文字で届く
+  // With CapsLock on it arrives in uppercase even without Shift
   const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   return TOOL_SHORTCUTS.find((s) => s.key === key)?.tool ?? null;
 }

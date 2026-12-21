@@ -15,30 +15,30 @@
     toolActive: boolean;
     interactive: boolean;
     scale: number;
-    /** 線の太さ・文字の大きさに掛ける倍率。Retina の撮影なら 2 (AGENTS.md の「Annotations on Retina captures」) */
+    /** Factor applied to line width and text size. 2 for Retina captures ("Annotations on Retina captures" in AGENTS.md) */
     annotationScale?: number;
     onTextsChange: (texts: TextAnnotation[]) => void;
     onBeforeMutate?: () => void;
-    /** 選択中の注釈の id。+page.svelte が bind して、ツールバーに選択中の注釈の設定を出す */
+    /** id of the selected annotation. +page.svelte binds it and shows the selected annotation's settings in the toolbar */
     selectedId?: string | null;
-    /** 編集中 (入力中) のテキストの id */
+    /** id of the text being edited (typed into) */
     editingId?: string | null;
   }
 
   let { texts, settings, toolActive, interactive, scale, annotationScale = 1, onTextsChange, onBeforeMutate, selectedId = $bindable(null), editingId = $bindable(null) }: Props = $props();
 
   let dragging = $state<"move" | "duplicate" | null>(null);
-  /** Option / Alt+ドラッグで複製する元 (動き始めるまでは複製しない) */
+  /** The source to duplicate on Option / Alt+drag (not duplicated until it starts moving) */
   let duplicateSource: TextAnnotation | null = null;
-  /** その移動で undo を積んだか。押しただけの空振りで積まないための印 */
+  /** Whether this move has pushed an undo entry. A flag so that a press without movement does not push one */
   let dragMutated = $state(false);
-  /** その編集で undo を積んだか。開いて閉じただけの空振りで積まないための印 */
+  /** Whether this edit has pushed an undo entry. A flag so that opening and closing without changes does not push one */
   let editMutated = $state(false);
   let dragStart = $state<{ x: number; y: number } | null>(null);
   let dragOrigPos = $state<{ x: number; y: number } | null>(null);
   let hoverCursor = $state<string>("default");
 
-  // 新規テキスト作成中の一時状態
+  // Temporary state while creating a new text
   let pendingText = $state<TextAnnotation | null>(null);
 
   function getSvgCoords(e: MouseEvent): { x: number; y: number } | null {
@@ -48,9 +48,9 @@
     return { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale };
   }
 
-  // 箱と当たり判定は `textHit.ts`。選択・ダブルクリック・カーソルの全部がこの
-  // 判定で決まるので、DOM もマウスも要らない形にしてテストから直接呼べる場所に
-  // 置いてある。
+  // The box and hit testing live in `textHit.ts`. Selection, double-click and the cursor are all decided by this
+  // test, so it is written to need neither the DOM nor a mouse and placed where tests can call it
+  // directly.
   const getTextBBox = (t: TextAnnotation) => textBBox(t, annotationScale);
   // A text with a background is also hit on its box (the padding reaches left of / above the estimated box)
   const hitTestText = (t: TextAnnotation, px: number, py: number) => {
@@ -67,14 +67,14 @@
   }
 
   function handleMouseDown(e: MouseEvent) {
-    // 編集中の input クリックは透過
+    // Clicks on the input being edited pass through
     if ((e.target as Element).closest(".text-edit-input")) return;
 
     const pt = getSvgCoords(e);
     if (!pt) return;
 
-    // Option / Alt を押しながら注釈を押した: 動かし始めたら複製して、複製の方を動かす
-    // (CYBERNEURA-DEV-1321)。押しただけで離したら複製せずに選ぶだけ
+    // Pressed an annotation while holding Option / Alt: once it starts moving, duplicate it and move the duplicate
+    // (CYBERNEURA-DEV-1321). If just pressed and released, only select it without duplicating
     if (e.altKey && !editingId) {
       const source = topmostAt(pt.x, pt.y);
       if (source) {
@@ -86,11 +86,11 @@
       }
     }
 
-    // 選択済みテキストの移動開始
+    // Start moving the selected text
     //
-    // **`onBeforeMutate` はここでは呼ばない。** 押しただけで undo が 1 段積まれると、
-    // 選び直しやダブルクリックのたびに「何も変わっていない状態」が履歴に入る。
-    // 実際に動いた最初の 1 回で積む (handleMouseMove)。
+    // **`onBeforeMutate` is not called here.** If just pressing pushed an undo step,
+    // every reselection or double-click would put an "unchanged state" into the history.
+    // It is pushed on the first actual movement (handleMouseMove).
     if (selectedId && !editingId) {
       const sel = texts.find((t) => t.id === selectedId);
       if (sel && hitTestText(sel, pt.x, pt.y)) {
@@ -102,13 +102,13 @@
       }
     }
 
-    // 既存テキストをクリックで選択。
+    // Click an existing text to select it.
     //
-    // 選択済みのものを押した場合は上の移動で return しているので、ここに来るのは
-    // 「まだ選ばれていないものを押した」時だけ。**再編集はダブルクリック**
-    // (handleDoubleClick) で、1 回のクリックでは入らない — 選んで動かすつもりの
-    // クリックが編集を開くと、位置を直すたびにキーボードが割り込む
-    // (CYBERNEURA-DEV-695)。
+    // Pressing an already selected one returns in the move branch above, so we only get here
+    // when "pressing one that is not selected yet". **Re-editing is by double-click**
+    // (handleDoubleClick), not by a single click — if a click meant to select and move
+    // opened the editor, the keyboard would intrude every time you adjusted the position
+    // (CYBERNEURA-DEV-695).
     const hit = topmostAt(pt.x, pt.y);
     if (hit) {
       selectedId = hit.id;
@@ -123,7 +123,7 @@
       return;
     }
 
-    // 新規テキスト作成
+    // Create a new text
     commitEditing();
     onBeforeMutate?.();
     const id = crypto.randomUUID();
@@ -153,7 +153,7 @@
       const dx = pt.x - dragStart.x;
       const dy = pt.y - dragStart.y;
       if (!exceedsDragSlop(dx, dy, scale)) return;
-      // 複製で 1 手。続く移動は同じ手に含める (dragMutated を立てて積まない)
+      // Duplicating is one step. The following move belongs to the same step (set dragMutated and do not push)
       onBeforeMutate?.();
       const copy = { ...duplicateSource, id: crypto.randomUUID(), x: dragOrigPos.x + dx, y: dragOrigPos.y + dy };
       onTextsChange([...texts, copy]);
@@ -167,12 +167,12 @@
     if (dragging === "move" && selectedId && dragStart && dragOrigPos) {
       const dx = pt.x - dragStart.x;
       const dy = pt.y - dragStart.y;
-      // 動いた最初の 1 回だけ undo を積む。押した時点で積むと、選び直しや
-      // ダブルクリックが「変化なし」の履歴を作る。
+      // Push undo only on the first actual movement. Pushing at press time would make reselection and
+      // double-clicks create "no change" history entries.
       //
-      // 完全一致 (dx === 0) では足りない。ダブルクリックの 2 回目の押下も移動の
-      // 開始なので、指が 1px 揺れただけで文字がずれ、編集を開くたびに undo が
-      // 1 段積まれる。CropOverlay と同じ閾値で分ける。
+      // An exact match (dx === 0) is not enough. The second press of a double-click is also the start
+      // of a move, so a 1px jiggle would shift the text, and every time editing opened an undo step would
+      // be pushed. Separated with the same threshold as CropOverlay.
       if (!dragMutated) {
         if (!exceedsDragSlop(dx, dy, scale)) return;
         dragMutated = true;
@@ -194,7 +194,7 @@
   }
 
   function handleMouseUp() {
-    // Option / Alt を押して離しただけ: 複製せずに選ぶ
+    // Pressed with Option / Alt and released without dragging: select without duplicating
     if (dragging === "duplicate" && duplicateSource) selectedId = duplicateSource.id;
     duplicateSource = null;
     dragging = null;
@@ -204,14 +204,14 @@
   }
 
   /**
-   * 書いたテキストを直す入口。
+   * The entry point for fixing written text.
    *
-   * 1 回のクリックは「選ぶ」「動かす」で、編集はダブルクリック。押しただけで
-   * 編集に入ると、位置を直すつもりのクリックがそのたびにキーボードを呼び出す
-   * (CYBERNEURA-DEV-695)。
+   * A single click "selects" and "moves"; editing is by double-click. If just pressing
+   * started editing, every click meant to adjust the position would summon the keyboard
+   * (CYBERNEURA-DEV-695).
    *
-   * 直前の mousedown が始めた移動をここで畳む。ダブルクリックの 2 回目の押下も
-   * 移動の開始なので、そのまま編集に入ると掴んだ状態が残る。
+   * The move started by the preceding mousedown is folded up here. The second press of a double-click is also
+   * the start of a move, so entering editing as is would leave the grabbed state behind.
    */
   function handleDoubleClick(e: MouseEvent) {
     if ((e.target as Element).closest(".text-edit-input")) return;
@@ -228,7 +228,7 @@
     startEditing(hit.id);
   }
 
-  /** 編集を開く。undo の印はここで下ろす (1 回の編集に 1 つ) */
+  /** Opens editing. The undo flag is cleared here (one per edit) */
   function startEditing(id: string) {
     editingId = id;
     editMutated = false;
@@ -267,15 +267,15 @@
   function handleEditInput(e: Event, id: string) {
     const value = (e.target as HTMLTextAreaElement).value;
     if (pendingText && pendingText.id === id) {
-      // 新規は作成時にもう積んである (handleMouseDown)。1 文字ごとに積むと
-      // undo が打鍵の巻き戻しになる。
+      // A new one was already pushed at creation (handleMouseDown). Pushing per character would
+      // make undo rewind keystrokes.
       pendingText = { ...pendingText, text: value };
       return;
     }
-    // 既にある注釈を書き換える最初の 1 回だけ積む。押した時ではなく最初の入力で
-    // 積むのは移動と同じ理由で、開いて何も変えずに閉じた編集を履歴に残さないため。
-    // ここが無いと、書き換えた直後の ⌘Z が**別の操作**を巻き戻す
-    // (CYBERNEURA-DEV-695)。
+    // Push only on the first change to an existing annotation. Pushing on the first input rather than on press
+    // is for the same reason as moving: so an edit opened and closed without changes is not left in the history.
+    // Without this, ⌘Z right after a rewrite would undo **a different operation**
+    // (CYBERNEURA-DEV-695).
     if (!editMutated) {
       editMutated = true;
       onBeforeMutate?.();
@@ -284,26 +284,26 @@
   }
 
   function handleEditKeyDown(e: KeyboardEvent) {
-    // Escape で編集を確定して終了
+    // Escape commits the edit and ends it
     if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       commitEditing();
       return;
     }
-    // Cmd+Enter (Windows は Ctrl+Enter) で確定
+    // Cmd+Enter (Ctrl+Enter on Windows) commits
     if (e.key === "Enter" && isModKey(e) && !(e as any).isComposing) {
       e.preventDefault();
       commitEditing();
       return;
     }
-    // 通常の Enter はそのまま改行（textarea のデフォルト動作）
-    // Backspace/Delete がグローバルに伝播しないようにする
+    // A normal Enter inserts a newline as usual (the textarea's default behavior)
+    // Keep Backspace/Delete from propagating globally
     e.stopPropagation();
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (editingId) return; // 編集中はグローバルショートカット無効
+    if (editingId) return; // Global shortcuts are disabled while editing
     if ((e.key === "Delete" || e.key === "Backspace") && selectedId) {
       e.preventDefault();
       e.stopPropagation();
@@ -313,7 +313,7 @@
     }
   }
 
-  // 表示用: テキスト一覧 (pending を含む)
+  // For display: the list of texts (including pending)
   let allTexts = $derived(pendingText ? [...texts, pendingText] : texts);
 
   // Canvas used only to measure the background box with the same font as the export (renderComposite).
@@ -351,7 +351,7 @@
     setTimeout(() => node.focus(), 100);
   }
 
-  // 編集中/選択中のテキストの属性を更新する
+  // Updates the attributes of the text being edited / selected
   export function updateActiveAttribute(key: string, value: unknown) {
     const targetId = editingId ?? selectedId;
     if (!targetId) return;
@@ -443,7 +443,7 @@
             >{line}</text>
           {/each}
         {:else if t.dropShadow && t.whiteStroke}
-          <!-- 白枠のみに影を適用 -->
+          <!-- Apply the shadow only to the white frame -->
           <g filter="url(#text-shadow)">
             {#each t.text.split("\n") as line, i}
               <text
@@ -459,7 +459,7 @@
               >{line}</text>
             {/each}
           </g>
-          <!-- 本体は影なし -->
+          <!-- Body without shadow -->
           {#each t.text.split("\n") as line, i}
             <text
               x={t.x + 4 * annotationScale} y={t.y + fontSize + i * lineHeight}

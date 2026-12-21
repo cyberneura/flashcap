@@ -47,18 +47,18 @@ check("hasArrowHead: only 'none' drops the head (old arrows without the field ke
 });
 
 check("snapEndpoint snaps to 0 / 45 / 90 degrees", () => {
-  // ほぼ水平 → 水平
+  // nearly horizontal → horizontal
   assert.deepEqual(snapEndpoint(10, 10, 110, 14), { x: 110, y: 10 });
-  // ほぼ垂直 (上向き) → 垂直
+  // nearly vertical (upward) → vertical
   assert.deepEqual(snapEndpoint(10, 10, 13, -90), { x: 10, y: -90 });
-  // ほぼ 45 度 → 45 度 (x と y の移動量が等しい)
+  // nearly 45 degrees → 45 degrees (equal movement in x and y)
   assert.deepEqual(snapEndpoint(0, 0, 100, 90), { x: 90, y: 90 });
-  // 左下 (135 度方向)
+  // down-left (the 135-degree direction)
   assert.deepEqual(snapEndpoint(0, 0, -50, 52), { x: -50, y: 50 });
 });
 
 check("snapEndpoint stays inside the box spanned by the start and the pointer", () => {
-  // 画像内のドラッグなら吸着後も画像内 (射影だと (-40, 340) まで伸びていた)
+  // A drag inside the image stays inside the image after snapping (a projection used to extend it to (-40, 340))
   const p = snapEndpoint(200, 100, 5, 385);
   assert.ok(p.x >= 5 && p.x <= 200, `x=${p.x}`);
   assert.ok(p.y >= 100 && p.y <= 385, `y=${p.y}`);

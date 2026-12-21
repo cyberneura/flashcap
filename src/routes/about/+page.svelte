@@ -1,6 +1,6 @@
 <script lang="ts">
-  // About ウインドウ (src-tauri/src/about.rs が開く。macOS のアプリメニューの About Flashcap)。
-  // 標準の About パネルは 2 行目 (ビルド日時) を出せないので自前で出す
+  // About window (opened by src-tauri/src/about.rs; About Flashcap in the macOS app menu).
+  // The standard About panel cannot show a second line (the build time), so we show it ourselves
   import { onMount } from "svelte";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
   import AboutLines from "$lib/AboutLines.svelte";

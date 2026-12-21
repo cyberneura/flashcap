@@ -1,19 +1,19 @@
 /**
- * 検出された 1 本の線。
+ * One detected line.
  *
- * 座標は「画素 i-1 と i の**間**」を表す自然解像度ピクセル値なので、CropRect の
- * x / x+width / y / y+height のどれにもそのまま使える (どれも「境界の座標」であって
- * 「画素の座標」ではない)。
+ * Coordinates are natural-resolution pixel values meaning "**between** pixels i-1 and i", so they can be used
+ * directly for any of a CropRect's x / x+width / y / y+height (all of which are "boundary coordinates",
+ * not "pixel coordinates").
  *
- * **1 本の線が start と end の 2 つの境界を持つ。** 1px の枠線は左右 2 本の境界を作り、
- * 「枠線を含めて切る」「外して切る」のどちらも正当な意図なので、両方を吸着先にする。
- * アンチエイリアスで滲んだ遷移帯も 1 本にまとまり、両端だけが残る。単純な段差
- * (白→灰が 1 箇所で切り替わる) では start === end になる。
+ * **One line has two boundaries, start and end.** A 1px border line makes two boundaries (left and right),
+ * and both "crop including the border" and "crop excluding it" are legitimate intents, so both are snap targets.
+ * A transition band blurred by anti-aliasing also collapses into one line, leaving only its two ends. For a simple step
+ * (white→gray switching at one place), start === end.
  */
 export interface EdgeSnapRun {
   start: number;
   end: number;
-  /** 境界をまたぐ 1 画素あたりの平均チャンネル差 (0-255)。間引きで強い方を残すのに使う */
+  /** Average channel difference per pixel across the boundary (0-255). Used to keep the stronger one when thinning */
   strength: number;
 }
 
@@ -22,55 +22,55 @@ export interface EdgeSnapLines {
   ys: EdgeSnapRun[];
 }
 
-/** 走査する行 / 列の上限。これを超える画像は間引いて読む */
+/** Upper limit on rows / columns scanned. Larger images are read with thinning */
 const MAX_SCAN_LINES = 1024;
 
-/** 候補と認める、境界をまたぐ 1 画素あたりの平均チャンネル差 (0-255) */
+/** Average channel difference per pixel across the boundary (0-255) required to accept a candidate */
 const MIN_EDGE_STRENGTH = 10;
 
 /**
- * 近傍平均に対して何倍あれば「線」と認めるか。
+ * How many times the neighborhood average a line must be to count as a "line".
  *
- * 絶対値の閾値だけだと、写真やテクスチャのようにどこを切っても差分が出る画像で
- * ほぼ全列が候補になり、吸着先が実質ランダムになって細かい位置合わせができなくなる。
- * UI の枠線は周囲から突出しているので、この比で写真と切り分けられる。
+ * With only an absolute threshold, images that differ wherever you cut, such as photos and textures, would make
+ * nearly every column a candidate, making the snap target effectively random and fine positioning impossible.
+ * UI border lines stand out from their surroundings, so this ratio separates them from photos.
  */
 const PROMINENCE_RATIO = 1.5;
 
-/** 近傍平均を取る半径 */
+/** Radius for the neighborhood average */
 const PROMINENCE_RADIUS = 12;
 
-/** これだけ近い境界同士は 1 本の線 (アンチエイリアスの遷移帯) とみなす */
+/** Boundaries this close together are treated as one line (an anti-aliasing transition band) */
 const LINE_GAP = 2;
 
 /**
- * 1 枚の画像から返す線の本数の上限。
+ * Upper limit on the number of lines returned from one image.
  *
- * これは**メモリと計算量の蓋であって、吸着の効きすぎを防ぐものではない**。
- * 画像 px 基準の上限は表示スケールを知らないので、縮小表示中に「画面上で何 px
- * 離れているか」を制御できない。操作不能を防ぐ間引きは snapPositions が
- * 表示スケール込みで行う。
+ * This is **a cap on memory and computation, not a guard against over-snapping**.
+ * A limit in image px does not know the display scale, so it cannot control "how many px apart on screen"
+ * while zoomed out. The thinning that prevents unusable snapping is done by snapPositions
+ * taking the display scale into account.
  */
 const LINES_PER_PIXEL = 1 / 40;
 const MIN_LINES = 24;
 
 /**
- * 画像から縦線 / 横線の候補を検出する。
+ * Detects vertical / horizontal line candidates from the image.
  *
- * 射影プロファイル: 列 i の強さを「列 i-1 と i の間の画素差を全行ぶん足したもの」と
- * 定義する。スクリーンショットは長い直線の境界が支配的なので、これで十分よく取れる。
- * canvas を読めない (getImageData が失敗する) 場合は null を返し、呼び出し側は
- * 吸着なしで動く。
+ * Projection profile: the strength of column i is defined as "the pixel difference between columns i-1 and i summed over all rows".
+ * Screenshots are dominated by long straight boundaries, so this works well enough.
+ * If the canvas cannot be read (getImageData fails), returns null and the caller
+ * works without snapping.
  */
 export function detectEdgeSnapLines(img: HTMLImageElement): EdgeSnapLines | null {
   const w = img.naturalWidth;
   const h = img.naturalHeight;
   if (w < 2 || h < 2) return { xs: [], ys: [] };
 
-  // **縮小して読まない。** 吸着先の座標は自然解像度で 1px の精度が要るので、
-  // 縮小した画素から求めた位置では枠が線に乗らない。全画素ぶんのバッファを取るが、
-  // renderComposite() / applyCrop() が保存やコピーのたびにやっているのと同じ規模で、
-  // こちらは画像 1 枚につき 1 回しか走らない
+  // **Do not read it downscaled.** Snap target coordinates need 1px precision at natural resolution, so
+  // positions derived from downscaled pixels would not put the frame on the line. This takes a buffer for every pixel,
+  // but that is the same scale as what renderComposite() / applyCrop() do on every save or copy,
+  // and this runs only once per image
   const canvas = document.createElement("canvas");
   canvas.width = w;
   canvas.height = h;
@@ -83,15 +83,15 @@ export function detectEdgeSnapLines(img: HTMLImageElement): EdgeSnapLines | null
   } catch {
     return null;
   } finally {
-    // 読み終えたバッキングストア (数十 MB) を GC 待ちにせず即手放す
+    // Release the backing store (tens of MB) right after reading instead of leaving it for GC
     canvas.width = 0;
     canvas.height = 0;
   }
 }
 
 /**
- * RGBA 画素列から候補線を求める (detectEdgeSnapLines の本体)。
- * DOM から切り離してあるのは、合成画像を作ってそのまま検証できるようにするため。
+ * Finds candidate lines from RGBA pixels (the body of detectEdgeSnapLines).
+ * It is separated from the DOM so that synthetic images can be built and verified directly.
  */
 export function snapLinesFromPixels(
   data: Uint8ClampedArray | Uint8Array,
@@ -103,7 +103,7 @@ export function snapLinesFromPixels(
   const strideY = Math.max(1, Math.ceil(h / MAX_SCAN_LINES));
   const strideX = Math.max(1, Math.ceil(w / MAX_SCAN_LINES));
 
-  // 縦線: 間引いた行だけを左から右へ舐める (行ごとに連続アクセスになる)
+  // Vertical lines: scan only the thinned rows from left to right (contiguous access per row)
   const colScore = new Float64Array(w);
   let sampledRows = 0;
   for (let y = 0; y < h; y += strideY) {
@@ -128,7 +128,7 @@ export function snapLinesFromPixels(
     sampledRows++;
   }
 
-  // 横線: y の精度は落とせないので全行見るが、列は間引く
+  // Horizontal lines: y precision cannot be reduced, so every row is examined, but columns are thinned
   const rowScore = new Float64Array(h);
   let sampledCols = 0;
   for (let x = 0; x < w; x += strideX) sampledCols++;
@@ -155,28 +155,28 @@ export function snapLinesFromPixels(
 }
 
 /**
- * 積算スコアから線を選ぶ。
+ * Picks lines from the accumulated scores.
  *
- * score[i] は「i-1 と i の間」の積算値で、score[0] は境界ではないので使わない。
- * 画像の端 (0 と size) はここには入れない — 検出された線ではないうえ、間引きの
- * 対象にすると端の近くにある本物の線を潰してしまう。端は snapPositions が足す。
+ * score[i] is the accumulated value "between i-1 and i"; score[0] is not a boundary and is not used.
+ * The image edges (0 and size) are not included here — they are not detected lines, and including them
+ * in thinning would crush real lines near the edges. snapPositions adds the edges.
  */
 function pickLines(score: Float64Array, size: number, samples: number): EdgeSnapRun[] {
   if (samples <= 0 || size < 2) return [];
 
-  // **4 チャンネルの和を 3 で割る。** 不透明な画像 (スクリーンショット = 主用途) では
-  // アルファ差が常に 0 なので、3 で割る限りスコアは従来とまったく同じになる。
-  // 4 で割ると主用途のスコアが一律 25% 下がって閾値の意味が変わってしまう。
-  // アルファだけが違う境界 (透明背景の上の不透明な図形) は、これで初めて見えるようになる
+  // **Divide the sum of the 4 channels by 3.** For opaque images (screenshots = the main use) the
+  // alpha difference is always 0, so as long as we divide by 3 the score is exactly the same as before.
+  // Dividing by 4 would lower the main use's scores uniformly by 25% and change what the threshold means.
+  // Boundaries that differ only in alpha (an opaque shape on a transparent background) become visible only with this
   const norm = samples * 3;
   const strength = new Float64Array(size);
   for (let i = 1; i < size; i++) strength[i] = score[i] / norm;
 
-  // 近傍平均を prefix sum で引く
+  // Subtract the neighborhood average using a prefix sum
   const prefix = new Float64Array(size + 1);
   for (let i = 0; i < size; i++) prefix[i + 1] = prefix[i] + strength[i];
 
-  // 近接した境界は 1 本の線 (EdgeSnapRun) にまとめる。両端の扱いは型の説明を参照
+  // Merge nearby boundaries into one line (EdgeSnapRun). See the type's description for how the two ends are handled
   const runs: EdgeSnapRun[] = [];
   for (let i = 1; i < size; i++) {
     const v = strength[i];
@@ -195,7 +195,7 @@ function pickLines(score: Float64Array, size: number, samples: number): EdgeSnap
     }
   }
 
-  // 多すぎる時は強い線から採る
+  // When there are too many, take the strongest lines first
   const limit = Math.max(MIN_LINES, Math.round(size * LINES_PER_PIXEL));
   if (runs.length > limit) {
     runs.sort((a, b) => b.strength - a.strength);
@@ -205,37 +205,37 @@ function pickLines(score: Float64Array, size: number, samples: number): EdgeSnap
   return runs;
 }
 
-/** 2 本の線の間隔 (重なっていれば 0) */
+/** Gap between two lines (0 if they overlap) */
 function runDistance(a: EdgeSnapRun, b: EdgeSnapRun): number {
   return Math.max(b.start - a.end, a.start - b.end, 0);
 }
 
 /**
- * 残す線の最小間隔を、吸着の許容距離の何倍にするか。
+ * The minimum gap between kept lines, as a multiple of the snap tolerance.
  *
- * 1 本の線は前後 tolerance ぶん、つまり幅 2×tolerance を吸い込む。間隔をちょうど
- * 2 倍にすると吸い込む範囲が隙間なく連なり、**枠の辺を線以外の場所へ置けなくなる**。
- * 3 倍にすると線と線の間に tolerance ぶんの自由地帯が残る (辺を置ける位置の 1/3)。
- * これ以上広げると、間隔の詰まった UI (アイコンの列など) で本物の線が落ちすぎる。
+ * One line absorbs tolerance on each side, i.e. a width of 2×tolerance. With a gap of exactly
+ * 2×, the absorbing ranges chain without gaps and **frame edges can no longer be placed anywhere but on a line**.
+ * With 3×, a free zone of tolerance remains between lines (1/3 of the positions where an edge can be placed).
+ * Widening it further drops too many real lines in tightly spaced UIs (rows of icons, etc.).
  */
 const MIN_SPACING_RATIO = 3;
 
 /**
- * 線を吸着先の座標列に変換する。近すぎる線は強い方だけを残す。
+ * Converts lines into a list of snap target coordinates. Of lines too close together, only the stronger is kept.
  *
- * **間引きが要るのは、許容距離が画面 px 基準だから。** 許容距離は表示スケールに
- * 反比例して画像 px では広がるので (Retina のスクショを縮小表示すると 6 画面 px が
- * 25 画像 px 以上になる)、検出時の画像 px 基準の本数上限では「画面上で見て候補が
- * 詰まりすぎている」状態を防げない。だから間引きは検出結果のキャッシュとは分けて、
- * **表示スケールが変わるたびに** やり直す。
+ * **Thinning is needed because the tolerance is in screen px.** The tolerance grows in image px in inverse
+ * proportion to the display scale (zooming out a Retina screenshot turns 6 screen px into
+ * 25 image px or more), so a line count limit in image px at detection time cannot prevent "candidates too crowded
+ * as seen on screen". So thinning is kept separate from the cached detection results and
+ * redone **every time the display scale changes**.
  *
- * **間引くのは線どうしで、1 本の線が持つ両端は分けない。** 両端は 1〜3px しか離れて
- * いないので必ず「詰まりすぎ」と判定されるが、そこは選ばせたい 2 択そのもの。
+ * **Thinning is between lines; the two ends of one line are not separated.** The two ends are only 1–3px apart,
+ * so they would always be judged "too crowded", but they are exactly the two choices we want to offer.
  *
- * 画像の端 (0 と imageSize) は常に入れる。検出された線ではないので間引きにも
- * 参加させない (端の近くにある本物の線を潰さないため)。
+ * The image edges (0 and imageSize) are always included. They are not detected lines, so they do not
+ * take part in thinning either (so as not to crush real lines near the edges).
  *
- * tolerance に 0 を渡すと間引きなしになる (検出結果をそのまま見たいテスト用)。
+ * Passing 0 for tolerance disables thinning (for tests that want to see the detection results as is).
  */
 export function snapPositions(
   runs: EdgeSnapRun[] | undefined,
@@ -246,10 +246,10 @@ export function snapPositions(
   if (runs && runs.length > 0) {
     const minSpacing = tolerance * MIN_SPACING_RATIO;
     const kept: EdgeSnapRun[] = [];
-    // 画像の外を指す線は捨てる。検出時点では出ないが、呼び出し側が別サイズの画像から
-    // 取った線を渡してくると (画像を差し替えた直後の 1 瞬など) 枠が画像外へ飛ぶ
+    // Discard lines pointing outside the image. Detection never produces them, but if the caller passes lines taken from
+    // an image of a different size (e.g. for an instant right after the image is replaced), the frame would jump outside the image
     const inside = runs.filter((run) => run.start >= 0 && run.end <= imageSize);
-    // 強い順に採ることで、間引きで生き残るのが「その周辺で一番はっきりした線」になる
+    // Taking them strongest first means the one that survives thinning is "the clearest line in that area"
     for (const run of [...inside].sort((a, b) => b.strength - a.strength)) {
       if (kept.some((k) => runDistance(k, run) < minSpacing)) continue;
       kept.push(run);
@@ -264,9 +264,9 @@ export function snapPositions(
 }
 
 /**
- * value に最も近い吸着先を返す。許容距離内に無ければ null。
- * 距離が同じなら小さい方の座標を採る (nearest が一意に決まらないと、
- * 同じ位置でドラッグを止めているのに吸着先がちらつく)。
+ * Returns the snap target nearest to value. null if none is within the tolerance.
+ * On a tie the smaller coordinate is taken (if nearest were not uniquely determined,
+ * the snap target would flicker even while the drag is held still at the same position).
  */
 export function snapToLine(
   value: number,

@@ -1,5 +1,5 @@
-// シェルコマンド (Preferences で登録し、ツールバーから画像に対して実行する)。
-// 実行は src-tauri/src/shell_command.rs
+// Shell commands (registered in Preferences and run on the image from the toolbar).
+// Execution is in src-tauri/src/shell_command.rs
 
 export interface ShellCommand {
   id: string;
@@ -18,7 +18,7 @@ export interface ShellRunResult {
   log_path: string;
 }
 
-/** 設定ファイルの値を読む。手で書き換えられうるので、形の合わない要素は捨てる */
+/** Reads the config file value. It may be edited by hand, so malformed elements are dropped */
 export function parseShellCommands(value: unknown): ShellCommand[] {
   if (!Array.isArray(value)) return [];
   const commands: ShellCommand[] = [];
@@ -31,7 +31,7 @@ export function parseShellCommands(value: unknown): ShellCommand[] {
   return commands;
 }
 
-/** ツールバーのメニューに出すもの。コマンドが空のものは押しても何も起きないので出さない */
+/** What is shown in the toolbar menu. Entries with an empty command do nothing when pressed, so they are not shown */
 export function runnableShellCommands(commands: ShellCommand[]): ShellCommand[] {
   return commands.filter((c) => c.command.trim() !== "" && c.shell.trim() !== "");
 }

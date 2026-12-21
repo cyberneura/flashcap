@@ -4,11 +4,11 @@ use std::process::Stdio;
 #[cfg(target_os = "macos")]
 use tauri::Manager;
 
-/// OCR は macOS の Vision Framework (swift スクリプト) に頼っていて、他の OS には無い
+/// OCR relies on macOS's Vision Framework (called through a Swift script), which other OSes do not have
 #[cfg(not(target_os = "macos"))]
 const OCR_UNSUPPORTED: &str = "Text recognition (OCR) is only available on macOS";
 
-/// macOS 通知センターに通知を表示
+/// Shows a notification in the macOS Notification Center
 #[cfg(target_os = "macos")]
 pub(crate) fn notify(title: &str, body: &str) {
     let _ = std::process::Command::new("osascript")
@@ -23,12 +23,12 @@ pub(crate) fn notify(title: &str, body: &str) {
         .output();
 }
 
-/// 通知の仕組みが osascript しか無いので、macOS 以外は何も出さない
-/// (Windows の通知センターへ出すには tauri-plugin-notification とアプリの登録が要る)
+/// osascript is the only notification mechanism, so nothing is shown outside macOS
+/// (showing it in the Windows notification center needs tauri-plugin-notification and app registration)
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn notify(_title: &str, _body: &str) {}
 
-/// テキストをクリップボードにコピー (pbcopy)
+/// Copies text to the clipboard (pbcopy)
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn copy_to_clipboard(text: &str) -> Result<(), String> {
     use std::io::Write;
@@ -50,7 +50,7 @@ fn copy_to_clipboard(text: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// macOS 通知センターに通知を表示する Tauri コマンド
+/// Tauri command that shows a notification in the macOS Notification Center
 #[tauri::command]
 pub fn show_notification(title: String, body: String) {
     notify(&title, &body);
@@ -65,10 +65,10 @@ pub struct OcrRegion {
     pub height: f64,
 }
 
-/// Swift スクリプトのパスを取得（開発時は resources/ 直下、ビルド時はバンドルリソース）
+/// Gets the Swift script path (directly under resources/ in development, the bundled resource in builds)
 #[cfg(target_os = "macos")]
 fn get_ocr_script_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
-    // Tauri のリソースディレクトリから取得
+    // Get it from Tauri's resource directory
     let resource_path = app
         .path()
         .resource_dir()
@@ -80,7 +80,7 @@ fn get_ocr_script_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, Str
         return Ok(resource_path);
     }
 
-    // 開発時フォールバック: src-tauri/resources/ocr.swift
+    // Fallback during development: src-tauri/resources/ocr.swift
     let dev_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("resources")
         .join("ocr.swift");
@@ -95,7 +95,7 @@ fn get_ocr_script_path(app: &tauri::AppHandle) -> Result<std::path::PathBuf, Str
     ))
 }
 
-/// OCR を実行して認識テキストを返す
+/// Runs OCR and returns the recognized text
 #[cfg(target_os = "macos")]
 async fn recognize_text(
     app: &tauri::AppHandle,
@@ -125,7 +125,7 @@ async fn recognize_text(
         .spawn()
         .map_err(|e| format!("Failed to spawn swift: {}", e))?;
 
-    // stdin に base64 データを書き込む
+    // Write the base64 data to stdin
     if let Some(mut stdin) = child.stdin.take() {
         use tokio::io::AsyncWriteExt;
         stdin
@@ -164,7 +164,7 @@ async fn recognize_text(
     Err(OCR_UNSUPPORTED.to_string())
 }
 
-/// OCR を実行して認識した行と箱を返す (`ocr.swift --json`)。常に画像全体
+/// Runs OCR and returns the recognized lines and boxes (`ocr.swift --json`). Always the whole image
 #[cfg(target_os = "macos")]
 async fn recognize_boxes(
     app: &tauri::AppHandle,
@@ -225,9 +225,9 @@ async fn recognize_boxes(
     Err(OCR_UNSUPPORTED.to_string())
 }
 
-/// 表示中の画像から、認識した行ごとのテキストと箱 (画像ピクセル、左上原点) を返す。
-/// 「Redact sensitive text」(フロントの `sensitiveText.ts` でメール / IP / トークン等を検出して
-/// マスクを置く) 用。認識は常に画像全体 (CYBERNEURA-DEV-1210)
+/// Returns the text and box (image pixels, top-left origin) of each recognized line in the image
+/// being shown. Used by "Redact sensitive text" (the frontend's `sensitiveText.ts` detects emails /
+/// IPs / tokens etc. and places masks). Recognition always covers the whole image (CYBERNEURA-DEV-1210)
 #[tauri::command]
 pub async fn ocr_image_boxes(
     app: tauri::AppHandle,
@@ -243,7 +243,7 @@ pub async fn ocr_image_boxes(
     recognize_boxes(&app, &png_data, img.width(), img.height()).await
 }
 
-/// 表示中の画像から OCR でテキスト抽出
+/// Extracts text with OCR from the image being shown
 #[tauri::command]
 pub async fn ocr_image(
     app: tauri::AppHandle,
@@ -260,32 +260,33 @@ pub async fn ocr_image(
     recognize_text(&app, &png_data, region, img.width(), img.height()).await
 }
 
-/// OCR 1 回分の作業ディレクトリを排他的に作り、その中の出力先パスと共に返す
+/// Exclusively creates the working directory for one OCR run and returns it with the output path inside
 ///
-/// **予測可能なパスに撮らせてはいけない。** 以前は /tmp/flashcap-ocr-<pid>.png 固定で、
-/// /tmp は全ユーザー共有だったため、先回りして同名のシンボリックリンクを置かれると
-/// screencapture の出力先がリンク先に化け (任意ファイルの上書き)、逆に読ませたい
-/// ファイルへ向けられればその内容が OCR されてクリップボードに入った。
+/// **Never capture to a predictable path.** It used to be fixed at /tmp/flashcap-ocr-<pid>.png, and
+/// /tmp is shared by all users, so a symlink of the same name planted in advance redirected
+/// screencapture's output to the link target (overwriting an arbitrary file), and conversely, if
+/// pointed at a file someone wanted read, its contents were OCRed and put on the clipboard.
 ///
-/// 他ユーザーからの攻撃を実際に塞いでいるのは ensure_private_flashcap_dir() の方で、
-/// 親が 0700 かつ自分の所有だと確かめられている以上、そこへリンクを仕込む余地は無い
-/// (TMPDIR が無くて /tmp に落ちた場合も、そのディレクトリ自体を締めてから使う)。
+/// What actually blocks attacks from other users is ensure_private_flashcap_dir(): once the parent is
+/// confirmed to be 0700 and owned by us, there is no room to plant a link there
+/// (even when there is no TMPDIR and it falls back to /tmp, that directory itself is locked down first).
 ///
-/// 名前の確保のしかたと後始末 (drop) の詳細は crate::create_private_workdir を参照。
+/// For how the name is reserved and the cleanup (drop), see crate::create_private_workdir.
 #[cfg(target_os = "macos")]
 fn create_ocr_workdir() -> Result<crate::PrivateWorkdir, String> {
     crate::create_private_workdir("ocr", "capture.png")
 }
 
-/// screencapture -i → 一時ファイル → OCR の共通処理
+/// Shared flow of screencapture -i → temp file → OCR
 #[cfg(target_os = "macos")]
 async fn screencapture_and_ocr(app: &tauri::AppHandle) -> Result<String, String> {
-    // work が生きている間だけ一時ディレクトリが存在する。以降どこで抜けても
-    // (キャンセル含む) drop が撮影結果ごと消すので、明示的な後始末は書かない
+    // The temp directory exists only while `work` is alive. Wherever we exit after this
+    // (including cancel), drop deletes it along with the capture, so no explicit cleanup is written
     let work = create_ocr_workdir()?;
-    // 範囲選択から文字認識が終わるまで、メニューバーからの撮影・録画を受け付けない (menu_bar.rs)。
-    // 認識の間も数える: 呼び出し元 (ツールバーの ocrCaptureRegion() / メニューの OCR) は
-    // 終わった後にメインウインドウを戻すので、その間に始まった撮影や範囲選択に写り込む
+    // Captures / recordings from the menu bar are refused from region selection until text
+    // recognition finishes (menu_bar.rs). Recognition counts too: the caller (the toolbar's
+    // ocrCaptureRegion() / the menu's OCR) brings the main window back afterwards, so it would show
+    // up in a capture or region selection started in the meantime
     let _capturing = crate::CaptureInProgress::start();
     // Pinned images are hidden only while selecting (not during the OCR afterwards) (CYBERNEURA-DEV-1483)
     let pins_hidden = crate::pin::PinsHidden::start(app);
@@ -294,8 +295,8 @@ async fn screencapture_and_ocr(app: &tauri::AppHandle) -> Result<String, String>
     let status = tokio::process::Command::new("screencapture")
         .arg("-i")
         .arg(&work.path)
-        // キャンセルでこの Future が捨てられた時、screencapture を生かしたままにすると
-        // 消した後のディレクトリへ書き込もうとし続ける。道連れに終了させる
+        // If this Future is dropped by a cancel and screencapture is left alive, it keeps trying to
+        // write into the deleted directory. Kill it along with the Future
         .kill_on_drop(true)
         .status()
         .await
@@ -308,8 +309,8 @@ async fn screencapture_and_ocr(app: &tauri::AppHandle) -> Result<String, String>
 
     let png_data =
         std::fs::read(&work.path).map_err(|e| format!("Failed to read screenshot: {}", e))?;
-    // 以降はメモリ上のバイト列だけで足りる。OCR (数秒かかる) の間、画面の中身を
-    // ディスクに置いたままにしない
+    // From here on the bytes in memory are enough. Do not leave the screen contents on disk during
+    // the OCR (which takes several seconds)
     drop(work);
 
     let img = image::load_from_memory(&png_data)
@@ -318,19 +319,19 @@ async fn screencapture_and_ocr(app: &tauri::AppHandle) -> Result<String, String>
     recognize_text(app, &png_data, None, img.width(), img.height()).await
 }
 
-/// screencapture が無いので撮影もしない (撮った後の OCR ができないため)
+/// No screencapture, so no capture either (OCR after capturing is not possible)
 #[cfg(not(target_os = "macos"))]
 async fn screencapture_and_ocr(_app: &tauri::AppHandle) -> Result<String, String> {
     Err(OCR_UNSUPPORTED.to_string())
 }
 
-/// screencapture -i で新規キャプチャ → OCR → テキストのみ返す
+/// New capture with screencapture -i → OCR → returns only the text
 #[tauri::command]
 pub async fn ocr_capture_region(app: tauri::AppHandle) -> Result<String, String> {
     screencapture_and_ocr(&app).await
 }
 
-/// ヘッドレスモード: screencapture → OCR → clipboard → 通知 (→ 終了)
+/// Headless mode: screencapture → OCR → clipboard → notification (→ exit)
 pub async fn run_headless_ocr(app: &tauri::AppHandle, exit_after: bool) {
     match screencapture_and_ocr(app).await {
         Ok(text) if !text.is_empty() => {

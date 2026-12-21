@@ -1,8 +1,8 @@
 import type { CropRect } from "./types";
 
 /**
- * トリミング枠の最小サイズ (自然解像度ピクセル)。
- * 縦横比を固定していると片方の軸だけ縮むことはないので、両軸ともこれを下回らせない。
+ * Minimum size of the crop frame (natural-resolution pixels).
+ * With a fixed aspect ratio neither axis can shrink on its own, so neither axis may go below this.
  */
 export const MIN_CROP_SIZE = 8;
 
@@ -11,15 +11,15 @@ export interface Size {
   height: number;
 }
 
-/** 選べる縦横比。値は width / height */
+/** Selectable aspect ratios. The value is width / height */
 export const ASPECT_SQUARE = 1;
 export const ASPECT_WIDESCREEN = 16 / 9;
 
 /**
- * 縦横比を保ったまま、w / h の**大きい方**に合わせた寸法を返す。
+ * Returns dimensions that keep the aspect ratio, fitted to the **larger** of w / h.
  *
- * 小さい方に合わせる (contain) と、対角線から外れた方向へポインタを動かした時に枠が
- * 縮んで追従しなくなる。大きい方に合わせれば、少なくとも片方の軸はポインタに追いつく。
+ * Fitting to the smaller one (contain) makes the frame shrink and stop following when the pointer moves
+ * away from the diagonal. Fitting to the larger one keeps at least one axis up with the pointer.
  */
 function coverAspect(width: number, height: number, aspect: number): Size {
   const w = Math.max(width, 0);
@@ -30,27 +30,27 @@ function coverAspect(width: number, height: number, aspect: number): Size {
 }
 
 /**
- * これ以下の余地は「無い」とみなす。
- * largestAspectRect が返す寸法には丸め誤差が乗る (16:9 の 1600px 幅が
- * 1599.9999999999998 になるなど) ので、厳密な 0 比較では取りこぼす。
+ * Room at or below this is treated as "none".
+ * The dimensions returned by largestAspectRect carry rounding errors (a 1600px width at 16:9
+ * becoming 1599.9999999999998, etc.), so an exact comparison with 0 would miss them.
  */
 const ROOM_EPSILON = 1e-6;
 
-/** 縦横比を保ったまま maxW × maxH に収める (元から収まっていれば何もしない) */
+/** Fits into maxW × maxH while keeping the aspect ratio (does nothing if it already fits) */
 function fitWithin(size: Size, maxW: number, maxH: number): Size {
   if (size.width <= 0 || size.height <= 0) return size;
-  // 負の余地を渡されても寸法を負にしない
+  // Do not make the dimensions negative even if given negative room
   const k = Math.min(1, Math.max(0, maxW) / size.width, Math.max(0, maxH) / size.height);
   return { width: size.width * k, height: size.height * k };
 }
 
 /**
- * 1 軸ぶんの伸ばす向きを決める。
+ * Decides the direction to extend along one axis.
  *
- * 素直にポインタの向きへ倒すと、**掴んだ角が画像の境界に乗っている時にその向きの余地が
- * 0 になり、枠が 0 に潰れる** (比率が NaN になり、mouseup の復元は draw 経路にしか
- * 無いので戻らない)。画像の外へドラッグすればポインタは境界にクランプされて anchor と
- * 一致するので、これは日常的に踏む。余地が無い向きは選ばない。
+ * Simply following the pointer's direction means that **when the grabbed corner sits on the image boundary, the room in that direction
+ * is 0 and the frame collapses to 0** (the ratio becomes NaN, and the restore on mouseup exists only on the draw path,
+ * so it does not come back). Dragging outside the image clamps the pointer to the boundary so it equals the anchor,
+ * so this is hit routinely. A direction with no room is not chosen.
  */
 function chooseDirection(
   anchor: number,
@@ -65,14 +65,14 @@ function chooseDirection(
 }
 
 /**
- * 縦横比を保ったまま最小サイズまで広げ、そのうえで maxW × maxH に収める。
+ * Expands to the minimum size while keeping the aspect ratio, then fits into maxW × maxH.
  *
- * **収める方を後にする。** 画像が最小サイズの枠すら入らないほど小さい場合、
- * 広げる方を優先すると枠が画像からはみ出す。入らないなら入る範囲で妥協する。
+ * **Fitting comes last.** If the image is too small to hold even a minimum-size frame,
+ * prioritizing expansion would make the frame stick out of the image. If it does not fit, compromise within what fits.
  *
- * **余地が完全に無い (maxW / maxH が 0) 場合は 0 を返すしかない。** 呼び出し側で
- * その向きを選ばないようにするのが本筋 (chooseDirection)。ここは最後の砦で、
- * 0 を返した結果を枠として採用しないのは CropOverlay の責任。
+ * **If there is no room at all (maxW / maxH is 0), returning 0 is the only option.** The proper fix is for the caller
+ * not to choose that direction (chooseDirection). This is the last line of defense, and
+ * not adopting a 0 result as the frame is CropOverlay's responsibility.
  */
 function atLeastMin(size: Size, aspect: number, maxW: number, maxH: number): Size {
   const base =
@@ -83,7 +83,7 @@ function atLeastMin(size: Size, aspect: number, maxW: number, maxH: number): Siz
   return fitWithin({ width: base.width * k, height: base.height * k }, maxW, maxH);
 }
 
-/** 画像いっぱいに取れる、その縦横比の最大の枠 (中央寄せ) */
+/** The largest frame of that aspect ratio that fits the whole image (centered) */
 export function largestAspectRect(aspect: number, bounds: Size): CropRect {
   const size = fitWithin(
     coverAspect(bounds.width, bounds.height, aspect),
@@ -99,11 +99,11 @@ export function largestAspectRect(aspect: number, bounds: Size): CropRect {
 }
 
 /**
- * 既にある枠を縦横比へ合わせ直す (中心を保つ)。
+ * Refits an existing frame to an aspect ratio (keeping the center).
  *
- * 縦横比ボタンを押した瞬間に呼ぶ。面積が近い方が違和感が無いので、大きい方ではなく
- * **小さい方**の軸に合わせる — 大きい方に合わせると枠が画像からはみ出して、
- * 収めるために結局縮むうえ、中心もずれる。
+ * Called the moment an aspect ratio button is pressed. A similar area feels more natural, so it fits to the
+ * **smaller** axis rather than the larger — fitting to the larger one would make the frame stick out of the image,
+ * shrink anyway to fit, and shift the center as well.
  */
 export function refitToAspect(rect: CropRect, aspect: number, bounds: Size): CropRect {
   const centerX = rect.x + rect.width / 2;
@@ -128,18 +128,18 @@ export function refitToAspect(rect: CropRect, aspect: number, bounds: Size): Cro
 }
 
 /**
- * 固定した角 (anchor) からポインタへ向けて、縦横比どおりの枠を作る。
+ * Builds a frame with the aspect ratio from a fixed corner (anchor) toward the pointer.
  *
- * 範囲の引き直し (anchor = ドラッグ開始点) と、角ハンドルのリサイズ
- * (anchor = 対角の角) の両方がこれ 1 つで表せる。anchor は動かないので、
- * 画像に収める時も anchor 側は縮まない。
+ * Both redrawing the region (anchor = drag start point) and resizing by a corner handle
+ * (anchor = the opposite corner) are expressed with this one function. The anchor does not move, so
+ * the anchor side does not shrink when fitting into the image either.
  *
- * **ポインタが anchor を越えると枠は反対側へ反転する。** 引き直しではこれが必須
- * (左上へ向かって引ける必要がある)。角ハンドルのリサイズでは自由モードが MIN_SIZE で
- * 止まるのと挙動が違うが、反転しても anchor は角として保たれ、ポインタを戻せば
- * そのまま戻るので、共用をやめてまで揃える価値は無いと判断している。
- * **辺ハンドル (aspectRectFromEdge) は反転させない** — あちらは引き直しと共用しておらず、
- * 反転するとポインタと逆向きに枠が伸びるだけで得るものが無い。
+ * **When the pointer crosses the anchor, the frame flips to the opposite side.** This is required for redrawing
+ * (you must be able to draw toward the top-left). For corner handle resizing this differs from free mode stopping at MIN_SIZE,
+ * but even when flipped the anchor stays a corner and moving the pointer back
+ * restores it, so we judged it not worth giving up the shared code to make them consistent.
+ * **Edge handles (aspectRectFromEdge) do not flip** — they are not shared with redrawing, and
+ * flipping would only make the frame grow opposite to the pointer, gaining nothing.
  */
 export function aspectRectFromCorner(
   anchor: { x: number; y: number },
@@ -147,7 +147,7 @@ export function aspectRectFromCorner(
   aspect: number,
   bounds: Size
 ): CropRect {
-  // anchor から伸ばせる余地。これを超えないよう縦横比のまま縮める
+  // Room to extend from the anchor. Shrink with the aspect ratio so as not to exceed it
   const horizontal = chooseDirection(anchor.x, pointer.x, bounds.width);
   const vertical = chooseDirection(anchor.y, pointer.y, bounds.height);
   const towardRight = horizontal.forward;
@@ -176,17 +176,17 @@ export function aspectRectFromCorner(
 }
 
 /**
- * 辺ハンドルのリサイズ。動かす辺の軸だけがポインタで決まり、もう一方は縦横比から出す。
+ * Edge handle resizing. Only the axis of the moved edge is decided by the pointer; the other comes from the aspect ratio.
  *
- * **導いた側は、余地がある間は枠の中心を保ち、画像の端に当たったら滑らせる。**
- * 右辺を引いた時、高さは幅から決まるが上下どちらへ伸ばすかは決めようがないので、
- * 基本は中心を保って対称に伸ばす。
+ * **The derived side keeps the frame's center while there is room, and slides when it hits the image edge.**
+ * When dragging the right edge the height is derived from the width, but there is no way to decide whether to extend up or down,
+ * so by default it keeps the center and extends symmetrically.
  *
- * ただし**中心を保つことを制約にしてはいけない。** 「中心を保ったまま伸ばせる範囲」
- * (= 中心から近い方の端までの 2 倍) を上限にすると、枠が画像の端に接している時に
- * その上限が現在の高さと一致し、**ハンドルが完全に死ぬ** (どこまで引いても寸法が
- * 元へ丸め戻される)。枠を上端まで move すれば必ず踏むので、特殊な状況ではない。
- * 上限は画像そのものにして、収まらないぶんは位置をずらして吸収する。
+ * However, **keeping the center must not be a constraint.** If "the range that can extend while keeping the center"
+ * (= twice the distance from the center to the nearer edge) were the upper limit, then when the frame touches the image edge
+ * that limit equals the current height and **the handle is completely dead** (however far you drag, the dimensions
+ * are rounded back to the original). Moving the frame to the top edge always triggers this, so it is not an unusual situation.
+ * The upper limit is the image itself, and whatever does not fit is absorbed by shifting the position.
  */
 export function aspectRectFromEdge(
   orig: CropRect,
@@ -202,8 +202,8 @@ export function aspectRectFromEdge(
     const centerY = orig.y + orig.height / 2;
     const availableW = handle === "e" ? bounds.width - fixedX : fixedX;
 
-    // 固定辺より向こう側は 0 に倒す。abs で取ると、行き過ぎた瞬間から枠が
-    // **ポインタと逆向きに伸び始める** (自由モードは MIN_SIZE で止まるので挙動も食い違う)
+    // Anything beyond the fixed edge is clamped to 0. Taking abs would make the frame **start growing opposite to the pointer**
+    // the moment it overshoots (free mode stops at MIN_SIZE, so the behavior would also diverge)
     const wantedW = Math.max(0, handle === "e" ? pointer.x - fixedX : fixedX - pointer.x);
     const size = atLeastMin(
       fitWithin({ width: wantedW, height: wantedW / aspect }, availableW, bounds.height),
@@ -239,6 +239,6 @@ export function aspectRectFromEdge(
 }
 
 function clamp(v: number, lo: number, hi: number): number {
-  // 画像より枠が大きい退化ケースで lo > hi になりうる。その時は lo (= 0 側) を採る
+  // In the degenerate case where the frame is larger than the image, lo > hi is possible. Then take lo (= the 0 side)
   return Math.min(Math.max(v, lo), Math.max(lo, hi));
 }

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { parseShellCommands, runnableShellCommands, shellCommandLabel } from "../src/lib/shellCommands.ts";
 
 {
-  // 設定ファイルの値をそのまま読む
+  // Reads the config file's values as they are
   const parsed = parseShellCommands([
     { id: "a", name: "Upload", shell: "/bin/zsh", command: "aws s3 cp \"${IMAGE_PATH}\" s3://b/" },
   ]);
@@ -12,7 +12,7 @@ import { parseShellCommands, runnableShellCommands, shellCommandLabel } from "..
 }
 
 {
-  // 手で壊された要素は捨て、name が無いものは空文字で補う
+  // Elements broken by hand are dropped, and a missing name is filled with an empty string
   const parsed = parseShellCommands([
     null,
     "echo",
@@ -24,13 +24,13 @@ import { parseShellCommands, runnableShellCommands, shellCommandLabel } from "..
 }
 
 {
-  // 配列でなければ空
+  // Empty if not an array
   assert.deepEqual(parseShellCommands(undefined), []);
   assert.deepEqual(parseShellCommands({ id: "a" }), []);
 }
 
 {
-  // コマンドやシェルが空のものはメニューに出さない
+  // Entries with an empty command or shell are not shown in the menu
   const commands = [
     { id: "1", name: "a", shell: "/bin/sh", command: "  " },
     { id: "2", name: "b", shell: "", command: "true" },

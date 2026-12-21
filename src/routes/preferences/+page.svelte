@@ -20,15 +20,15 @@
   type SaveMode = "tmp" | "macos_default" | "custom";
 
   let saveMode = $state<SaveMode>("tmp");
-  // 既定の保存先は $TMPDIR 配下でユーザーごとに異なるため、
-  // ここに書かずバックエンドが解決したパスを表示する
+  // The default save location is under $TMPDIR and differs per user, so
+  // it is not written here; the path resolved by the backend is shown
   let defaultSavePath = $state("");
-  // ホームフォルダの下なら `~/...` の形 (設定ファイルに書く形のまま表示する)
+  // Under the home folder it has the `~/...` form (shown as it is written in the config file)
   let customPath = $state("");
   let timerDelay = $state(5);
   let excludeShadow = $state(true);
   let showInMenuBar = $state(false);
-  // 共有に回す画像 (コピー / ドラッグ / 自動コピー) だけ Retina の 2 倍を等倍に縮める (CYBERNEURA-DEV-1211)
+  // Only images handed off for sharing (copy / drag / auto-copy) are scaled down from Retina 2x to 1x (CYBERNEURA-DEV-1211)
   let shareScaleDown = $state(false);
   // CYBERNEURA-DEV-1403: keep a project (base image + annotations) to reopen saved images editable
   let editableReopen = $state(false);
@@ -36,7 +36,7 @@
   let blurRadius = $state(5);
   let mosaicBlockSize = $state(7);
   let shellCommands = $state<ShellCommand[]>([]);
-  // 設定ファイルを読めるまでは書かない (読めない時に書くと既存の設定を上書きしてしまう)
+  // Do not write until the config file has been read (writing when it cannot be read would overwrite the existing settings)
   let loaded = $state(false);
 
   onMount(() => {
@@ -129,7 +129,7 @@
   async function onTimerDelayChange(value: number) {
     timerDelay = value;
     if (!(await saveSetting("timer_delay", value))) return;
-    // メニューバーのメニューの「with Timer (5s)」の秒数を追従させる
+    // Make the seconds of "with Timer (5s)" in the menu bar menu follow
     await syncMenuBar();
   }
 
@@ -155,19 +155,19 @@
     if (!loaded) return;
     showInMenuBar = value;
     if (!(await saveSetting("show_in_menu_bar", value))) {
-      // チェックの見た目と、閉じた時に終了するか隠れるかの実際の挙動を食い違わせない
+      // Do not let the checkbox's look disagree with the actual behavior of quitting or hiding on close
       showInMenuBar = !value;
       return;
     }
     if (!(await syncMenuBar()) && value) {
-      // アイコンを置けなかった。保存値だけ ON のまま残すと、次の起動でも置けずに
-      // 「常駐するはずなのに閉じると終了する」になるので、OFF に戻す
+      // The icon could not be placed. Leaving only the saved value ON would fail to place it on the next launch too,
+      // ending up as "it should stay resident but quits when closed", so set it back to OFF
       showInMenuBar = false;
       await saveSetting("show_in_menu_bar", false);
     }
   }
 
-  // シェルコマンドは入力のたびに (まとめて) 書く
+  // Shell commands are written on every input (batched)
   function saveShellCommands() {
     if (!loaded) return;
     setConfigDebounced(SHELL_COMMANDS_KEY, $state.snapshot(shellCommands), 400);
@@ -201,7 +201,7 @@
   const OTHER_SHELL = "__other__";
 
   function onShellPresetChange(command: ShellCommand, value: string) {
-    // 「Other」を選んだら空にして、下の入力欄にパスを書かせる
+    // When "Other" is chosen, clear it and let the user write the path in the field below
     command.shell = value === OTHER_SHELL ? "" : value;
     saveShellCommands();
   }
@@ -212,8 +212,8 @@
     );
   }
 
-  // Rust は設定ファイルの値を読んでアイコンを置く / 外す (src-tauri/src/menu_bar.rs)。
-  // 置けなかった (失敗した) 時は false を返す
+  // Rust reads the value from the config file and places / removes the icon (src-tauri/src/menu_bar.rs).
+  // Returns false when it could not place it (failed)
   async function syncMenuBar(): Promise<boolean> {
     try {
       await invoke("sync_menu_bar");
@@ -224,8 +224,8 @@
     }
   }
 
-  // Windows にはアプリメニューが無いので、ライセンス一覧の入口をここにも置く
-  // (macOS はアプリメニューの About の直下にもある)
+  // Windows has no app menu, so the entry point to the license list is placed here too
+  // (on macOS it is also directly below About in the app menu)
   async function openThirdPartyLicenses() {
     try {
       await invoke("open_third_party_licenses");
@@ -234,8 +234,8 @@
     }
   }
 
-  // 更新の手動チェック。結果はネイティブのダイアログで出る (src-tauri/src/update_check.rs)。
-  // Windows はアプリメニューが無いので、ここが唯一の入口
+  // Manual update check. The result is shown in a native dialog (src-tauri/src/update_check.rs).
+  // Windows has no app menu, so this is the only entry point
   async function checkForUpdates() {
     try {
       await invoke("check_for_updates");
@@ -247,7 +247,7 @@
   async function onModeChange(mode: SaveMode) {
     saveMode = mode;
     if (mode === "custom" && !customPath) {
-      // フォルダ未選択なら選択ダイアログを開く
+      // If no folder is selected, open the selection dialog
       await selectFolder();
       return;
     }
@@ -415,7 +415,7 @@
         {/each}
       </select>
     </div>
-    <!-- Windows はモニター全体を撮るので、ウインドウの影という概念が無い -->
+    <!-- Windows captures the whole monitor, so there is no concept of a window shadow -->
     {#if !isWindows}
     <label class="flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer hover:bg-[#2d2d2d] transition-colors">
       <input
@@ -459,7 +459,7 @@
     </label>
   </section>
 
-  <!-- シェル実行は macOS のみ (src-tauri/src/shell_command.rs) -->
+  <!-- Running shell commands is macOS only (src-tauri/src/shell_command.rs) -->
   {#if !isWindows}
   <section class="mt-8">
     <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-2">
@@ -587,7 +587,7 @@
     <h3 class="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">
       About
     </h3>
-    <!-- バージョンとビルド日時の 2 行 (CYBERNEURA-DEV-1463)。Windows にはアプリメニューの About が無いので、ここが About になる -->
+    <!-- Two lines, version and build time (CYBERNEURA-DEV-1463). Windows has no About in an app menu, so this serves as About -->
     <div class="px-3 py-2.5">
       <div class="text-sm font-medium">Flashcap</div>
       <AboutLines class="text-xs text-gray-400 mt-0.5 leading-relaxed select-text" />

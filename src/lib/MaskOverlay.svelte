@@ -10,24 +10,24 @@
     toolActive: boolean;
     interactive: boolean;
     scale: number;
-    /** 土台画像が別物に差し替わるたびに増える。モザイクの再サンプリング契機 */
+    /** Increments every time the base image is replaced with a different one. Triggers resampling of the mosaic */
     imageRevision: number;
     onMasksChange: (masks: MaskRect[]) => void;
     onBeforeMutate?: () => void;
-    /** 選択中の注釈の id。+page.svelte が bind して、ツールバーに選択中の注釈の設定を出す */
+    /** id of the selected annotation. +page.svelte binds it and shows the selected annotation's settings in the toolbar */
     selectedId?: string | null;
   }
 
   let { onDraftingChange, masks, settings, toolActive, interactive, scale, imageRevision, onMasksChange, onBeforeMutate, selectedId = $bindable(null) }: Props = $props();
 
   let dragging = $state<"draw" | "move" | "resize" | "duplicate" | null>(null);
-  /** Option / Alt+ドラッグで複製する元 (動き始めるまでは複製しない) */
+  /** The source to duplicate on Option / Alt+drag (not duplicated until it starts moving) */
   let duplicateSource: MaskRect | null = null;
   let drawingRect = $state<MaskRect | null>(null);
   let dragStart = $state<{ x: number; y: number } | null>(null);
   let hoverCursor = $state<string>("default");
 
-  // move/resize 用の初期状態
+  // Initial state for move/resize
   let dragOrigRect = $state<{ x: number; y: number; width: number; height: number } | null>(null);
   let resizeHandle = $state<string | null>(null); // "nw","n","ne","e","se","s","sw","w"
 
@@ -42,8 +42,8 @@
     const pt = getSvgCoords(e);
     if (!pt) return;
 
-    // Option / Alt を押しながら注釈を押した: 動かし始めたら複製して、複製の方を動かす
-    // (CYBERNEURA-DEV-1321)。押しただけで離したら複製せずに選ぶだけ
+    // Pressed an annotation while holding Option / Alt: once it starts moving, duplicate it and move the duplicate
+    // (CYBERNEURA-DEV-1321). If just pressed and released, only select it without duplicating
     if (e.altKey) {
       const source = [...masks].reverse().find((m) =>
         pt.x >= m.x && pt.x <= m.x + m.width && pt.y >= m.y && pt.y <= m.y + m.height
@@ -56,7 +56,7 @@
       }
     }
 
-    // 選択中マスクのハンドル or 本体をドラッグ
+    // Drag a handle or the body of the selected mask
     if (selectedId) {
       const sel = masks.find((m) => m.id === selectedId);
       if (sel) {
@@ -79,7 +79,7 @@
       }
     }
 
-    // 既存マスクをクリックして選択
+    // Click an existing mask to select it
     const hit = [...masks].reverse().find((m) =>
       pt.x >= m.x && pt.x <= m.x + m.width && pt.y >= m.y && pt.y <= m.y + m.height
     );
@@ -93,7 +93,7 @@
       return;
     }
 
-    // 新しいマスクを描画開始
+    // Start drawing a new mask
     onBeforeMutate?.();
     dragStart = pt;
     drawingRect = {
@@ -112,7 +112,7 @@
   function updateHoverCursor(pt: { x: number; y: number }) {
     if (dragging) return;
 
-    // 選択中マスクのリサイズハンドル上 → resize cursor
+    // Over a resize handle of the selected mask → resize cursor
     if (selectedId) {
       const sel = masks.find((m) => m.id === selectedId);
       if (sel) {
@@ -121,8 +121,8 @@
           hoverCursor = handleCursorForHandle(handle);
           return;
         }
-        // 選択中マスク本体上 → move
-        // 選択枠の辺上 → move
+        // Over the body of the selected mask → move
+        // Over an edge of the selection frame → move
         const edgeThreshold = HANDLE_SIZE / scale;
         const inX = pt.x >= sel.x - edgeThreshold && pt.x <= sel.x + sel.width + edgeThreshold;
         const inY = pt.y >= sel.y - edgeThreshold && pt.y <= sel.y + sel.height + edgeThreshold;
@@ -134,7 +134,7 @@
           hoverCursor = "move";
           return;
         }
-        // マスク内部 → move
+        // Inside the mask → move
         if (pt.x >= sel.x && pt.x <= sel.x + sel.width && pt.y >= sel.y && pt.y <= sel.y + sel.height) {
           hoverCursor = "move";
           return;
@@ -142,7 +142,7 @@
       }
     }
 
-    // 既存マスク上 → pointer（選択可能）
+    // Over an existing mask → pointer (selectable)
     const hit = [...masks].reverse().find((m) =>
       pt.x >= m.x && pt.x <= m.x + m.width && pt.y >= m.y && pt.y <= m.y + m.height
     );
@@ -202,7 +202,7 @@
   }
 
   function handleMouseUp() {
-    // Option / Alt を押して離しただけ: 複製せずに選ぶ
+    // Pressed with Option / Alt and released without dragging: select without duplicating
     if (dragging === "duplicate" && duplicateSource) selectedId = duplicateSource.id;
     duplicateSource = null;
     if (dragging === "draw" && drawingRect && drawingRect.width > 3 && drawingRect.height > 3) {
@@ -226,7 +226,7 @@
     }
   }
 
-  // リサイズハンドルのヒットテスト (8方向)
+  // Hit test for the resize handles (8 directions)
   const HANDLE_SIZE = 6;
   function hitTestHandle(mask: MaskRect, px: number, py: number): string | null {
     const { x, y, width: w, height: h } = mask;
@@ -242,7 +242,7 @@
     return null;
   }
 
-  // ハンドル方向に応じたリサイズ計算 (最小サイズ保証)
+  // Resize calculation depending on the handle direction (guarantees a minimum size)
   function computeResize(
     orig: { x: number; y: number; width: number; height: number },
     handle: string,
@@ -287,11 +287,11 @@
   });
 
   /**
-   * 画像の指定領域をピクセル化した data URL を返す。
-   * 座標は既に自然解像度ベースなので変換不要。
+   * Returns a data URL of the given region of the image, pixelated.
+   * Coordinates are already based on the natural resolution, so no conversion is needed.
    */
   function pixelateRegion(mask: MaskRect): string | null {
-    // SVG内の<image>要素から元画像を取得
+    // Get the original image from the <image> element in the SVG
     const svgEl = document.querySelector(".mask-overlay");
     const imgInParent = svgEl?.parentElement?.querySelector("img") as HTMLImageElement | null;
     if (!imgInParent) return null;
@@ -308,7 +308,7 @@
     const sCtx = src.getContext("2d")!;
     sCtx.drawImage(imgInParent, sx, sy, sw, sh, 0, 0, sw, sh);
 
-    // 縮小（ブロックサイズ分の1に）
+    // Shrink (to 1/block size)
     const blockSize = settings.mosaicBlockSize;
     const tw = Math.max(1, Math.ceil(sw / blockSize));
     const th = Math.max(1, Math.ceil(sh / blockSize));
@@ -318,7 +318,7 @@
     const tCtx = tiny.getContext("2d")!;
     tCtx.drawImage(src, 0, 0, tw, th);
 
-    // 拡大（nearest-neighbor）
+    // Enlarge (nearest-neighbor)
     const out = document.createElement("canvas");
     out.width = sw;
     out.height = sh;
@@ -329,9 +329,9 @@
     return out.toDataURL();
   }
 
-  // モザイクは <img> の現在の中身からサンプリングするため、マスクの座標だけでなく
-  // 画像そのものの差し替え (トリミング等) でも計算し直す必要がある。
-  // テンプレート内で直接呼ぶと画像の差し替えが依存に入らず、古い絵のまま固まる
+  // The mosaic samples the current content of the <img>, so it must be recomputed not only when the mask coordinates change
+  // but also when the image itself is replaced (crop, etc.).
+  // Calling it directly in the template would not track image replacement as a dependency, leaving it frozen on the old picture
   let mosaicUrls = $derived.by(() => {
     imageRevision;
     const urls = new Map<string, string>();
@@ -410,7 +410,7 @@
         x={mask.x} y={mask.y} width={mask.width} height={mask.height}
         fill="none" stroke="#0066cc" stroke-width={2 / scale} stroke-dasharray="{4 / scale} {2 / scale}"
       />
-      <!-- 8方向リサイズハンドル -->
+      <!-- 8-direction resize handles -->
       {@const visualHandleSize = HANDLE_SIZE / scale}
       {#each [
         ["nw", mask.x, mask.y],

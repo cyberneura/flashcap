@@ -1,17 +1,17 @@
-// サムネイルブラウザ (左サイドバー) の表示用の純関数。Rust の thumbnails.rs が返す一覧を整形する
+// Pure display functions for the thumbnail browser (left sidebar). Formats the list returned by thumbnails.rs in Rust
 
-/** Rust の `thumbnails::SavedImage` */
+/** Rust's `thumbnails::SavedImage` */
 export interface SavedImage {
   path: string;
   name: string;
-  /** 作成日時 (UNIX ミリ秒) */
+  /** Creation time (UNIX milliseconds) */
   created_ms: number;
-  /** 更新日時 (UNIX ミリ秒) */
+  /** Modification time (UNIX milliseconds) */
   modified_ms: number;
   size: number;
 }
 
-/** サイドバーの表示 / 非表示を持つ設定ファイルのキー (Rust の THUMBNAIL_SIDEBAR_KEY と同じ) */
+/** Config file key that holds whether the sidebar is shown (same as THUMBNAIL_SIDEBAR_KEY in Rust) */
 export const THUMBNAIL_SIDEBAR_KEY = "thumbnail_sidebar";
 
 const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
@@ -25,9 +25,9 @@ const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
 
 const relativeFormat = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 
-/** "just now" / "5 minutes ago" / "yesterday" のような相対時刻 */
+/** Relative time such as "just now" / "5 minutes ago" / "yesterday" */
 export function formatRelativeTime(timeMs: number, nowMs: number): string {
-  // 時計のずれで少し未来の時刻になっても "in 1 minute" とは出さない
+  // Do not show "in 1 minute" even if clock skew makes the time slightly in the future
   const elapsed = Math.max(0, nowMs - timeMs);
   for (const [unit, ms] of RELATIVE_UNITS) {
     if (elapsed >= ms) return relativeFormat.format(-Math.floor(elapsed / ms), unit);
@@ -35,7 +35,7 @@ export function formatRelativeTime(timeMs: number, nowMs: number): string {
   return "just now";
 }
 
-/** "820 B" / "12.3 KB" / "4.5 MB" (1024 単位。Finder の表示ではなく見積もりとして十分な精度) */
+/** "820 B" / "12.3 KB" / "4.5 MB" (1024-based. Not Finder's display, but precise enough as an estimate) */
 export function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KB", "MB", "GB"];
@@ -49,8 +49,8 @@ export function formatFileSize(bytes: number): string {
 }
 
 /**
- * 作ったサムネイルを取り置くキー。注釈を書き戻すとパスはそのままで中身が変わるので、
- * 更新日時と容量も含めて、変わったものは作り直させる
+ * Key for caching generated thumbnails. Writing back annotations changes the content while the path stays the same, so
+ * the modification time and size are included too, so that changed ones are regenerated
  */
 export function thumbnailCacheKey(image: SavedImage): string {
   return `${image.path}\u0000${image.modified_ms}\u0000${image.size}`;
@@ -99,7 +99,7 @@ export function trashTargets(picked: string[], target: string): string[] {
   return picked.includes(target) ? picked : [target];
 }
 
-/** Rust の `thumbnails::TrashOutcome` (trash_saved_images) */
+/** Rust's `thumbnails::TrashOutcome` (trash_saved_images) */
 export interface TrashOutcome {
   /** Paths now in the Trash, as given */
   trashed: string[];

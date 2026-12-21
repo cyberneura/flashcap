@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { CLICK_SLOP, dragRect, isDrag, toImageRect } from "../src/lib/regionSelect.ts";
 
-// ドラッグの矩形
+// The drag rectangle
 
 {
-  // 右下へ引いても左上へ引いても同じ矩形になる
+  // Dragging toward the bottom-right or the top-left gives the same rectangle
   assert.deepEqual(dragRect(10, 20, 110, 70, 1000, 800), { x: 10, y: 20, width: 100, height: 50 });
   assert.deepEqual(dragRect(110, 70, 10, 20, 1000, 800), { x: 10, y: 20, width: 100, height: 50 });
 }
 
 {
-  // 画面の外へ出たポインタは端に寄せる
+  // A pointer that left the screen is clamped to the edge
   assert.deepEqual(dragRect(900, 700, 1200, -50, 1000, 800), { x: 900, y: 0, width: 100, height: 700 });
 }
 
-// クリックとドラッグの区別
+// Telling a click from a drag
 
 {
   assert.equal(isDrag(10, 10, 10, 10), false);
@@ -23,10 +23,10 @@ import { CLICK_SLOP, dragRect, isDrag, toImageRect } from "../src/lib/regionSele
   assert.equal(isDrag(10, 10, 10, 10 - CLICK_SLOP), true);
 }
 
-// 画像ピクセルへの変換
+// Conversion to image pixels
 
 {
-  // 等倍 (100% 表示) ならそのまま
+  // At 1x (100% display), unchanged
   assert.deepEqual(toImageRect({ x: 10, y: 20, width: 30, height: 40 }, 1920, 1080, 1920, 1080), {
     x: 10,
     y: 20,
@@ -36,7 +36,7 @@ import { CLICK_SLOP, dragRect, isDrag, toImageRect } from "../src/lib/regionSele
 }
 
 {
-  // 150% のモニター: 1280x720 の CSS px に 1920x1080 の画像を映している
+  // A 150% monitor: a 1920x1080 image shown in 1280x720 CSS px
   assert.deepEqual(toImageRect({ x: 10, y: 20, width: 30, height: 40 }, 1280, 720, 1920, 1080), {
     x: 15,
     y: 30,
@@ -46,7 +46,7 @@ import { CLICK_SLOP, dragRect, isDrag, toImageRect } from "../src/lib/regionSele
 }
 
 {
-  // 端数は外側へ丸める (選んだ範囲を欠かさない)
+  // Fractions are rounded outward (so the selected area is never cut short)
   assert.deepEqual(toImageRect({ x: 1, y: 1, width: 1, height: 1 }, 1280, 720, 1920, 1080), {
     x: 1,
     y: 1,
@@ -56,7 +56,7 @@ import { CLICK_SLOP, dragRect, isDrag, toImageRect } from "../src/lib/regionSele
 }
 
 {
-  // 画面いっぱいなら画像いっぱい。はみ出しは削る
+  // The full screen is the full image. Overflow is trimmed
   assert.deepEqual(toImageRect({ x: 0, y: 0, width: 1280, height: 720 }, 1280, 720, 1920, 1080), {
     x: 0,
     y: 0,
@@ -72,7 +72,7 @@ import { CLICK_SLOP, dragRect, isDrag, toImageRect } from "../src/lib/regionSele
 }
 
 {
-  // 表示の寸法が取れていない (0) 時は空を返す。0 で割って NaN を送らない
+  // When the display size is not available (0), return empty. Do not divide by 0 and send NaN
   assert.deepEqual(toImageRect({ x: 1, y: 1, width: 1, height: 1 }, 0, 0, 1920, 1080), {
     x: 0,
     y: 0,

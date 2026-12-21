@@ -1,7 +1,7 @@
 <script lang="ts">
-  // 左サイドバーのサムネイルブラウザ (CYBERNEURA-DEV-995)。
-  // 保存先フォルダの画像を新しい順に並べる。一覧とサムネイルは Rust (thumbnails.rs) が作る。
-  // クリックで開く / ドラッグで他のアプリへ渡すのは親 (+page.svelte) の仕事で、ここは知らせるだけ
+  // Thumbnail browser in the left sidebar (CYBERNEURA-DEV-995).
+  // Lists the images in the save folder, newest first. The list and thumbnails are made by Rust (thumbnails.rs).
+  // Opening on click / handing off to other apps by drag is the parent's (+page.svelte) job; this only notifies
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import {
@@ -22,9 +22,9 @@
     onDragOut,
     onTrash,
   }: {
-    /** メイン画面に出ている画像のパス (強調表示する) */
+    /** Path of the image shown in the main view (highlighted) */
     currentPath: string | null;
-    /** 変わるたびに一覧を読み直す (撮影・貼り付け・保存先の変更など) */
+    /** Reloads the list every time it changes (capture, paste, change of save folder, etc.) */
     refreshToken: unknown;
     onSelect: (path: string) => void;
     onDragOut: (path: string) => void;
@@ -35,14 +35,14 @@
   let images = $state<SavedImage[]>([]);
   let loadError = $state<string | null>(null);
   let loaded = $state(false);
-  // サムネイルの取り置き。キーは thumbnailCacheKey (書き戻されたものは作り直す)。
-  // null = 作れなかった (読めない・壊れた画像)。何度も作り直しに行かない
+  // Thumbnail cache. The key is thumbnailCacheKey (written-back images are regenerated).
+  // null = could not be generated (unreadable or broken image). Do not keep retrying
   let thumbs = $state<Record<string, string | null>>({});
   let now = $state(Date.now());
 
   let listEl = $state<HTMLDivElement | null>(null);
 
-  // 一覧の読み込みが重なった時に、古い結果で新しい結果を上書きしないための通し番号
+  // Sequence number so that when list loads overlap, an old result does not overwrite a newer one
   let listSeq = 0;
 
   async function reload() {
@@ -59,7 +59,7 @@
         anchor: picked.anchor && listed.has(picked.anchor) ? picked.anchor : null,
       };
       now = Date.now();
-      // 一覧から消えたもの・中身が変わったものの取り置きを捨てる
+      // Drop cache entries for images removed from the list or whose content changed
       const keep = new Set(result.map(thumbnailCacheKey));
       const next: Record<string, string | null> = {};
       for (const [key, value] of Object.entries(thumbs)) {
@@ -74,30 +74,30 @@
     }
   }
 
-  // refreshToken が変わるたびに読み直す (初回の表示もここ)
+  // Reload every time refreshToken changes (the initial display happens here too)
   $effect(() => {
     void refreshToken;
     reload();
   });
 
   onMount(() => {
-    // 他のアプリから戻った時 (Finder で消した・別の手段で撮った等) に追従する
+    // Keep up when returning from another app (deleted in Finder, captured by other means, etc.)
     const onFocus = () => reload();
     window.addEventListener("focus", onFocus);
-    // 相対時刻 ("5 minutes ago") を進める
+    // Advance relative times ("5 minutes ago")
     const timer = setInterval(() => (now = Date.now()), 60 * 1000);
     return () => {
       window.removeEventListener("focus", onFocus);
       clearInterval(timer);
-      // 閉じた後まで残りのサムネイルを作り続けない (作りかけの分は捨てられるだけ)
+      // Do not keep generating the remaining thumbnails after closing (ones in progress are simply discarded)
       destroyed = true;
       queue.length = 0;
     };
   });
 
-  // --- サムネイルは見えたものから順に作る ---
-  // 保存先には何百枚もありうるうえ、1 枚ごとに原寸の画像をデコードするので、
-  // 一度に全部頼まず、画面に入ったものだけを少数ずつ頼む
+  // --- Thumbnails are generated in order as they become visible ---
+  // The save folder may hold hundreds of images, and each one decodes the full-size image,
+  // so do not request them all at once; request only the ones that come on screen, a few at a time
   const MAX_CONCURRENT = 2;
   let inFlight = 0;
   let destroyed = false;
@@ -112,7 +112,7 @@
     pump();
   }
 
-  /** まだ頼んでいない (キューで待っている) ものを取り下げる。作りかけのものは止めない */
+  /** Withdraws the ones not yet requested (waiting in the queue). Ones in progress are not stopped */
   function cancelThumbnail(image: SavedImage) {
     const key = thumbnailCacheKey(image);
     const index = queue.findIndex((queued) => thumbnailCacheKey(queued) === key);
@@ -137,16 +137,16 @@
     }
   }
 
-  /** 要素がサイドバーのスクロール範囲に入ったらサムネイルを頼む */
+  /** Requests the thumbnail when the element enters the sidebar's scroll area */
   function lazyThumbnail(node: HTMLElement, image: SavedImage) {
     let current = image;
     const observer = new IntersectionObserver(
       (entries) => {
-        // 素早くスクロールして通り過ぎただけのものは作らない (何百枚もデコードしない)
+        // Do not generate ones that were merely scrolled past quickly (do not decode hundreds of images)
         if (entries[entries.length - 1].isIntersecting) requestThumbnail(current);
         else cancelThumbnail(current);
       },
-      // 少し先まで読んでおき、スクロールした時に空の枠が見えにくいようにする
+      // Load a little ahead so empty frames are less visible when scrolling
       { root: listEl, rootMargin: "200px 0px" }
     );
     observer.observe(node);
@@ -154,7 +154,7 @@
       update(next: SavedImage) {
         cancelThumbnail(current);
         current = next;
-        // 同じ要素のまま中身が書き換わった (書き戻された) 時は、見えていれば作り直す
+        // When the content changed (was written back) while the element stayed the same, regenerate it if visible
         observer.unobserve(node);
         observer.observe(node);
       },
@@ -164,9 +164,9 @@
     };
   }
 
-  // --- クリックとドラッグの切り分け ---
-  // 押した位置から DRAG_SLOP 以上動いたらドラッグ (OS のファイルドラッグを始める)、
-  // 動かずに離したらクリック (メイン画面に開く)
+  // --- Telling clicks from drags ---
+  // Moving DRAG_SLOP or more from the press position is a drag (starts the OS file drag),
+  // releasing without moving is a click (opens it in the main view)
   const DRAG_SLOP = 4;
   let press: { path: string; x: number; y: number } | null = null;
   let dragged = false;
@@ -191,7 +191,7 @@
   }
 
   function handleClick(e: MouseEvent, path: string) {
-    // ドラッグを始めた押下の click は無視する (ドラッグ先によっては click が届く)
+    // Ignore the click of the press that started a drag (depending on the drop target, a click may arrive)
     if (dragged) {
       dragged = false;
       return;

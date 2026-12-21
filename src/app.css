@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
-/* ページの外側 (macOS のスクロールの跳ね返りで見える部分) を白くしない。
-   color-scheme はスクロールバーやフォーム部品をダークにする。
-   範囲選択のオーバーレイ (region-select) は自前で transparent に上書きしている */
+/* Do not let the outside of the page (the part visible when macOS scrolling bounces) be white.
+   color-scheme makes the scrollbars and form controls dark.
+   The area-selection overlay (region-select) overrides this with transparent on its own */
 html,
 body {
   background-color: #1a1a1a;

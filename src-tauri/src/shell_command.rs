@@ -1,18 +1,18 @@
-//! 画像に対してユーザー定義のシェルコマンドを実行する (macOS のみ)
+//! Runs user-defined shell commands on an image (macOS only)
 //!
-//! コマンドは設定ファイルの `shell_commands` (`[{id, name, shell, command}]`) に
-//! Preferences から登録する。フロントは id と画像のパスだけを渡し、実行する中身は
-//! ここで設定ファイルから引き直す。
+//! Commands are registered from Preferences in `shell_commands` (`[{id, name, shell, command}]`)
+//! in the config file. The frontend only passes the id and the image path; what to run is looked
+//! up again from the config file here.
 //!
-//! **画像のパスは文字列置換せず、環境変数 `IMAGE_PATH` で渡す。** コマンド中の
-//! `${IMAGE_PATH}` はシェル自身が展開する。置換で埋め込むと、Finder から開いた
-//! `a;rm -rf ~.png` のようなファイル名がそのままコマンドとして実行される。
+//! **The image path is not substituted into the string; it is passed in the `IMAGE_PATH`
+//! environment variable.** The shell itself expands `${IMAGE_PATH}` in the command. Embedding it
+//! by substitution would run a file name like `a;rm -rf ~.png` opened from Finder as a command.
 //!
-//! シェルはログインシェル (`-l -c`) で起動する。GUI アプリから起動したプロセスの
-//! PATH は /usr/bin:/bin:/usr/sbin:/sbin だけで、Homebrew のコマンドが見つからないため
-//! (~/.zprofile などの PATH 設定をここで読ませる)。
+//! The shell is started as a login shell (`-l -c`). Processes launched from a GUI app have only
+//! /usr/bin:/bin:/usr/sbin:/sbin in PATH, so Homebrew commands are not found
+//! (this makes it read the PATH settings in ~/.zprofile etc.).
 //!
-//! 出力 (stdout + stderr) は `$TMPDIR/flashcap/shell-logs/` に 1 実行 1 ファイルで残す。
+//! The output (stdout + stderr) is kept in `$TMPDIR/flashcap/shell-logs/`, one file per run.
 
 #[cfg(unix)]
 use std::path::Path;
@@ -34,7 +34,7 @@ pub(crate) struct ShellCommandConfig {
 #[cfg_attr(not(unix), allow(dead_code))]
 pub(crate) struct ShellRunResult {
     pub success: bool,
-    /// シグナルで終了した・起動できなかった時は None
+    /// None when terminated by a signal or when it could not be started
     pub exit_code: Option<i32>,
     pub log_path: String,
 }
@@ -47,8 +47,8 @@ fn find_command(id: &str) -> Result<ShellCommandConfig, String> {
         Some(serde_json::Value::Array(list)) => list,
         _ => vec![],
     };
-    // 形の合わない要素は飛ばす (フロントの parseShellCommands と同じ扱い)。
-    // 1 件の書き損じで、メニューに出ている他のコマンドまで実行できなくしない
+    // Skip malformed entries (same handling as the frontend's parseShellCommands).
+    // One mistyped entry must not make the other commands in the menu unrunnable
     list.into_iter()
         .filter_map(|item| serde_json::from_value::<ShellCommandConfig>(item).ok())
         .find(|c| c.id == id)
@@ -65,7 +65,7 @@ fn log_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// ログのファイル名に使えるよう、名前を英数字 (日本語も含む) と `-` `_` に絞る
+/// Restricts the name to alphanumerics (including Japanese) and `-` `_` so it can be used in a log file name
 #[cfg_attr(not(unix), allow(dead_code))]
 fn log_file_stem(name: &str) -> String {
     let slug: String = name
@@ -89,7 +89,7 @@ fn create_log_file(dir: &Path, name: &str) -> Result<(PathBuf, std::fs::File), S
             format!("{}-{}-{}.log", stamp, stem, attempt)
         };
         let path = dir.join(file_name);
-        // create_new は既存のファイルにも symlink にも書かない
+        // create_new writes neither to an existing file nor to a symlink
         match std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -104,10 +104,10 @@ fn create_log_file(dir: &Path, name: &str) -> Result<(PathBuf, std::fs::File), S
     Err("Failed to create a log file".to_string())
 }
 
-/// コマンドを実行し、終わるまで待つ
+/// Runs the command and waits until it finishes
 ///
-/// シェルを起動できなかった場合もログにその旨を書いて失敗として返す
-/// (フロントは成否とログの場所だけを見て、スナックバーからログを開ける)
+/// If the shell cannot be started, that is also written to the log and returned as a failure
+/// (the frontend only looks at success and the log location, and can open the log from the snackbar)
 #[cfg(unix)]
 pub(crate) async fn run(
     command: &ShellCommandConfig,
@@ -188,7 +188,7 @@ pub(crate) async fn run_shell_command(_id: String, _image_path: String) -> Resul
     Err("Shell commands are only supported on macOS".to_string())
 }
 
-/// ログを既定のアプリで開く。開けるのはログの置き場の中のファイルだけ
+/// Opens a log in the default app. Only files inside the log folder can be opened
 #[tauri::command]
 pub(crate) fn open_shell_log(app: tauri::AppHandle, path: String) -> Result<(), String> {
     let dir = log_dir()?;

@@ -1,6 +1,6 @@
 <script lang="ts">
-  // Third-Party Licenses ウインドウ (src-tauri/src/licenses.rs が開く)。
-  // 本文は Rust が埋め込んだ THIRD-PARTY-NOTICES.txt を third_party_notices で受け取る
+  // Third-Party Licenses window (opened by src-tauri/src/licenses.rs).
+  // The body is THIRD-PARTY-NOTICES.txt embedded by Rust, received via third_party_notices
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";

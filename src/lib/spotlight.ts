@@ -1,22 +1,22 @@
-// スポットライト (囲んだ範囲の外側を暗くする) の判定 (CYBERNEURA-DEV-1322)
+// Logic for the spotlight (darkens the outside of the enclosed area) (CYBERNEURA-DEV-1322)
 //
-// スポットライトは ShapeType の 1 つ (`spotlight`) で、置く・動かす・消す操作は矩形と共有する。
-// 描画は「画像全体を半透明の黒で覆い、スポットライトの矩形をくり抜く」1 枚のレイヤーで、
-// 画面 (SpotlightLayer) と書き出し (renderComposite) が同じ答えを使うよう、暗くする範囲の
-// 計算をここに置く。DOM もキャンバスも要らない形にして tests/spotlight.test.mts から直接呼ぶ。
+// The spotlight is one ShapeType (`spotlight`), and placing / moving / deleting it is shared with rectangles.
+// It is drawn as a single layer that "covers the whole image in semi-transparent black and cuts out the spotlight rectangles";
+// the calculation of the area to darken lives here so the screen (SpotlightLayer) and the export (renderComposite)
+// use the same answer. Written to need neither the DOM nor a canvas, and called directly from tests/spotlight.test.mts.
 
 import type { Shape } from "./types";
 import { roundedMaskRect, subtractRects, type Rect } from "./highlight.ts";
 
-/** 暗さ (外側に重ねる黒の不透明度) の既定値 */
+/** Default darkness (opacity of the black laid over the outside) */
 export const DEFAULT_SPOTLIGHT_DARKNESS = 0.5;
 
-/** ツールバーで選べる暗さ */
+/** Darkness values selectable in the toolbar */
 export const SPOTLIGHT_DARKNESS_OPTIONS: readonly number[] = [0.3, 0.5, 0.7, 0.85];
 
 /**
- * 設定ファイルから読んだ暗さを検める。0 より大きく 1 以下の数だけ通し、他は既定値に戻す
- * (0 だと置いても何も見えず、1 を超える値は描画で意味を持たない)。
+ * Validates the darkness read from the config file. Only numbers greater than 0 and at most 1 pass; anything else falls back to the default
+ * (with 0 nothing is visible when placed, and values above 1 have no meaning when drawing).
  */
 export function parseSpotlightDarkness(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1
@@ -25,17 +25,17 @@ export function parseSpotlightDarkness(value: unknown): number {
 }
 
 /**
- * 暗くする範囲を、互いに重ならない整数座標の矩形の並びで返す。
+ * Returns the area to darken as a list of non-overlapping rectangles with integer coordinates.
  *
- * 画像全体からスポットライトの矩形 (穴の和集合) とマスクの矩形をくり抜いた残り。
- * - **重ならない矩形に割る**のは、重なった所に黒を二度塗って濃くしないため。
- *   clip-path の evenodd で穴を開ける方式だと、重なった 2 つの穴の重なりが暗く戻る。
- * - **整数に丸める**のは、隣り合う矩形の境目に塗りの継ぎ目 (アンチエイリアスの薄い線) を
- *   出さないため。マスクは書き出しと同じ丸め (`roundedMaskRect`) を使う。
- * - **マスクの範囲は暗くしない** (蛍光ペンと同じくマスクを優先する。ぼかしのマスクは
- *   backdrop-filter で下の絵をぼかすので、暗くした絵が混ざると書き出しと食い違う)。
+ * It is what remains of the whole image after cutting out the spotlight rectangles (the union of the holes) and the mask rectangles.
+ * - **Splitting into non-overlapping rectangles** avoids painting black twice where they overlap and making it darker.
+ *   Cutting holes with clip-path evenodd would make the overlap of two overlapping holes dark again.
+ * - **Rounding to integers** avoids fill seams (thin anti-aliasing lines) at the borders between
+ *   adjacent rectangles. Masks use the same rounding as the export (`roundedMaskRect`).
+ * - **Mask areas are not darkened** (masks take priority, as with the highlighter. A blur mask
+ *   blurs the picture below via backdrop-filter, so mixing in a darkened picture would diverge from the export).
  *
- * スポットライトが 1 つも無ければ空 (何も暗くしない)。
+ * Empty if there are no spotlights (nothing is darkened).
  */
 export function spotlightDarkRects(
   imageWidth: number,
@@ -54,8 +54,8 @@ export function spotlightDarkRects(
 }
 
 /**
- * 画面のレイヤー (画像と同じ大きさの div) に当てる `clip-path`。暗くする範囲だけを残す。
- * 全部くり抜かれた時は面積の無い path (空の path は無効な値として無視され、全体が暗くなる)。
+ * The `clip-path` applied to the screen layer (a div the same size as the image). Keeps only the area to darken.
+ * When everything is cut out, a path with no area (an empty path is ignored as an invalid value and the whole thing would be darkened).
  */
 export function spotlightClipPath(rects: readonly Rect[]): string {
   if (rects.length === 0) return `path("M0 0Z")`;

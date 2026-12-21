@@ -1,5 +1,5 @@
-// 設定ファイルはマシン間で共有する前提なので、ホームフォルダの実パスを書かない。
-// 保存する前に先頭のホームフォルダを `~` に畳む (展開は Rust の config::expand_home)
+// The config file is meant to be shared between machines, so it must not contain the real home folder path.
+// Before saving, collapse a leading home folder into `~` (expansion is config::expand_home in Rust)
 
 export function collapseHome(path: string, home: string): string {
   const base = home.replace(/[\\/]+$/, "");

@@ -1,8 +1,8 @@
-//! PATH に置く `flashcap` コマンド (macOS のみ)。
+//! The `flashcap` command on the PATH (macOS only).
 //!
-//! アプリメニューの Install Command Line Tools… が、`.app` の中の実行ファイルへの symlink を
-//! [`CLI_LINK_PATH`] に置く。その symlink から起動された時は、GUI をターミナルで動かさず
-//! LaunchServices に起動させ直す ([`launch_app`])。
+//! Install Command Line Tools… in the app menu puts a symlink to the executable inside the `.app`
+//! at [`CLI_LINK_PATH`]. When launched through that symlink, the GUI is not run in the terminal;
+//! LaunchServices is asked to launch it again instead ([`launch_app`]).
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::path::{Path, PathBuf};
@@ -10,9 +10,9 @@ use std::process::{Command, Stdio};
 
 pub const CLI_LINK_PATH: &str = "/usr/local/bin/flashcap";
 
-/// [`CLI_LINK_PATH`] のような symlink 経由 = コマンドラインから起動された。
-/// `.app` の実行ファイルをそのまま動かすと GUI がターミナルにぶら下がる (閉じると落ちる) ので、
-/// その時は LaunchServices に起動させる
+/// Launched through a symlink such as [`CLI_LINK_PATH`] = launched from the command line.
+/// Running the `.app` executable as is leaves the GUI attached to the terminal (closing it kills
+/// the app), so in that case LaunchServices launches it
 pub fn invoked_via_symlink() -> bool {
     std::env::current_exe()
         .and_then(|path| path.symlink_metadata())
@@ -20,22 +20,23 @@ pub fn invoked_via_symlink() -> bool {
         .unwrap_or(false)
 }
 
-/// LaunchServices への渡し方
+/// How to hand the launch to LaunchServices
 #[derive(Debug, PartialEq)]
 enum Launch {
-    /// 引数なし。起動済みなら前面に出すだけ
+    /// No arguments. If already running, just bring it to the front
     Plain,
-    /// 引数が全部実在するファイル。`open -a` で渡すと、起動中でもコールド起動でも
-    /// `RunEvent::Opened` で届く (Finder の「このアプリケーションで開く」と同じ経路)
+    /// Every argument is an existing file. Passed with `open -a`, they arrive as `RunEvent::Opened`
+    /// whether the app is running or cold-starting (the same route as Finder's "Open With")
     Files(Vec<String>),
-    /// `--capture` などを含む。`open -n --args` で新しいプロセスに渡し、
-    /// 起動中なら single-instance がそのインスタンスへ転送する
+    /// Contains `--capture` etc. Passed to a new process with `open -n --args`, and if the app is
+    /// running, single-instance forwards them to that instance
     Args(Vec<String>),
 }
 
-/// 起動し直したプロセスの cwd は `/` になるので、実在するパスはここで絶対パスにする。
-/// `-` で始まる引数はオプションとして扱い、パスとして見ない (作業フォルダに `--capture` という
-/// ファイルがあっても撮影の指示のまま渡す。`-` で始まる画像は `./-a.png` と書けば開ける)
+/// The relaunched process's cwd is `/`, so existing paths are made absolute here.
+/// Arguments starting with `-` are treated as options, not paths (even if the working folder has a
+/// file named `--capture`, it is passed as the capture instruction. An image whose name starts
+/// with `-` can be opened by writing `./-a.png`)
 fn plan_launch(args: &[String], cwd: Option<&Path>, exists: impl Fn(&Path) -> bool) -> Launch {
     if args.is_empty() {
         return Launch::Plain;
@@ -63,7 +64,7 @@ fn plan_launch(args: &[String], cwd: Option<&Path>, exists: impl Fn(&Path) -> bo
     )
 }
 
-/// 終了コードを返す
+/// Returns the exit code
 pub fn run_client() -> i32 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let cwd = std::env::current_dir().ok();
@@ -83,7 +84,8 @@ fn launch_app(launch: Launch) -> Result<(), String> {
         .map_err(|e| format!("Failed to locate the application: {e}"))?;
 
     let Some(bundle) = app_bundle(&executable) else {
-        // 開発中のビルド (.app の外)。起動済みなら single-instance が引数を渡して終わる
+        // A development build (outside a .app). If already running, single-instance hands over
+        // the arguments and this ends
         let args = match launch {
             Launch::Plain => Vec::new(),
             Launch::Files(args) | Launch::Args(args) => args,
@@ -106,7 +108,8 @@ fn launch_app(launch: Launch) -> Result<(), String> {
         Launch::Files(files) => {
             command.arg("-a").arg(&bundle).args(files);
         }
-        // 起動済みのアプリに open は引数を渡さず前面に出すだけなので、-n で新しいプロセスにする
+        // open does not pass arguments to a running app, it only brings it to the front, so use -n
+        // for a new process
         Launch::Args(args) => {
             command.arg("-n").arg(&bundle).arg("--args").args(args);
         }
@@ -120,7 +123,7 @@ fn launch_app(launch: Launch) -> Result<(), String> {
     Ok(())
 }
 
-/// `<名前>.app/Contents/MacOS/<実行ファイル>` の `<名前>.app`
+/// The `<name>.app` of `<name>.app/Contents/MacOS/<executable>`
 fn app_bundle(executable: &Path) -> Option<PathBuf> {
     let macos = executable.parent()?;
     let contents = macos.parent()?;
@@ -131,15 +134,15 @@ fn app_bundle(executable: &Path) -> Option<PathBuf> {
     is_bundle.then(|| bundle.to_path_buf())
 }
 
-/// アプリメニューの Install Command Line Tools…。/usr/local/bin は root の持ち物のことが
-/// 多いので、書けなければ管理者のパスワードを尋ねて作る
+/// Install Command Line Tools… in the app menu. /usr/local/bin is often owned by root, so if it
+/// cannot be written, the administrator password is asked for to create the link
 pub fn install() -> Result<String, String> {
     let executable = std::env::current_exe()
         .and_then(|path| path.canonicalize())
         .map_err(|e| format!("Failed to locate the application: {e}"))?;
     check_install_source(&executable)?;
     let link = Path::new(CLI_LINK_PATH);
-    // 別のものを上書きしない (symlink なら、以前に作ったものとして張り替える)
+    // Do not overwrite something else (a symlink is replaced, as one we created earlier)
     if let Ok(metadata) = link.symlink_metadata() {
         if !metadata.file_type().is_symlink() {
             return Err(format!(
@@ -155,7 +158,8 @@ pub fn install() -> Result<String, String> {
         .stderr(Stdio::null())
         .status()
         .map_err(|e| format!("Failed to run sh: {e}"))?;
-    // 上の確認の後に別のものに置き換わった。パスワードを訊いても結果は変わらない
+    // It was replaced by something else after the check above. Asking for the password would not
+    // change the result
     if as_user.code() == Some(EXISTS_EXIT_CODE) {
         return Err(format!(
             "{CLI_LINK_PATH} already exists and is not a symlink."
@@ -180,8 +184,9 @@ pub fn install() -> Result<String, String> {
     ))
 }
 
-/// 隔離属性が付いたまま起動されたアプリ (App Translocation。ダウンロードした場所や dmg から
-/// 直接開いたもの) は、起動のたびにランダムな読み取り専用の場所から動くので、リンクが次回切れる
+/// An app launched while still carrying the quarantine attribute (App Translocation: opened
+/// directly from where it was downloaded or from the dmg) runs from a random read-only location on
+/// every launch, so the link would break the next time
 fn check_install_source(executable: &Path) -> Result<(), String> {
     if executable.to_string_lossy().contains("/AppTranslocation/") {
         return Err(
@@ -194,13 +199,14 @@ fn check_install_source(executable: &Path) -> Result<(), String> {
 
 const EXISTS_EXIT_CODE: i32 = 3;
 
-/// symlink でないものが無いことをスクリプトの中でも確かめる。`install` の確認はスクリプトより前
-/// (パスワードの入力を挟むとずっと前) なので、その間にできたファイルを root の `ln -sf` が
-/// 消してしまう (ディレクトリならその中にリンクを作る)。空いているパスには `-f` 無しで張るので、
-/// 確認の後に何かが現れても消さずに `ln` が失敗する。`-f` で置き換えるのは既存の symlink だけ。
-/// その確認と置き換えの間 (マイクロ秒) にファイルへすり替えられるのは root だけで
-/// (スクリプトを root で動かすのは /usr/local/bin にユーザーが書けない時だけ)、POSIX には
-/// 「symlink の時だけ置き換える」操作が無いのでこの隙間は閉じられない
+/// The script itself also checks that nothing other than a symlink is there. The check in
+/// `install` runs before the script (long before, with the password prompt in between), so root's
+/// `ln -sf` would delete a file created in the meantime (or create the link inside it, for a
+/// directory). A free path is linked without `-f`, so if something appears after the check, `ln`
+/// fails instead of deleting it. Only an existing symlink is replaced with `-f`.
+/// Only root can swap in a file between that check and the replacement (microseconds)
+/// (the script runs as root only when the user cannot write to /usr/local/bin), and POSIX has no
+/// "replace only if it is a symlink" operation, so this gap cannot be closed
 fn install_script(executable: &Path, link: &Path) -> String {
     let link = link.to_string_lossy();
     let directory = Path::new(link.as_ref())
@@ -225,7 +231,7 @@ fn applescript_escape(value: &str) -> String {
     value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-// macOS 専用のコード。テストは Unix のパス・symlink・/bin/sh を使うので Windows では走らせない
+// macOS-only code. The tests use Unix paths, symlinks and /bin/sh, so they do not run on Windows
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
@@ -234,7 +240,7 @@ mod tests {
         values.iter().map(|v| v.to_string()).collect()
     }
 
-    // a.png と /tmp/b.png と、作業フォルダの --capture という名前のファイルが実在する
+    // a.png, /tmp/b.png and a file named --capture in the working folder exist
     fn exists(path: &Path) -> bool {
         path == Path::new("/work/a.png")
             || path == Path::new("/tmp/b.png")
@@ -249,7 +255,7 @@ mod tests {
         // Act
         let launch = plan_launch(&args(&["a.png", "/tmp/b.png"]), Some(cwd), exists);
 
-        // Assert: 相対パスは呼び出し元の cwd で絶対パスになる
+        // Assert: relative paths become absolute against the caller's cwd
         assert_eq!(launch, Launch::Files(args(&["/work/a.png", "/tmp/b.png"])));
     }
 
@@ -261,7 +267,7 @@ mod tests {
         // Act
         let launch = plan_launch(&args(&["--capture", "a.png"]), Some(cwd), exists);
 
-        // Assert: 同じ名前のファイルがあっても --capture はオプションのまま
+        // Assert: --capture stays an option even if a file has the same name
         assert_eq!(launch, Launch::Args(args(&["--capture", "/work/a.png"])));
         assert_eq!(
             plan_launch(&args(&["--capture"]), Some(cwd), exists),
@@ -275,7 +281,7 @@ mod tests {
             plan_launch(&[], Some(Path::new("/work")), exists),
             Launch::Plain
         );
-        // 実在しないファイルは --args で渡す (起動後に collect_image_args が落とす)
+        // A missing file is passed with --args (collect_image_args drops it after launch)
         assert_eq!(
             plan_launch(&args(&["missing.png"]), Some(Path::new("/work")), exists),
             Launch::Args(args(&["missing.png"]))
@@ -309,7 +315,7 @@ mod tests {
 
     #[test]
     fn install_script_quotes_paths_for_applescript_and_sh() {
-        // Arrange: パスに空白と引用符がある
+        // Arrange: the path has spaces and quotes
         let executable =
             Path::new("/Applications/My \"Cap\" Tools's/Flashcap.app/Contents/MacOS/flashcap");
 
@@ -317,7 +323,7 @@ mod tests {
         let script = install_script(executable, Path::new(CLI_LINK_PATH));
         let escaped = applescript_escape(&script);
 
-        // Assert: AppleScript の文字列の中で、" と \ がそのまま終端や逃がしとして読まれない
+        // Assert: inside the AppleScript string, " and \ are not read as a terminator or an escape
         assert!(script.ends_with(
             "else mkdir -p '/usr/local/bin' && ln -s '/Applications/My \"Cap\" Tools'\\''s/Flashcap.app/Contents/MacOS/flashcap' '/usr/local/bin/flashcap'; fi"
         ));
@@ -336,7 +342,7 @@ mod tests {
             .unwrap()
     }
 
-    /// テストごとの空のディレクトリ (dev-dependency を足さないため tempfile は使わない)
+    /// An empty directory per test (tempfile is not used, to avoid adding a dev-dependency)
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "flashcap-cli-install-{name}-{}",
@@ -356,7 +362,7 @@ mod tests {
 
     #[test]
     fn install_script_creates_or_replaces_a_symlink() {
-        // Arrange: 片方は何も無く、もう片方には以前のインストールのリンクがある
+        // Arrange: one path is empty, the other has the link from an earlier install
         let dir = temp_dir("replace");
         let fresh = dir.join("bin").join("flashcap");
         let earlier = dir.join("earlier");
@@ -375,7 +381,7 @@ mod tests {
 
     #[test]
     fn install_script_leaves_a_file_or_directory_alone() {
-        // Arrange: 普通のファイルと本物のディレクトリがある
+        // Arrange: a regular file and a real directory exist
         let dir = temp_dir("keep");
         let file = dir.join("file");
         std::fs::write(&file, "keep").unwrap();
@@ -386,7 +392,7 @@ mod tests {
         let file_status = run_install_script(&file);
         let directory_status = run_install_script(&directory);
 
-        // Assert: 置き換えず、ディレクトリの中にもリンクを作らない
+        // Assert: neither is replaced, and no link is created inside the directory
         assert_eq!(file_status.code(), Some(EXISTS_EXIT_CODE));
         assert_eq!(directory_status.code(), Some(EXISTS_EXIT_CODE));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep");

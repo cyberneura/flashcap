@@ -1,4 +1,4 @@
-// objc 0.2 の msg_send! マクロ展開時に出る unexpected_cfgs(cargo-clippy)警告を抑制
+// Suppress the unexpected_cfgs (cargo-clippy) warning raised when objc 0.2's msg_send! macro expands
 #![allow(unexpected_cfgs)]
 
 mod about;
@@ -40,35 +40,35 @@ pub struct ScreenshotResult {
     pub height: usize,
     pub data: String,      // base64 encoded PNG
     pub file_path: String, // saved file path
-    /// 注釈の線の太さ・文字の大きさに掛ける倍率 (CYBERNEURA-DEV-1237)。Retina の撮影なら 2。
-    /// 撮影以外 (貼り付け / ファイル) は撮影倍率が分からないので 1
+    /// Factor applied to annotation line thickness and text size (CYBERNEURA-DEV-1237). 2 for a Retina
+    /// capture. 1 for anything other than a capture (paste / file), since the capture scale is unknown
     pub annotation_scale: u32,
 }
 
-/// flashcap が一時ファイルと既定の保存先に使うディレクトリ ($TMPDIR/flashcap)
+/// Directory flashcap uses for temporary files and the default save folder ($TMPDIR/flashcap)
 ///
-/// **/tmp を直接使わないこと。** macOS の /tmp (= /private/tmp) は mode 1777 の
-/// 共有領域で、同じ Mac の別ユーザーアカウントから中身を読める。このアプリが扱うのは
-/// 画面に映っていたものそのもの (パスワード入力画面・社内資料・メール) なので、
-/// 既定の置き場が他人から読めてよいものではない。
+/// **Do not use /tmp directly.** On macOS /tmp (= /private/tmp) is a shared area with mode 1777,
+/// readable from other user accounts on the same Mac. What this app handles is exactly what was on
+/// screen (password prompts, internal documents, email), so the default location must not be
+/// readable by others.
 ///
-/// std::env::temp_dir() は macOS では通常 $TMPDIR (/var/folders/.../T/) を返し、
-/// これはユーザー専用。ただし **TMPDIR が未設定の実行環境では /tmp に落ちる**ので、
-/// 「temp_dir() だから安全」と考えてはいけない。実際の権限は
-/// ensure_private_flashcap_dir() が確かめて締める。
+/// On macOS std::env::temp_dir() normally returns $TMPDIR (/var/folders/.../T/), which is private to
+/// the user. However, **in an environment where TMPDIR is unset it falls back to /tmp**, so do not
+/// assume "it's temp_dir(), so it's safe". The actual permissions are checked and tightened by
+/// ensure_private_flashcap_dir().
 pub(crate) fn flashcap_temp_dir() -> PathBuf {
     std::env::temp_dir().join("flashcap")
 }
 
-/// 所有者だけが読み書きできるディレクトリを作る (無ければ、親ごと)
+/// Create a directory that only the owner can read and write (along with its parents, if missing)
 ///
-/// std::fs::create_dir_all は mode を指定しないため umask 依存で 0755 になりうる。
-/// スクリーンショットの置き場としてはそれでは広すぎるので、mode を明示して作る。
-/// mkdir(2) の mode は umask で削られるだけなので、0700 より広くなることはない。
+/// std::fs::create_dir_all does not take a mode, so depending on the umask it can end up 0755.
+/// That is too wide for a place holding screenshots, so we create it with an explicit mode.
+/// mkdir(2)'s mode is only ever narrowed by the umask, so it never ends up wider than 0700.
 ///
-/// **既に在るディレクトリの mode は変えない。** ユーザーが custom: で指定した
-/// 既存フォルダの権限を、こちらの都合で締めてしまわないため。flashcap 自身の
-/// 作業ディレクトリを締め直したい場合は ensure_private_flashcap_dir() を使う。
+/// **The mode of an already existing directory is not changed.** This is so we do not tighten, for
+/// our own convenience, the permissions of an existing folder the user named with custom:. To
+/// re-tighten flashcap's own working directory, use ensure_private_flashcap_dir().
 #[cfg(unix)]
 pub(crate) fn create_private_dir<P: AsRef<Path>>(dir: P) -> std::io::Result<()> {
     use std::os::unix::fs::DirBuilderExt;
@@ -78,43 +78,43 @@ pub(crate) fn create_private_dir<P: AsRef<Path>>(dir: P) -> std::io::Result<()> 
         .create(dir)
 }
 
-/// Windows には Unix の mode が無い。作ったディレクトリは親の ACL を継承するので、
-/// 既定の置き場 (%TEMP%\flashcap。%TEMP% は %LOCALAPPDATA%\Temp でユーザー専用) は
-/// 他のアカウントから読めない。custom: の任意フォルダは、そのフォルダの親の ACL 次第
+/// Windows has no Unix mode. A created directory inherits its parent's ACL, so the default location
+/// (%TEMP%\flashcap; %TEMP% is %LOCALAPPDATA%\Temp, private to the user) cannot be read from other
+/// accounts. For an arbitrary custom: folder, it depends on the ACL of that folder's parent
 #[cfg(not(unix))]
 pub(crate) fn create_private_dir<P: AsRef<Path>>(dir: P) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)
 }
 
-/// dir とその祖先に、自分以外のアカウントが手を出せる要素が無いことを確かめる
+/// Check that dir and its ancestors contain no element that accounts other than ours can tamper with
 ///
-/// **dir 自身の mode だけでは足りない。** 0700 のディレクトリでも、その**エントリ**が
-/// 誰でも書ける親の下にあれば、中を辿らずに丸ごと rename して差し替えられる。
-/// パス名で辿り直す以上、道中のどの要素にも割り込まれてはいけない。
+/// **dir's own mode is not enough.** Even for a 0700 directory, if its **entry** sits under a parent
+/// that anyone can write to, the whole thing can be renamed and swapped without traversing into it.
+/// As long as we walk the path by name again, no element along the way may be interfered with.
 ///
-/// 見るのは group と other の書き込みビット。**sticky を例外にはしない。**
-/// sticky なら他人のエントリを消せないので rename による差し替えは防げるが、
-/// それを許すと /tmp (1777) が通ってしまう。macOS の $TMPDIR の祖先
-/// (/var/folders/... と /private/var、/) はどれも他人に書けないので、例外を
-/// 設ける実利が無いまま /tmp を招き入れることになる。
+/// What we look at is the group and other write bits. **Sticky is not made an exception.**
+/// With sticky, others cannot remove someone else's entries, so swapping by rename is prevented, but
+/// allowing it would let /tmp (1777) pass. The ancestors of macOS's $TMPDIR
+/// (/var/folders/... and /private/var, /) are all unwritable by others, so making an exception would
+/// let /tmp in with no practical benefit.
 ///
-/// **所有者も見る。** mode だけでは足りない: 他人が所有する 0755 のディレクトリは
-/// group/other の書き込みビットが立っていないので mode の検査は通るが、**その所有者
-/// 自身は書ける**ので、検査から書き込みまでの間に次の要素を rename して差し替えられる。
-/// 最後の chmod が所有を証明するのは `flashcap` ディレクトリだけなので、道中は
-/// ここで見るしかない。許すのは root と自分だけ (root を許さないと `/` や `/var` で
-/// 落ちる)。
+/// **The owner is checked too.** The mode alone is not enough: a 0755 directory owned by someone else
+/// has no group/other write bits set, so it passes the mode check, but **its owner can write to it**,
+/// and so can rename and swap the next element between the check and the write.
+/// The final chmod proves ownership only for the `flashcap` directory, so the path along the way can
+/// only be checked here. Only root and ourselves are allowed (without allowing root, `/` and `/var`
+/// would fail).
 ///
-/// 限界: 見ているのは Unix の mode と uid だけ。macOS の拡張 ACL は検査していないので、
-/// ACL で他ユーザーに開かれた要素はここを通る。また、この検査と実際の書き込みの間で
-/// パスを完全に固定しているわけではない (それには openat/O_NOFOLLOW でハンドルを
-/// 握り続ける必要がある)。いずれも残存リスクであって、この関数が塞いだ範囲ではない。
+/// Limits: only the Unix mode and uid are looked at. macOS extended ACLs are not checked, so an
+/// element opened to other users by an ACL passes here. Also, the path is not fully pinned between
+/// this check and the actual write (that would require holding handles with openat/O_NOFOLLOW).
+/// Both are residual risks, not something this function closes off.
 #[cfg(unix)]
 fn reject_if_others_can_meddle(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     use std::os::unix::fs::PermissionsExt;
 
-    // SAFETY: getuid は常に成功し、シグナル安全で副作用を持たない
+    // SAFETY: getuid always succeeds, is async-signal-safe and has no side effects
     let self_uid = unsafe { libc::getuid() };
 
     for ancestor in dir.ancestors() {
@@ -148,44 +148,45 @@ fn reject_if_others_can_meddle(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// flashcap 専用の作業ディレクトリを、所有者だけが触れる状態にして返す
+/// Return flashcap's own working directory, made accessible only to the owner
 ///
-/// **既に在るディレクトリを締め直すのがこの関数の要点。** $TMPDIR/flashcap は
-/// 以前のバージョンの video_temp_dir() が create_dir_all で作っており、umask 次第で
-/// 0755 のまま残っている。新規作成時に mode を渡すだけでは、既に一度でも録画した
-/// ユーザーの環境が直らない (そして直らないまま、そこへスクリーンショットを
-/// 置き始めることになる)。
+/// **The point of this function is to re-tighten a directory that already exists.** $TMPDIR/flashcap
+/// was created by the video_temp_dir() of earlier versions with create_dir_all, and depending on the
+/// umask it remains 0755. Passing a mode only on creation does not fix the environment of users who
+/// have already recorded once (and while it stays unfixed, screenshots would start being placed
+/// there).
 ///
-/// 所有者の確認に uid を引く必要はない。**chmod は所有者にしか通らない**ので、
-/// 他人が作ったディレクトリならここが EPERM で落ちる。その場合は奪い返さず、
-/// エラーを返して書き込みをやめる。だから chmod は**現在の mode に関わらず毎回**
-/// 呼ぶ。既に 0700 の時に省くと、他人所有の 0700 ディレクトリが素通りしてしまう
-/// (所有者確認がこの呼び出しそのものなので、省いた瞬間に確認も消える)。
+/// There is no need to look up the uid to check the owner. **chmod only succeeds for the owner**, so
+/// for a directory created by someone else this fails here with EPERM. In that case we do not take it
+/// back; we return an error and stop writing. That is why chmod is called **every time, whatever the
+/// current mode**. Skipping it when the mode is already 0700 would let a 0700 directory owned by
+/// someone else slip through (the ownership check is this call itself, so skipping it also skips the
+/// check).
 ///
-/// **保証しているのは Unix の mode だけ。** macOS の拡張 ACL は見ていないので、
-/// ACL で他ユーザーに開かれたディレクトリはここを通る。これは残存リスクであって
-/// この関数が塞いだ範囲ではない。塞ぐなら chmod -N まで踏み込むこと。
+/// **Only the Unix mode is guaranteed.** macOS extended ACLs are not looked at, so a directory opened
+/// to other users by an ACL passes here. That is a residual risk, not something this function closes
+/// off. To close it, go as far as chmod -N.
 pub(crate) fn ensure_private_flashcap_dir() -> std::io::Result<PathBuf> {
-    // 置き場に至る道のどこかが自分以外にも書けるなら、この先の検査は意味を持たない。
-    // 「stat して chmod して使う」はパス名を辿り直す 3 手なので、その間にどこかの
-    // 要素を差し替えられると、検査した対象と実際に書く先が別物になる (TOCTOU)。
-    // 誰も割り込めないことを先に確かめる。
+    // If anywhere on the way to the location is writable by someone other than us, the checks that
+    // follow mean nothing. "stat, chmod, then use" is three steps that walk the path by name again,
+    // so if some element is swapped in between, what was checked and where we actually write are
+    // different things (TOCTOU). First make sure nobody can interfere.
     //
-    // macOS の GUI プロセスは launchd がユーザー専用の TMPDIR (0700) を必ず渡すので、
-    // ここに引っかかるのは TMPDIR を落とした異常な起動か、/var 以下が壊れている
-    // マシンだけ。その場合は /tmp へ黙って落ちるより、撮らずに止まる方が正しい。
+    // macOS GUI processes are always given a user-private TMPDIR (0700) by launchd, so the only
+    // things caught here are an abnormal launch that dropped TMPDIR, or a machine whose /var is
+    // broken. In that case, stopping without capturing is better than silently falling back to /tmp.
     //
-    // Windows は mode と uid の代わりに ACL で守られていて、この検査は当てはまらない。
-    // %TEMP% (%LOCALAPPDATA%\Temp) はユーザー専用の ACL を持つので、そこに頼る。
+    // Windows is protected by ACLs instead of mode and uid, and this check does not apply.
+    // %TEMP% (%LOCALAPPDATA%\Temp) has a user-private ACL, so we rely on that.
     #[cfg(unix)]
     reject_if_others_can_meddle(&std::env::temp_dir())?;
 
     let dir = flashcap_temp_dir();
     create_private_dir(&dir)?;
 
-    // symlink 越しに書かせない。作業ディレクトリの実体が別の場所を指していると、
-    // 以降の書き込みも削除もそちらへ向く。symlink_metadata はリンクを辿らないので、
-    // 「リンクではなく本物のディレクトリか」をここで判定できる。
+    // Do not let writes go through a symlink. If the working directory actually points somewhere
+    // else, all later writes and deletions would go there. symlink_metadata does not follow links,
+    // so it can tell here "is this a real directory and not a link".
     let meta = std::fs::symlink_metadata(&dir)?;
     if !meta.file_type().is_dir() {
         return Err(std::io::Error::new(
@@ -194,25 +195,25 @@ pub(crate) fn ensure_private_flashcap_dir() -> std::io::Result<PathBuf> {
         ));
     }
 
-    // **先に締めてから片付ける。順序が逆だと意味が無い。**
+    // **Tighten first, then clean up. The other order is pointless.**
     //
-    // 片付けを先にすると、片付け終わってから chmod が効くまでの隙に、まだ
-    // 書ける状態のディレクトリへ新しい symlink を置かれる。それは「掃除済みの
-    // 信頼できるディレクトリ」の中に残り、以降の書き込みがそのリンク先へ抜ける。
-    // 先に 0700 にしてしまえば他人はもうエントリを追加できないので、その後の
-    // 片付けが取りこぼしなく終わる。
+    // If cleanup came first, in the gap between finishing the cleanup and chmod taking effect, a new
+    // symlink could be placed in the still-writable directory. It would remain inside "the cleaned,
+    // trusted directory", and later writes would escape to where the link points.
+    // Once it is 0700, others can no longer add entries, so the cleanup afterwards finishes without
+    // missing anything.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
     }
 
-    // 締める前に他人が置いていったものを片付ける。
+    // Clean up what others left behind before it was tightened.
     //
-    // **mode を直すだけでは足りない。** 以前のバージョンが 0755 / 0775 で作った
-    // ディレクトリには、締める前に他人が作れたエントリが残っている。特に
-    // `flashcap-paste-<timestamp>.png` は名前が予測できるので、symlink を
-    // 先置きされていると、締め直した後の書き込みがそのリンク先へ抜ける。
+    // **Fixing the mode alone is not enough.** A directory created 0755 / 0775 by an earlier version
+    // still holds entries others could create before it was tightened. In particular,
+    // `flashcap-paste-<timestamp>.png` has a predictable name, so if a symlink was planted in
+    // advance, writes after re-tightening would escape to where the link points.
     let had_foreign_entries = purge_foreign_entries(&dir)?;
     if had_foreign_entries {
         eprintln!(
@@ -224,20 +225,21 @@ pub(crate) fn ensure_private_flashcap_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-/// 作業ディレクトリから「自分が所有する通常のファイル / ディレクトリ」以外を消す
+/// Remove everything from the working directory except "regular files / directories we own"
 ///
-/// 消すのは symlink と、自分以外が所有するエントリ。**symlink は中身を見ずに消す**
-/// (辿ると判定そのものがリンク先の情報になる)。1 件でも消したら true を返す。
+/// What is removed is symlinks and entries owned by anyone else. **Symlinks are removed without
+/// looking inside** (following them would make the decision depend on the link target). Returns true
+/// if even one entry was removed.
 ///
-/// ここは flashcap が自分で作る一時ファイルしか置かない場所なので、消して困る
-/// ものは無い。逆に残すと、締め直した後の書き込みが他人の仕掛けを踏む。
+/// Only temporary files flashcap creates itself are kept here, so nothing is lost by removing.
+/// Conversely, leaving them would make writes after re-tightening step on someone else's trap.
 fn purge_foreign_entries(dir: &Path) -> std::io::Result<bool> {
     let mut removed_any = false;
 
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
-        // symlink_metadata はリンクを辿らない
+        // symlink_metadata does not follow links
         let meta = std::fs::symlink_metadata(&path)?;
         let is_symlink = meta.file_type().is_symlink();
         if !is_symlink && is_owned_by_self(&meta) {
@@ -265,43 +267,43 @@ fn purge_foreign_entries(dir: &Path) -> std::io::Result<bool> {
     Ok(removed_any)
 }
 
-/// エントリの所有者が自分か
+/// Whether the entry is owned by us
 #[cfg(unix)]
 fn is_owned_by_self(meta: &std::fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
-    // SAFETY: getuid は常に成功し、シグナル安全で副作用を持たない
+    // SAFETY: getuid always succeeds, is async-signal-safe and has no side effects
     meta.uid() == unsafe { libc::getuid() }
 }
 
-/// Windows の所有者は ACL 側の概念で、std からは引けない。%TEMP% はユーザー専用なので
-/// 他のアカウントがエントリを置くことはできず、ここでは symlink だけを片付ける
+/// On Windows the owner is an ACL concept and cannot be read from std. %TEMP% is private to the user,
+/// so other accounts cannot place entries there, and here we only clean up symlinks
 #[cfg(not(unix))]
 fn is_owned_by_self(_meta: &std::fs::Metadata) -> bool {
     true
 }
 
-/// 外部コマンドの出力先に使う、使い捨ての専用サブディレクトリ
+/// A disposable private subdirectory used as the output location of an external command
 ///
-/// ここで確保するのは**名前**の方。ファイルではなくディレクトリを mkdir で作る。
-/// mkdir は既存の名前に対して必ず失敗する (= O_EXCL 相当) ので、通れば
-/// 「この名前は自分が取った」ことが確定し、しかも**中のファイル名を使い終わるまで
-/// 予約したままにできる**。ファイルを O_EXCL で作って消す方式だと、消した瞬間から
-/// 外部コマンドが作るまでの間が空いてしまい、予約になっていなかった。
-/// 出力ファイル自体はまだ存在しないので、外部コマンドが既存ファイルを上書き
-/// できるかどうかにも依存しない。
+/// What is reserved here is the **name**. A directory, not a file, is created with mkdir.
+/// mkdir always fails for an existing name (= equivalent to O_EXCL), so if it succeeds it is certain
+/// that "we took this name", and moreover **it stays reserved until we are done with the file name
+/// inside**. With the approach of creating a file with O_EXCL and removing it, there was a gap from
+/// the moment it was removed until the external command created it, so it was not a reservation.
+/// The output file itself does not exist yet, so this also does not depend on whether the external
+/// command can overwrite an existing file.
 ///
-/// 画面に映っていたものを残さないための後始末は、途中で抜ける経路が多く手で書くと
-/// 必ず漏れる (特に **Future がキャンセルされた場合は、以降の行が 1 行も動かない**)。
-/// drop に載せておけば、キャンセルでも早期 return でも同じように消える。
+/// Cleaning up so that what was on screen is not left behind has many early exits, and writing it by
+/// hand always misses some (especially **when the Future is cancelled, not a single following line
+/// runs**). Putting it on drop removes it the same way whether cancelled or returning early.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) struct PrivateWorkdir {
     dir: PathBuf,
-    /// 外部コマンドに渡す出力先 (dir の中の固定名)
+    /// Output location passed to the external command (a fixed name inside dir)
     ///
-    /// **String に落とさない。** Unix のパスはバイト列で UTF-8 とは限らず、
-    /// to_string_lossy() は不正なバイトを U+FFFD に置換する。TMPDIR に非 UTF-8 の
-    /// バイトが含まれていると、実際に作ったディレクトリとは別の (存在しない)
-    /// パスを外部コマンドに渡すことになる。
+    /// **Do not reduce it to a String.** Unix paths are byte strings and not necessarily UTF-8, and
+    /// to_string_lossy() replaces invalid bytes with U+FFFD. If TMPDIR contains non-UTF-8 bytes, a
+    /// different (nonexistent) path from the directory actually created would be passed to the
+    /// external command.
     pub(crate) path: PathBuf,
 }
 
@@ -311,12 +313,12 @@ impl Drop for PrivateWorkdir {
     }
 }
 
-/// flashcap の作業ディレクトリの下に PrivateWorkdir を 1 つ確保する
+/// Reserve one PrivateWorkdir under flashcap's working directory
 ///
-/// 基底には ensure_private_flashcap_dir() を使う。**std::env::temp_dir() を直接
-/// 使わないこと。** TMPDIR が未設定の実行環境では /tmp (mode 1777) に落ち、
-/// 画面に映っていたものが同じ Mac の別アカウントから読める状態になる。
-/// 基底の用意に失敗したら、書き込まずにエラーを返す (撮らずに止まる方が正しい)。
+/// ensure_private_flashcap_dir() is used as the base. **Do not use std::env::temp_dir() directly.**
+/// In an environment where TMPDIR is unset it falls back to /tmp (mode 1777), and what was on screen
+/// becomes readable from other accounts on the same Mac.
+/// If preparing the base fails, return an error without writing (stopping without capturing is right).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn create_private_workdir(
     prefix: &str,
@@ -327,13 +329,13 @@ pub(crate) fn create_private_workdir(
     reserve_private_workdir(&base, prefix, file_name)
 }
 
-/// base の下に mode 0700 のサブディレクトリを 1 つ確保する
+/// Reserve one mode 0700 subdirectory under base
 ///
-/// base を引数に取るのは、この予約ロジックだけを基底の用意から切り離して
-/// テストできるようにするため。実際の呼び出しでは create_private_workdir を使う。
+/// base is taken as an argument so that this reservation logic alone can be tested separately from
+/// preparing the base. Real callers use create_private_workdir.
 ///
-/// 名前は PID + ナノ秒。PID だけだと同一プロセス内の同時実行が衝突する。
-/// 衝突しても mkdir が弾くので、取り違えではなく取り直しになる。
+/// The name is PID + nanoseconds. PID alone would collide for concurrent runs in the same process.
+/// Even on a collision mkdir rejects it, so the result is a retry rather than a mix-up.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn reserve_private_workdir(
     base: &Path,
@@ -358,7 +360,7 @@ fn reserve_private_workdir(
     Err(format!("Failed to reserve a temp directory for {}", prefix))
 }
 
-/// 1 階層だけ作る (既存なら AlreadyExists)。Unix では所有者専用の 0700 で作る
+/// Create a single level (AlreadyExists if it exists). On Unix it is created 0700, owner only
 #[cfg(unix)]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn create_exclusive_private_dir(dir: &Path) -> std::io::Result<()> {
@@ -366,23 +368,22 @@ fn create_exclusive_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::DirBuilder::new().mode(0o700).create(dir)
 }
 
-/// Windows は親 (ユーザー専用の %TEMP%\flashcap) の ACL を継承する
+/// On Windows it inherits the ACL of the parent (the user-private %TEMP%\flashcap)
 #[cfg(not(unix))]
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn create_exclusive_private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir(dir)
 }
 
-/// 保存先を書き込める状態にして返す
+/// Return the save folder, made ready for writing
 ///
-/// **設定の種別ではなく、解決後のパスで振り分ける。** 解決先が flashcap の作業
-/// ディレクトリそのものなら、既存でも所有者専用まで締め直す — custom: でそこを
-/// 名指ししていた場合も同じ扱いになるが、flashcap が管理する場所であることに
-/// 変わりはないので、それでよい。
+/// **Route by the resolved path, not by the kind of setting.** If it resolves to flashcap's working
+/// directory itself, re-tighten it to owner-only even if it already exists — the same treatment
+/// applies when custom: named that place, but it is still a place flashcap manages, so that is fine.
 ///
-/// それ以外 (ユーザーが選んだ任意のフォルダ) は無ければ 0700 で作るだけで、
-/// **既存フォルダの権限には触らない** — 意図して共有しているフォルダを、
-/// こちらの都合で締めないため。
+/// Anything else (an arbitrary folder the user chose) is only created 0700 if missing, and
+/// **the permissions of an existing folder are not touched** — so as not to tighten, for our own
+/// convenience, a folder that is shared on purpose.
 pub(crate) fn prepare_save_directory(_app: &tauri::AppHandle) -> Result<String, String> {
     let managed = |e: std::io::Error, dir: &str| format!("Failed to prepare save directory '{}': {}", dir, e);
 
@@ -396,11 +397,11 @@ pub(crate) fn prepare_save_directory(_app: &tauri::AppHandle) -> Result<String, 
     create_private_dir(&dir)
         .map_err(|e| format!("Failed to create save directory '{}': {}", dir, e))?;
 
-    // 上の比較は字句比較なので、custom: が symlink や .. 越しに作業ディレクトリを
-    // 指している場合をすり抜ける。すり抜けると「既存の権限に触らない」側へ回り、
-    // 旧版が残した 0755 のディレクトリにスクリーンショットを置き続けることになる。
-    // 実体で突き合わせて拾い直す (canonicalize は実在しないパスに失敗するので、
-    // 作った後に呼ぶ)。解決できなければ字句比較の結果をそのまま採る。
+    // The comparison above is lexical, so a custom: that points to the working directory through a
+    // symlink or .. slips through. If it slips through, it goes to the "do not touch existing
+    // permissions" side, and screenshots keep being placed in the 0755 directory an old version left.
+    // Match by the real path to catch it (canonicalize fails for nonexistent paths, so call it after
+    // creating). If it cannot be resolved, take the lexical comparison's result as is.
     if let (Ok(resolved), Ok(temp)) = (
         dunce::canonicalize(&dir),
         dunce::canonicalize(flashcap_temp_dir()),
@@ -414,10 +415,10 @@ pub(crate) fn prepare_save_directory(_app: &tauri::AppHandle) -> Result<String, 
     Ok(dir)
 }
 
-/// 設定から保存先ディレクトリを取得する
+/// Get the save folder from the settings
 /// "tmp" -> $TMPDIR/flashcap/
-/// "macos_default" -> macOS のスクリーンショット保存先
-/// "custom:<path>" -> カスタムパス
+/// "macos_default" -> the macOS screenshot location
+/// "custom:<path>" -> a custom path
 fn get_save_directory() -> String {
     let setting = config::get("save_directory")
         .and_then(|v| v.as_str().map(String::from))
@@ -425,8 +426,8 @@ fn get_save_directory() -> String {
 
     match setting.as_str() {
         "tmp" => default_save_directory(),
-        // 設定値の文字列は互換のため "macos_default" のまま。Windows では
-        // Win+PrintScreen の保存先 (ピクチャ\スクリーンショット) を指す
+        // The setting value string stays "macos_default" for compatibility. On Windows it points to
+        // the Win+PrintScreen location (Pictures\Screenshots)
         "macos_default" => get_os_screenshot_dir(),
         s if s.starts_with("custom:") => config::expand_home(s.strip_prefix("custom:").unwrap())
             .to_string_lossy()
@@ -435,19 +436,19 @@ fn get_save_directory() -> String {
     }
 }
 
-/// 設定値 "tmp" が指す実際のパス。設定値の文字列は互換のため "tmp" のまま残している
+/// The actual path the setting value "tmp" points to. The string stays "tmp" for compatibility
 fn default_save_directory() -> String {
     flashcap_temp_dir().to_string_lossy().to_string()
 }
 
-/// 既定の保存先の実パスを返す (Preferences の表示用)
-/// 環境によって変わるパスなので、画面にハードコードせずここから引く
+/// Return the real path of the default save folder (for display in Preferences)
+/// The path varies by environment, so it is looked up here instead of hard-coded in the UI
 #[tauri::command]
 fn get_default_save_directory() -> String {
     default_save_directory()
 }
 
-/// 保存先フォルダを Finder で開く（未キャプチャ時用。無ければ作成する）
+/// Open the save folder in Finder (for when nothing has been captured yet; create it if missing)
 #[tauri::command]
 fn open_save_directory(app: tauri::AppHandle) -> Result<(), String> {
     let dir = prepare_save_directory(&app)?;
@@ -466,8 +467,8 @@ pub(crate) fn open_directory(_app: &tauri::AppHandle, dir: &str) -> Result<(), S
     Ok(())
 }
 
-/// macOS 以外は opener プラグインに任せる。Windows の explorer.exe は成功しても
-/// 終了コード 1 を返すので、`open` と同じように終了コードで判定できない
+/// Outside macOS, leave it to the opener plugin. Windows's explorer.exe returns exit code 1 even on
+/// success, so the exit code cannot be used to judge it the way `open` can
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn open_directory(app: &tauri::AppHandle, dir: &str) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
@@ -476,7 +477,7 @@ pub(crate) fn open_directory(app: &tauri::AppHandle, dir: &str) -> Result<(), St
         .map_err(|e| format!("Failed to open save directory '{}': {}", dir, e))
 }
 
-/// macOS の screencapture デフォルト保存先を取得
+/// Get the macOS screencapture default save location
 #[cfg(target_os = "macos")]
 fn get_os_screenshot_dir() -> String {
     Command::new("defaults")
@@ -499,12 +500,12 @@ fn get_os_screenshot_dir() -> String {
         })
 }
 
-/// Windows の Win+PrintScreen の保存先 (ピクチャ\スクリーンショット) を取得
+/// Get the Windows Win+PrintScreen save location (Pictures\Screenshots)
 ///
-/// フォルダの実体は既知フォルダ (FOLDERID_Screenshots) で移動できるが、それを引くには
-/// Shell API (SHGetKnownFolderPath) が要る。既定の場所で足りるので、ピクチャ直下の
-/// Screenshots を返す (表示名は「スクリーンショット」でも、実際のフォルダ名は Screenshots)。
-/// ユーザーがフォルダを移動していた場合は追従しない。
+/// The folder itself is a known folder (FOLDERID_Screenshots) and can be moved, but reading it needs
+/// the Shell API (SHGetKnownFolderPath). The default location is enough, so return Screenshots
+/// directly under Pictures (even if the display name is localized, the actual folder name is
+/// Screenshots). If the user has moved the folder, this does not follow.
 #[cfg(not(target_os = "macos"))]
 fn get_os_screenshot_dir() -> String {
     dirs::picture_dir()
@@ -514,11 +515,11 @@ fn get_os_screenshot_dir() -> String {
         .unwrap_or_else(default_save_directory)
 }
 
-/// 撮影結果の保存先パスを組み立てる
+/// Build the save path for a capture result
 ///
-/// 保存先を用意できなかった場合はエラーを返して撮影を始めない。以前はここで
-/// 作成失敗を握り潰していたが、この関数は「所有者しか読めない場所に置く」という
-/// 保証を兼ねるようになったので、握り潰すと保証のないまま撮り続けることになる。
+/// If the save folder cannot be prepared, return an error and do not start the capture. Previously a
+/// creation failure was swallowed here, but this function now also carries the guarantee "place it
+/// where only the owner can read", so swallowing it would keep capturing without that guarantee.
 fn get_screenshot_path(app: &tauri::AppHandle) -> Result<String, String> {
     let dir = PathBuf::from(prepare_save_directory(app)?);
     let timestamp = Local::now().format("%Y%m%d-%H%M%S");
@@ -526,12 +527,12 @@ fn get_screenshot_path(app: &tauri::AppHandle) -> Result<String, String> {
     Ok(dir.join(filename).to_string_lossy().to_string())
 }
 
-/// サムネイルブラウザ (左サイドバー) を出しているか。フロントの `+page.svelte` と同じキー
+/// Whether the thumbnail browser (left sidebar) is shown. The same key as the frontend's `+page.svelte`
 const THUMBNAIL_SIDEBAR_KEY: &str = "thumbnail_sidebar";
 
-/// スクリーンショットの画像サイズに合わせてメインウインドウを拡大する
-/// 天地左右 +20px の余白を確保し、モニターの作業領域を上限とする
-/// ウインドウが画像より大きい場合は縮小しない
+/// Enlarge the main window to fit the screenshot's image size
+/// Keeps a +20px margin on all four sides, capped at the monitor's work area
+/// Does not shrink if the window is larger than the image
 fn resize_window_for_image(app: &tauri::AppHandle, width: usize, height: usize) {
     let Some(window) = app.get_webview_window("main") else {
         return;
@@ -541,14 +542,15 @@ fn resize_window_for_image(app: &tauri::AppHandle, width: usize, height: usize) 
     };
 
     let scale = monitor.scale_factor();
-    // **この 2 つは CSS 側と暗黙に結合している。** 片方だけ動かすと画像が等倍で表示されなくなる:
-    // - padding: viewport (`+page.svelte`) の `p-5`
-    // - toolbar_h: `Toolbar.svelte` の root `py-2` (8+8) + 最も高い子 `.tool-btn` の `h-8` (32)
-    //   + `border-b` (1) = 49。root の `min-h-[40px]` は下限にすぎず効いていない
-    //   (`.tool-settings` は `-my-2` で親の padding に食い込むので、ツールを開いても高さは変わらない)
-    // - sidebar_w: サムネイルブラウザ (`ThumbnailSidebar.svelte` の `w-56` = 224) を出している間だけ。
-    //   出し入れのたびにウインドウを広げ直しはしない (次に画像を読み込んだ時に効く)
-    // - chat_w: AI チャットのペイン (`ChatPane.svelte` の `w-90` = 360) を出している間だけ。同上
+    // **These two are implicitly coupled with the CSS.** Moving only one breaks the 1x image display:
+    // - padding: `p-5` of the viewport (`+page.svelte`)
+    // - toolbar_h: `py-2` (8+8) on the `Toolbar.svelte` root + `h-8` (32) of the tallest child `.tool-btn`
+    //   + `border-b` (1) = 49. The root's `min-h-[40px]` is only a lower bound and has no effect
+    //   (`.tool-settings` eats into the parent's padding with `-my-2`, so opening a tool does not change
+    //   the height)
+    // - sidebar_w: only while the thumbnail browser (`w-56` = 224 in `ThumbnailSidebar.svelte`) is shown.
+    //   The window is not re-enlarged each time it is toggled (it takes effect the next time an image is loaded)
+    // - chat_w: only while the AI chat pane (`w-90` = 360 in `ChatPane.svelte`) is shown. Same as above
     let padding = 20.0;
     let toolbar_h = 49.0;
     let sidebar_w = if config::get(THUMBNAIL_SIDEBAR_KEY)
@@ -566,25 +568,25 @@ fn resize_window_for_image(app: &tauri::AppHandle, width: usize, height: usize) 
         0.0
     };
 
-    // 画像の論理サイズ（screen points）
+    // Logical size of the image (screen points)
     let img_w = width as f64 / scale;
     let img_h = height as f64 / scale;
 
-    // 画像を等倍表示するのに必要なウインドウ内部サイズ
+    // Window inner size needed to show the image at 1x
     let desired_w = img_w + padding * 2.0 + sidebar_w + chat_w;
     let desired_h = img_h + padding * 2.0 + toolbar_h;
 
-    // 作業領域（メニューバー・Dock を除いた領域）の論理サイズ
+    // Logical size of the work area (the area excluding the menu bar and Dock)
     let work = monitor.work_area();
     let max_w = work.size.width as f64 / scale;
     let max_h = work.size.height as f64 / scale;
 
-    // 現在のウインドウ内部サイズ（論理ピクセル）
+    // Current window inner size (logical pixels)
     let Ok(cur) = window.inner_size() else { return };
     let cur_w = cur.width as f64 / scale;
     let cur_h = cur.height as f64 / scale;
 
-    // 現在より大きい場合のみ拡大、作業領域で上限
+    // Enlarge only if larger than now, capped at the work area
     let new_w = desired_w.max(cur_w).min(max_w);
     let new_h = desired_h.max(cur_h).min(max_h);
 
@@ -594,11 +596,11 @@ fn resize_window_for_image(app: &tauri::AppHandle, width: usize, height: usize) 
     }
 }
 
-/// HEIC/HEIF ファイルを macOS sips コマンドで PNG に変換してバイト列と寸法を返す
+/// Convert a HEIC/HEIF file to PNG with the macOS sips command and return the bytes and dimensions
 ///
-/// 中間 PNG は変換元の画像そのものなので、他アカウントから読める場所に置かない。
-/// work が生きている間だけ作業ディレクトリが存在し、以降どこで抜けても drop が
-/// 中間 PNG ごと消すので、明示的な後始末は書かない。
+/// The intermediate PNG is the source image itself, so it is not placed where other accounts can read
+/// it. The working directory exists only while work is alive, and wherever we exit from here on,
+/// drop removes it along with the intermediate PNG, so no explicit cleanup is written.
 #[cfg(target_os = "macos")]
 pub(crate) fn convert_heic_to_png(source_path: &str) -> Result<(Vec<u8>, u32, u32), String> {
     let work = create_private_workdir("heic", "converted.png")?;
@@ -623,26 +625,26 @@ pub(crate) fn convert_heic_to_png(source_path: &str) -> Result<(Vec<u8>, u32, u3
     Ok((png_data, img.width(), img.height()))
 }
 
-/// sips は macOS にしか無く、image crate も HEIC を読めない
+/// sips exists only on macOS, and the image crate cannot read HEIC
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn convert_heic_to_png(_source_path: &str) -> Result<(Vec<u8>, u32, u32), String> {
     Err("HEIC / HEIF images can only be opened on macOS".to_string())
 }
 
-/// 画像ファイルを読み込んで ScreenshotResult を生成
+/// Read an image file and build a ScreenshotResult
 fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
     if !std::path::Path::new(&file_path).exists() {
         return Err("Image file does not exist".to_string());
     }
 
-    // std::fs::canonicalize は Windows で \\?\C:\... (verbatim パス) を返し、それがパス欄や
-    // コピーしたパスにそのまま出る。dunce は通常のパスで表せる時はその形で返す
-    // (Unix では std と同じ)。突き合わせる側もすべて dunce で揃えること
+    // On Windows std::fs::canonicalize returns \\?\C:\... (a verbatim path), which would show up as is
+    // in the path field and in copied paths. dunce returns the normal form when the path can be
+    // expressed as one (on Unix it is the same as std). Everything it is matched against must use dunce too
     let absolute_path = dunce::canonicalize(&file_path)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or(file_path);
 
-    // HEIC/HEIF は image crate が非対応のため macOS sips で PNG に変換
+    // The image crate does not support HEIC/HEIF, so convert to PNG with macOS sips
     let ext = std::path::Path::new(&absolute_path)
         .extension()
         .and_then(|e| e.to_str())
@@ -666,7 +668,7 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
     let img = image::load_from_memory(&img_data)
         .map_err(|e| format!("Failed to decode image: {}", e))?;
 
-    // PNG 以外の形式は PNG にエンコードし直す
+    // Re-encode formats other than PNG as PNG
     let png_data = if image::guess_format(&img_data).map(|f| f == image::ImageFormat::Png).unwrap_or(false) {
         img_data
     } else {
@@ -685,15 +687,16 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
     })
 }
 
-/// 撮影 (screencapture の対話選択) が進行中の数
+/// Number of captures (screencapture's interactive selection) in progress
 ///
-/// メニューバーのメニューはフロントの `isCapturing` を見られないので、撮影コマンドの側で
-/// 数える。撮影中に別の撮影・録画・OCR を始めたりメインウインドウを出したりすると、
-/// 進行中の撮影に写り込むか、screencapture が 2 つ並ぶ (menu_bar.rs)
+/// The menu bar menu cannot see the frontend's `isCapturing`, so the capture commands count them.
+/// Starting another capture, recording or OCR, or showing the main window, during a capture either
+/// gets it into the capture in progress or runs two screencaptures side by side (menu_bar.rs)
 static CAPTURES_IN_PROGRESS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// 撮影中の印。生きている間だけ CAPTURES_IN_PROGRESS に数える (エラーやキャンセルで抜けても戻る)
+/// Marker of a capture in progress. Counted in CAPTURES_IN_PROGRESS only while alive (restored even
+/// when exiting on an error or cancellation)
 pub(crate) struct CaptureInProgress;
 
 impl CaptureInProgress {
@@ -732,11 +735,11 @@ async fn take_screenshot_interactive(
     Ok(result)
 }
 
-/// 画面を撮って file_path に PNG で書く (macOS: screencapture の対話選択)
+/// Capture the screen and write it to file_path as PNG (macOS: screencapture's interactive selection)
 ///
-/// delay_seconds があればタイマー付き (-T)。ユーザーが範囲選択を Esc で取り消すと
-/// screencapture は非 0 で終わるので、"cancelled" を含むエラーにする
-/// (フロントはこの文字列でキャンセルとエラーを見分ける)。
+/// With delay_seconds, a timer is used (-T). When the user cancels the area selection with Esc,
+/// screencapture exits non-zero, so this becomes an error containing "cancelled"
+/// (the frontend tells cancellation from errors by this string).
 #[cfg(target_os = "macos")]
 async fn capture_screen_to(
     _app: &tauri::AppHandle,
@@ -764,15 +767,16 @@ async fn capture_screen_to(
     Ok(())
 }
 
-/// 画面を撮って file_path に PNG で書く (Windows: マウスカーソルのあるモニターの上で範囲を選ばせる)
+/// Capture the screen and write it to file_path as PNG (Windows: select an area on the monitor under
+/// the mouse cursor)
 ///
-/// Windows には screencapture -i に当たる「範囲を選ばせて撮る」コマンドが無いので、
-/// 先にモニター 1 枚を丸ごと撮り、その静止画の上で矩形を選ばせて切り出す
-/// (region_capture.rs。Enter で選ばずにモニター全体、Esc でやめる)。
+/// Windows has no command equivalent to screencapture -i that "lets you select an area and captures
+/// it", so the whole monitor is captured first, and a rectangle is selected over that still image and
+/// cropped out (region_capture.rs. Enter takes the whole monitor without selecting, Esc cancels).
 ///
-/// 撮る前に少し待つ。フロントの captureScreen() は hide() の完了を待ってから
-/// このコマンドを呼ぶが、Windows はウインドウを消すアニメーションが hide() の
-/// 戻りより後まで残り、すぐ撮ると消えかけの自分が写り込む。
+/// Wait a little before capturing. The frontend's captureScreen() calls this command after waiting
+/// for hide() to complete, but on Windows the animation that removes the window lasts past the return
+/// of hide(), and capturing right away gets our half-vanished window into the capture.
 #[cfg(windows)]
 async fn capture_screen_to(
     app: &tauri::AppHandle,
@@ -786,7 +790,7 @@ async fn capture_screen_to(
         .max(HIDE_SETTLE);
     tokio::time::sleep(delay).await;
 
-    // タイマーの間にカーソルを動かしたモニターを撮れるよう、待った後で位置を取る
+    // Take the position after waiting, so that the monitor the cursor was moved to during the timer is captured
     let cursor = app
         .cursor_position()
         .map_err(|e| format!("Failed to get the cursor position: {}", e))?;
@@ -803,7 +807,8 @@ async fn capture_screen_to(
         selected
             .write_to(&mut png, image::ImageFormat::Png)
             .map_err(|e| format!("Failed to encode the screenshot: {}", e))?;
-        // 名前 (flashcap-<秒>.png) が予測できるので、撮影結果も symlink を辿らずに書く
+        // The name (flashcap-<seconds>.png) is predictable, so the capture is also written without
+        // following symlinks
         write_without_following_symlinks(&file_path, &png.into_inner())
             .map_err(|e| format!("Failed to write the screenshot: {}", e))
     })
@@ -811,7 +816,8 @@ async fn capture_screen_to(
     .map_err(|e| format!("Screen capture task failed: {}", e))?
 }
 
-/// (x, y) を含むモニター全体を撮り、オーバーレイを重ねる位置 (物理ピクセル) と一緒に返す
+/// Capture the whole monitor containing (x, y) and return it with the position (physical pixels) to
+/// place the overlay at
 #[cfg(windows)]
 fn capture_monitor_at(
     x: i32,
@@ -819,8 +825,8 @@ fn capture_monitor_at(
 ) -> Result<(image::RgbaImage, region_capture::OverlayGeometry), String> {
     let monitor = xcap::Monitor::from_point(x, y)
         .or_else(|_| {
-            // カーソルの位置がどのモニターにも入らない (取り外した直後等) 時は
-            // プライマリを撮る
+            // When the cursor position is on no monitor (e.g. right after one was disconnected),
+            // capture the primary one
             xcap::Monitor::all()?
                 .into_iter()
                 .find(|m| m.is_primary().unwrap_or(false))
@@ -830,7 +836,7 @@ fn capture_monitor_at(
     let image = monitor
         .capture_image()
         .map_err(|e| format!("Failed to capture the screen: {}", e))?;
-    // オーバーレイはモニターにぴったり重ねる。大きさは撮れた画像の寸法 (物理ピクセル)
+    // The overlay is laid exactly over the monitor. Its size is the captured image's dimensions (physical pixels)
     let position_error = |e: xcap::XCapError| format!("Failed to get the monitor position: {}", e);
     let geometry = region_capture::OverlayGeometry {
         x: monitor.x().map_err(position_error)?,
@@ -841,7 +847,7 @@ fn capture_monitor_at(
     Ok((image, geometry))
 }
 
-/// macOS と Windows 以外は配布していない。コンパイルを通すためだけの実装
+/// Not distributed for anything other than macOS and Windows. An implementation only so that it compiles
 #[cfg(not(any(target_os = "macos", windows)))]
 async fn capture_screen_to(
     _app: &tauri::AppHandle,
@@ -851,7 +857,7 @@ async fn capture_screen_to(
     Err("Screen capture is not supported on this platform".to_string())
 }
 
-/// ウィンドウキャプチャー時のドロップシャドウを除外するか（デフォルト true）
+/// Whether to exclude the drop shadow in window captures (default true)
 #[cfg(target_os = "macos")]
 fn get_exclude_shadow() -> bool {
     config::get("exclude_shadow")
@@ -859,7 +865,7 @@ fn get_exclude_shadow() -> bool {
         .unwrap_or(true)
 }
 
-/// 設定からタイマー秒数を取得（デフォルト5秒）
+/// Get the timer seconds from the settings (default 5 seconds)
 pub(crate) fn get_timer_delay() -> u32 {
     config::get("timer_delay")
         .and_then(|v| v.as_u64())
@@ -867,8 +873,8 @@ pub(crate) fn get_timer_delay() -> u32 {
         .unwrap_or(5)
 }
 
-/// タイマー付きスクリーンショット
-/// async にすることで -T 待機中にアプリがフリーズしない
+/// Timer screenshot
+/// Being async keeps the app from freezing while -T waits
 #[tauri::command]
 async fn take_screenshot_timer(
     app: tauri::AppHandle,
@@ -888,29 +894,29 @@ async fn take_screenshot_timer(
     Ok(result)
 }
 
-/// ユーザーが自分で開いた画像ファイルの実パス
+/// Real paths of image files the user opened themselves
 ///
-/// 保存先ディレクトリの外にある画像でも、**ユーザー自身が開いたもの**は Cmd+S で
-/// 元ファイルを上書きできる必要がある。保存先の封じ込め (write_image_within) は
-/// 「予測できる名前で書き出す撮影画像」を守るための仕組みで、ユーザーがパスを
-/// 指定して開いたファイルまで書けなくする意図は無い。
+/// Even for an image outside the save folder, **one the user opened themselves** must be
+/// overwritable with Cmd+S. The save folder containment (write_image_within) is a mechanism to
+/// protect "captured images written under predictable names", and is not meant to prevent writing
+/// files the user opened by specifying a path.
 ///
-/// 記録するのは canonicalize 済みのパスだけ。symlink やリダイレクトを解決した後の
-/// 実体で突き合わせるので、後から同名の symlink を置かれても許可対象は増えない。
+/// Only canonicalized paths are recorded. Matching is done on the real file after resolving symlinks
+/// and redirects, so placing a symlink of the same name later does not widen what is allowed.
 #[derive(Default)]
 struct OpenedImages {
     inner: std::sync::Mutex<std::collections::VecDeque<PathBuf>>,
 }
 
-/// 覚えておく件数の上限。上書き許可を無制限に溜め込まないための蓋で、
-/// 「開いた画像を保存する」という使い方には十分な数。
+/// Upper limit of entries remembered. A cap so that overwrite permissions do not pile up without
+/// limit; enough for the use of "saving an image you opened".
 const OPENED_IMAGES_LIMIT: usize = 64;
 
 impl OpenedImages {
     fn remember(&self, path: &Path) {
-        // load_image_result は canonicalize に失敗した場合だけ元のパスを返すので、
-        // ここでも解決を試みる。実体で突き合わせないと write 側の canonicalize 済み
-        // パスと一致せず、上書きが許可されない
+        // load_image_result returns the original path only when canonicalize fails, so try resolving
+        // here too. Without matching on the real file, it would not match the canonicalized path on
+        // the write side, and overwriting would not be allowed
         let path = &dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let Ok(mut paths) = self.inner.lock() else {
             return;
@@ -932,7 +938,7 @@ impl OpenedImages {
     }
 }
 
-/// 外部からの画像ファイルを開く
+/// Open an image file from outside
 #[tauri::command]
 fn load_image_file(
     app: tauri::AppHandle,
@@ -941,28 +947,29 @@ fn load_image_file(
     defer_resize: Option<bool>,
 ) -> Result<ScreenshotResult, String> {
     let result = load_image_result(path)?;
-    // load_image_result が返す file_path は canonicalize 済み。これを覚えておくと
-    // 保存先の外にあるファイルでも Cmd+S で上書きできる
+    // The file_path returned by load_image_result is canonicalized. Remembering it lets Cmd+S
+    // overwrite even a file outside the save folder
     opened.remember(Path::new(&result.file_path));
-    // サムネイルブラウザは、読み込んだ画像で差し替えるかを読み込みの後で決める
-    // (その間に撮影等で画像が変わっていたら捨てる)。捨てる画像に合わせてウインドウを
-    // 広げないよう、差し替えると決めてから fit_window_to_image を呼ぶ
+    // The thumbnail browser decides whether to replace with the loaded image after loading
+    // (if the image changed in the meantime through a capture etc., it is discarded). So as not to
+    // enlarge the window for an image that will be discarded, fit_window_to_image is called once
+    // replacing is decided
     if !defer_resize.unwrap_or(false) {
         resize_window_for_image(&app, result.width, result.height);
     }
     Ok(result)
 }
 
-/// load_image_file を defer_resize で呼んだ後、差し替えると決めた画像に合わせてウインドウを広げる
+/// After calling load_image_file with defer_resize, enlarge the window to fit the image chosen to replace with
 #[tauri::command]
 fn fit_window_to_image(app: tauri::AppHandle, width: usize, height: usize) {
     resize_window_for_image(&app, width, height);
 }
 
-/// symlink を辿らずにファイルを書く
+/// Write a file without following symlinks
 ///
-/// `std::fs::write` は symlink を辿るので、書き込み先の名前が予測できる場所では
-/// 使えない。`O_NOFOLLOW` を付けると、対象が symlink だった時点で ELOOP になる。
+/// `std::fs::write` follows symlinks, so it cannot be used where the name being written is
+/// predictable. With `O_NOFOLLOW`, it fails with ELOOP as soon as the target is a symlink.
 #[cfg(unix)]
 pub(crate) fn write_without_following_symlinks(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -977,18 +984,18 @@ pub(crate) fn write_without_following_symlinks(path: &Path, bytes: &[u8]) -> std
     file.write_all(bytes)
 }
 
-/// Windows 版。O_NOFOLLOW の代わりに FILE_FLAG_OPEN_REPARSE_POINT で開く
+/// Windows version. Opens with FILE_FLAG_OPEN_REPARSE_POINT instead of O_NOFOLLOW
 ///
-/// このフラグで開くと、対象が symlink (reparse point) でもリンク先へは辿らない。
-/// ただし「リンク自体を開いて書く」ことになり、Unix のように失敗はしないので、
-/// 先に symlink_metadata で見て symlink なら書かずにエラーにする (エラーの形を
-/// Unix 版と揃えるため)。検査と open の間に最終要素を差し替えられても、open が
-/// リンクを辿らないのでリンク先には書かない。
+/// Opened with this flag, even if the target is a symlink (reparse point) the link is not followed.
+/// However, this means "open the link itself and write to it", which does not fail the way Unix
+/// does, so we first look with symlink_metadata and, if it is a symlink, return an error without
+/// writing (to match the error shape of the Unix version). Even if the final element is swapped
+/// between the check and open, open does not follow links, so nothing is written to the target.
 ///
-/// **守っているのは最終要素だけ** (Unix の O_NOFOLLOW と同じ範囲)。途中のディレクトリを
-/// junction / mount point に差し替えられると、その先へ書くことになる。既定の置き場
-/// (%TEMP%\flashcap) はユーザー専用の ACL で他人が差し替えられないことに頼っており、
-/// custom: の任意フォルダはそのフォルダの ACL 次第 (残存リスク)。
+/// **Only the final element is protected** (the same scope as Unix's O_NOFOLLOW). If a directory
+/// along the way is swapped for a junction / mount point, the write goes there. The default location
+/// (%TEMP%\flashcap) relies on its user-private ACL so that others cannot swap it; an arbitrary
+/// custom: folder depends on that folder's ACL (residual risk).
 #[cfg(windows)]
 pub(crate) fn write_without_following_symlinks(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
@@ -1015,8 +1022,8 @@ pub(crate) fn write_without_following_symlinks(path: &Path, bytes: &[u8]) -> std
     file.write_all(bytes)
 }
 
-/// `dir` の中で、まだ何も無い (symlink も無い) `<stem>.<ext>` / `<stem>-2.<ext>` / ... を返す。
-/// 1000 個埋まっていたら最後の候補を返す (書き込み側が上書きするだけで、ここで失敗にはしない)
+/// Return a `<stem>.<ext>` / `<stem>-2.<ext>` / ... in `dir` where nothing exists yet (not even a symlink).
+/// If 1000 are taken, return the last candidate (the writer just overwrites; this does not fail here)
 fn unused_file_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let mut candidate = dir.join(format!("{}.{}", stem, ext));
     for n in 2..=1000 {
@@ -1028,7 +1035,7 @@ fn unused_file_path(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     candidate
 }
 
-/// クリップボードから貼り付けた画像を保存する
+/// Save an image pasted from the clipboard
 #[tauri::command]
 fn save_pasted_image(
     app: tauri::AppHandle,
@@ -1038,9 +1045,9 @@ fn save_pasted_image(
 ) -> Result<ScreenshotResult, String> {
     let dir = PathBuf::from(prepare_save_directory(&app)?);
     let timestamp = Local::now().format("%Y%m%d-%H%M%S");
-    // 同じ秒に貼ると名前がぶつかる。上書きすると、直前に貼って注釈を書き戻した画像を
-    // 黙って消すことになる (New Image from Clipboard は書き戻してから差し替えるので特に。
-    // CYBERNEURA-DEV-1295)。空いている名前に -2, -3 ... を付けて逃がす
+    // Pasting within the same second makes the names collide. Overwriting would silently delete the
+    // image that was just pasted and had its annotations written back (especially since New Image from
+    // Clipboard writes back before replacing. CYBERNEURA-DEV-1295). Escape to a free name with -2, -3 ...
     let file_path = unused_file_path(&dir, &format!("flashcap-paste-{}", timestamp), "png")
         .to_string_lossy()
         .to_string();
@@ -1048,14 +1055,14 @@ fn save_pasted_image(
     let bytes = STANDARD
         .decode(&data_base64)
         .map_err(|e| format!("Failed to decode base64: {}", e))?;
-    // O_NOFOLLOW で書く。名前が予測できる (`flashcap-paste-<秒>.png`) ので、
-    // 先置きされた symlink を辿ると別のファイルへ書かされる。
-    // (名前は上の unused_file_path で空いているものを選んでいるが、選んでから書くまでの間に
-    // 置かれる symlink はここで防ぐ)
+    // Write with O_NOFOLLOW. The name is predictable (`flashcap-paste-<seconds>.png`), so following
+    // a planted symlink would make us write to a different file.
+    // (The name is chosen as a free one by unused_file_path above, but a symlink placed between
+    // choosing and writing is stopped here)
     write_without_following_symlinks(Path::new(&file_path), &bytes)
         .map_err(|e| format!("Failed to write file: {}", e))?;
-    // 撮影 (load_image_result) と同じく実体のパスで返す。保存先が symlink や .. を含むと、
-    // 字句のままではサムネイルブラウザの一覧 (実体のパス) と突き合わなくなる
+    // Return the real path, as for captures (load_image_result). If the save folder contains a
+    // symlink or .., the lexical path would not match the thumbnail browser's list (real paths)
     let file_path = dunce::canonicalize(&file_path)
         .map(|p| p.to_string_lossy().to_string())
         .unwrap_or(file_path);
@@ -1071,8 +1078,8 @@ fn save_pasted_image(
     })
 }
 
-/// base64 PNG データをファイルに書き出す
-/// パスは保存先ディレクトリ内か、ユーザーが自分で開いた画像に制限する
+/// Write base64 PNG data to a file
+/// The path is restricted to the save folder, or to images the user opened themselves
 #[tauri::command]
 fn write_image_to_file(
     app: tauri::AppHandle,
@@ -1081,8 +1088,8 @@ fn write_image_to_file(
     data_base64: String,
     project: Option<projects::ProjectInput>,
 ) -> Result<Option<String>, String> {
-    // 注釈済み画像もスクリーンショットと同じ中身なので、撮影と同じ経路で用意する。
-    // 併せて、保存先がまだ無い場合に canonicalize が失敗して書き出せない問題も消える
+    // An annotated image has the same contents as a screenshot, so it is prepared the same way as a
+    // capture. This also removes the problem of canonicalize failing when the save folder does not exist yet
     let save_dir = dunce::canonicalize(prepare_save_directory(&app)?)
         .map_err(|e| format!("Failed to resolve save directory: {}", e))?;
     let target = write_image_within(&save_dir, &opened.snapshot(), &path, &data_base64)?;
@@ -1095,11 +1102,11 @@ fn write_image_to_file(
     ))
 }
 
-/// 保存先ディレクトリの中、またはユーザーが開いた画像に限って base64 の画像を書き出す
+/// Write a base64 image only inside the save folder, or to an image the user opened
 ///
-/// save_dir と opened を引数に取るのは、この判定と書き込みだけを AppHandle から
-/// 切り離してテストできるようにするため。実際の呼び出しは write_image_to_file から。
-/// save_dir と opened の各要素は canonicalize 済みであることが前提 (呼び出し側で解決する)。
+/// save_dir and opened are taken as arguments so that this check and the write alone can be tested
+/// apart from the AppHandle. Real calls come from write_image_to_file.
+/// save_dir and each element of opened are assumed to be canonicalized (resolved by the caller).
 fn write_image_within(
     save_dir: &Path,
     opened: &[PathBuf],
@@ -1108,7 +1115,7 @@ fn write_image_within(
 ) -> Result<PathBuf, String> {
     let target = dunce::canonicalize(path)
         .or_else(|_| {
-            // ファイルが未作成の場合、親ディレクトリで検証
+            // If the file does not exist yet, check with the parent directory
             std::path::Path::new(path)
                 .parent()
                 .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no parent"))
@@ -1117,9 +1124,9 @@ fn write_image_within(
         })
         .map_err(|e| format!("Failed to resolve path: {}", e))?;
 
-    // 保存先の外でも、ユーザーが自分で開いた画像そのものへの上書きは許す
-    // (「開いて注釈して Cmd+S で元ファイルを更新する」が使い方の 1 つのため)。
-    // 許すのは実体が一致する 1 ファイルだけで、そのディレクトリは開放しない。
+    // Even outside the save folder, overwriting the very image the user opened is allowed
+    // (because "open, annotate and update the original file with Cmd+S" is one of the uses).
+    // Only the one file whose real path matches is allowed; its directory is not opened up.
     if !target.starts_with(save_dir) && !opened.iter().any(|p| p == &target) {
         return Err(format!(
             "Path '{}' is outside the save directory '{}'",
@@ -1131,38 +1138,37 @@ fn write_image_within(
     let bytes = STANDARD
         .decode(data_base64)
         .map_err(|e| format!("Failed to decode base64: {}", e))?;
-    // 元ファイルを上書きする場合、中身は PNG のままだと拡張子と食い違う。
-    // 拡張子に合わせて詰め直してから書く
+    // When overwriting the original file, keeping the contents as PNG would disagree with the
+    // extension. Re-encode to match the extension before writing
     let bytes = encode_for_target_format(&target, bytes)?;
-    // O_NOFOLLOW で書く。上の封じ込め検査は **リンク先が存在しない symlink
-    // (dangling symlink) をすり抜ける**: canonicalize は ENOENT で失敗し、
-    // フォールバックの「親を canonicalize してファイル名を join」がリンクを
-    // 解決しないまま save_dir 内のパスを組み立てるため。そこへ std::fs::write を
-    // 使うと、リンクを辿って save_dir の外にファイルが作られる。
-    // 名前は flashcap-<秒>.png で予測できるので、保存先に書ける相手なら先置きできる
-    // (既定の作業ディレクトリは purge されるが、custom: の任意フォルダは締め直さない)。
-    // truncate は残す — 注釈済み画像で元ファイルを上書きするのは正常系。
+    // Write with O_NOFOLLOW. The containment check above **lets a symlink whose target does not exist
+    // (a dangling symlink) slip through**: canonicalize fails with ENOENT, and the fallback "canonicalize
+    // the parent and join the file name" builds a path inside save_dir without resolving the link.
+    // Using std::fs::write there would follow the link and create a file outside save_dir.
+    // The name flashcap-<seconds>.png is predictable, so anyone who can write to the save folder can
+    // plant one (the default working directory is purged, but an arbitrary custom: folder is not re-tightened).
+    // Keep truncate — overwriting the original file with the annotated image is the normal case.
     write_without_following_symlinks(&target, &bytes)
         .map_err(|e| format!("Failed to write file: {}", e))?;
     Ok(target)
 }
 
-/// JPEG で書き戻す時の品質 (image crate の既定は 75)
+/// Quality when writing back as JPEG (the image crate's default is 75)
 ///
-/// 上書き保存なので、開いて保存するたびに劣化が積み上がる。写真の上に注釈を載せる
-/// 使い方では輪郭のリンギングが目に見えるため、既定より高めに取る。
+/// It is an overwrite, so degradation accumulates every time the image is opened and saved. When
+/// annotating on top of photos, ringing around edges becomes visible, so it is set higher than the default.
 const JPEG_QUALITY: u8 = 92;
 
-/// PNG バイト列を、上書き先の拡張子に合わせた形式へ詰め直す
+/// Re-encode PNG bytes into the format matching the extension of the file being overwritten
 ///
-/// フロントが渡してくるのは常に PNG だが、上書き先はユーザーが開いた画像
-/// (JPEG / HEIC など) でもありうる。中身と拡張子が食い違うファイルを作らないよう、
-/// 書く直前にここで揃える。
+/// The frontend always passes PNG, but the target may be an image the user opened (JPEG / HEIC etc.).
+/// To avoid creating a file whose contents and extension disagree, they are aligned here right
+/// before writing.
 ///
-/// **変換できない拡張子では書かずにエラーにする。** PNG のまま書くと、拡張子は
-/// 元のままで中身だけ差し替わった開けないファイルが残り、しかも上書きなので原本が
-/// 戻せない。Flashcap が開ける形式 (SUPPORTED_IMAGE_EXTENSIONS) はすべて変換先が
-/// あるので、この分岐に来るのは想定外の拡張子だけ。
+/// **For an extension that cannot be encoded, return an error without writing.** Writing PNG as is
+/// would leave an unopenable file with the original extension and only the contents replaced, and
+/// since it is an overwrite the original could not be recovered. Every format Flashcap can open
+/// (SUPPORTED_IMAGE_EXTENSIONS) has an encoder, so only unexpected extensions reach this branch.
 fn encode_for_target_format(target: &Path, png_bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     let ext = target
         .extension()
@@ -1172,8 +1178,8 @@ fn encode_for_target_format(target: &Path, png_bytes: Vec<u8>) -> Result<Vec<u8>
 
     match ext.as_str() {
         "png" | "" => Ok(png_bytes),
-        // image crate は HEIC を書けないので、読み込みと同じく sips に任せる
-        // (sips のフォーマット名は .heif に対しても "heic")
+        // The image crate cannot write HEIC, so leave it to sips, as for reading
+        // (sips's format name is "heic" for .heif too)
         "heic" | "heif" => convert_png_to_heic(&png_bytes),
         _ => {
             let format = image::ImageFormat::from_extension(&ext)
@@ -1183,12 +1189,12 @@ fn encode_for_target_format(target: &Path, png_bytes: Vec<u8>) -> Result<Vec<u8>
                 })?;
             let img = image::load_from_memory(&png_bytes)
                 .map_err(|e| format!("Failed to decode image: {}", e))?;
-            // 色深度・チャンネル数をエンコーダーが必ず扱える形に揃える。
-            // 元画像がグレースケールや 16bit のまま来ることがあり、渡す形式によっては
-            // Unsupported で落ちる。JPEG だけはアルファを扱えないので RGB8 にする
+            // Normalize the color depth and channel count to a form every encoder can handle.
+            // The original image may come as grayscale or 16-bit, which fails with Unsupported for
+            // some formats. Only JPEG cannot handle alpha, so it gets RGB8
             let mut out = std::io::Cursor::new(Vec::new());
             if format == image::ImageFormat::Jpeg {
-                // 既定の品質 (75) だと、上書きのたびに写真と注釈の輪郭が目に見えて劣化する
+                // At the default quality (75), photos and annotation edges visibly degrade with every overwrite
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)
                     .encode_image(&image::DynamicImage::ImageRgb8(img.to_rgb8()))
                     .map_err(|e| format!("Failed to encode {}: {}", ext, e))?;
@@ -1202,7 +1208,7 @@ fn encode_for_target_format(target: &Path, png_bytes: Vec<u8>) -> Result<Vec<u8>
     }
 }
 
-/// sips で PNG を HEIC へ変換する (macOS 専用。convert_heic_to_png の逆方向)
+/// Convert PNG to HEIC with sips (macOS only. The reverse of convert_heic_to_png)
 #[cfg(target_os = "macos")]
 fn convert_png_to_heic(png_bytes: &[u8]) -> Result<Vec<u8>, String> {
     let work = create_private_workdir("encode", "source.png")?;
@@ -1231,15 +1237,15 @@ fn convert_png_to_heic(_png_bytes: &[u8]) -> Result<Vec<u8>, String> {
     Err("Saving as HEIC / HEIF is only supported on macOS".to_string())
 }
 
-/// flashcap://ocr でヘッドレス OCR が要求されたか。
+/// Whether headless OCR was requested with flashcap://ocr.
 ///
-/// URL は setup の後に `RunEvent::Opened` で届くため、コールド起動では「フロントの
-/// 描画完了を待ってウィンドウを表示する」通常の初期化と OCR が並走する。撮影中に
-/// ウィンドウが出てくると、それがそのまま撮影範囲に写り込む。
+/// The URL arrives via `RunEvent::Opened` after setup, so on a cold start OCR runs in parallel with
+/// the normal initialization that "waits for the frontend to finish painting and shows the window".
+/// If the window appears during the capture, it ends up in the capture area as is.
 ///
-/// 起動中に届いた場合の隠す処理 (Opened 側の hide) と対になっていて、こちらは
-/// 「これから出てくるのを止める」役割。FrontendHandshake と違って読むだけなので、
-/// 状態管理を足さず static で持つ。
+/// It pairs with the hiding done when it arrives while running (the hide on the Opened side); this
+/// one's role is "stop it from appearing from now on". Unlike FrontendHandshake it is only read, so
+/// it is kept in a static without adding state management.
 static HEADLESS_OCR_REQUESTED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
 
@@ -1247,23 +1253,23 @@ fn headless_ocr_requested() -> bool {
     HEADLESS_OCR_REQUESTED.load(std::sync::atomic::Ordering::SeqCst)
 }
 
-/// フロント (WebView) の準備待ちハンドシェイク状態
+/// Handshake state waiting for the frontend (WebView) to be ready
 ///
-/// キャプチャー開始経路 (--capture コールド / single-instance 再起動 /
-/// macOS の flashcap://capture) は、いずれも「ウィンドウは show せず do-capture のみ送り、
-/// 表示は captureScreen() の撮影完了後 show に一任する」設計に統一している。
-/// ただしコールド起動 (WebView 未ロード) では do-capture が登録前のリスナーに届かず
-/// 取りこぼすため、frontend-ready 受信を待ってから emit する必要がある。
+/// The capture start routes (--capture cold start / single-instance relaunch / macOS's
+/// flashcap://capture) are all unified on the design "do not show the window, only send do-capture,
+/// and leave showing it to the show in captureScreen() after the capture finishes".
+/// However, on a cold start (WebView not yet loaded) no listener is registered yet, so do-capture
+/// reaches nobody and is dropped; it must be emitted after frontend-ready is received.
 ///
-/// **ファイルを開く経路 (Finder の「このアプリケーションで開く」/ Dock へのドロップ) も
-/// 同じ取りこぼしをする。** macOS は起動直後に application:openURLs: を送るため、
-/// アプリが起動していない状態から開くと open-file が必ず捨てられる。だからここは
-/// キャプチャー専用ではなく「フロントが用意できるまで仕事を預かる場所」として持つ。
+/// **The routes that open files (Finder's "Open With" / dropping onto the Dock) drop events the same
+/// way.** macOS sends application:openURLs: right after launch, so opening from a state where the app
+/// is not running always discards open-file. So this is kept not as something capture-only but as
+/// "the place that holds work until the frontend is ready".
 ///
-/// frontend_ready と待ち行列を別々の Atomic / Mutex に分けると
-/// 「request 側が ready=false を見る → mark_ready 側が ready=true にして待ち行列が空だと見る
-///  → request 側が待ち行列に積む」の順で通知が永久に飛ばない lost-wakeup が起きうるため、
-/// 1 つの Mutex で原子的に判定する。
+/// Splitting frontend_ready and the queue into separate Atomics / Mutexes could cause a lost wakeup
+/// in which the notification never goes out, in the order "the request side sees ready=false → the
+/// mark_ready side sets ready=true and sees the queue empty → the request side pushes onto the queue",
+/// so it is decided atomically with a single Mutex.
 #[derive(Default)]
 struct FrontendHandshake {
     inner: std::sync::Mutex<HandshakeInner>,
@@ -1272,20 +1278,20 @@ struct FrontendHandshake {
 #[derive(Default)]
 struct HandshakeInner {
     frontend_ready: bool,
-    /// frontend-ready より前に予約された撮影。後から来た予約が勝つ
+    /// A capture reserved before frontend-ready. A later reservation wins
     capture_pending: Option<CaptureKind>,
-    /// frontend-ready より前に届いた「開くべき画像」のパス
+    /// Paths of "images to open" that arrived before frontend-ready
     pending_files: Vec<String>,
-    /// frontend-ready より前に届いた「撮影ボタンを点滅させよ」(Windows の flashcap://capture)
+    /// "Flash the capture button" that arrived before frontend-ready (Windows's flashcap://capture)
     reactivate_pending: bool,
 }
 
-/// 撮影の種類
+/// Kind of capture
 ///
-/// do-capture の payload として、フロントの `captureScreen()` に実行させる
-/// コマンド名を渡す。**予約 (capture_pending) にも種類ごと持たせる。** メニューバーの
-/// 「タイマー付きで撮影」がコールド起動の直後に押されると、種類を持たない予約では
-/// 通常の撮影に化けるため
+/// As the do-capture payload, the command name for the frontend's `captureScreen()` to run is
+/// passed. **The reservation (capture_pending) keeps the kind too.** If the menu bar's "capture with
+/// timer" is pressed right after a cold start, a reservation without a kind would turn it into a
+/// normal capture
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CaptureKind {
     Interactive,
@@ -1301,7 +1307,7 @@ impl CaptureKind {
     }
 }
 
-/// frontend-ready 受信時に取り出す、溜まっていた仕事
+/// Pending work taken out when frontend-ready is received
 struct PendingWork {
     capture: Option<CaptureKind>,
     files: Vec<String>,
@@ -1309,14 +1315,14 @@ struct PendingWork {
 }
 
 impl FrontendHandshake {
-    /// ロックを取得する。poison (ロック保持中の panic) しても回復して継続する。
-    /// GUI アプリではここで panic 連鎖させてプロセスを落とすより、状態を読めるだけ
-    /// 読んで進む方が被害が小さい。
+    /// Take the lock. Even if poisoned (a panic while holding the lock), recover and continue.
+    /// In a GUI app, reading what state can be read and moving on does less damage than chaining
+    /// panics here and bringing the process down.
     fn lock(&self) -> std::sync::MutexGuard<'_, HandshakeInner> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// frontend-ready 受信を記録し、溜まっていた仕事を取り出す (取り出したぶんは消す)。
+    /// Record that frontend-ready was received and take out the pending work (what is taken is cleared).
     fn mark_ready(&self) -> PendingWork {
         let mut s = self.lock();
         s.frontend_ready = true;
@@ -1327,9 +1333,9 @@ impl FrontendHandshake {
         }
     }
 
-    /// 撮影ボタンの点滅 (reactivate) を要求する。frontend が ready 済みなら true
-    /// (即 show + emit すべき)、未 ready なら予約だけして false を返す
-    /// (frontend-ready 受信時の表示に続けて emit される)。
+    /// Request flashing the capture button (reactivate). Returns true if the frontend is already ready
+    /// (should show + emit immediately); if not ready, only reserves and returns false
+    /// (emitted following the show when frontend-ready is received).
     fn request_reactivate(&self) -> bool {
         let mut s = self.lock();
         if s.frontend_ready {
@@ -1340,8 +1346,8 @@ impl FrontendHandshake {
         }
     }
 
-    /// キャプチャーを要求する。frontend が ready 済みなら true (即 emit すべき)、
-    /// 未 ready なら予約だけして false を返す (frontend-ready 受信時に emit される)。
+    /// Request a capture. Returns true if the frontend is already ready (should emit immediately);
+    /// if not ready, only reserves and returns false (emitted when frontend-ready is received).
     fn request_capture(&self, kind: CaptureKind) -> bool {
         let mut s = self.lock();
         if s.frontend_ready {
@@ -1352,8 +1358,8 @@ impl FrontendHandshake {
         }
     }
 
-    /// 画像を開くよう要求する。frontend が ready 済みなら渡されたパスをそのまま返し
-    /// (= 呼び出し側が即 emit する)、未 ready なら預かって None を返す。
+    /// Request opening images. If the frontend is already ready, return the given paths as they are
+    /// (= the caller emits immediately); if not ready, hold them and return None.
     fn request_open_files(&self, files: Vec<String>) -> Option<Vec<String>> {
         let mut s = self.lock();
         if s.frontend_ready {
@@ -1364,7 +1370,7 @@ impl FrontendHandshake {
         }
     }
 
-    /// frontend-ready より前にキャプチャーを予約する (--capture コールド起動用)。
+    /// Reserve a capture before frontend-ready (for the --capture cold start).
     fn set_capture_pending(&self) {
         self.lock().capture_pending = Some(CaptureKind::Interactive);
     }
@@ -1382,28 +1388,28 @@ impl FrontendHandshake {
     }
 }
 
-/// フロントの描画が終わっているか (frontend-ready を受け取ったか)
+/// Whether the frontend has finished painting (whether frontend-ready was received)
 pub(crate) fn is_frontend_ready(app: &tauri::AppHandle) -> bool {
     app.state::<FrontendHandshake>().is_ready()
 }
 
-/// フロントエンドにキャプチャー開始 (do-capture) を通知する。
-/// ウィンドウは show しない (撮影完了後に captureScreen() が show する)。
-/// frontend が未 ready の場合 (コールド起動) は予約だけ行い、frontend-ready 受信時に emit する。
+/// Notify the frontend to start a capture (do-capture).
+/// The window is not shown (captureScreen() shows it after the capture finishes).
+/// If the frontend is not ready yet (cold start), only reserve it; it is emitted when frontend-ready is received.
 pub(crate) fn request_capture(app: &tauri::AppHandle, kind: CaptureKind) {
     if app.state::<FrontendHandshake>().request_capture(kind) {
         let _ = app.emit("do-capture", kind.command());
     }
 }
 
-/// フロントエンドに画像を開かせる (open-file)。
+/// Make the frontend open images (open-file).
 ///
-/// **未 ready の時は show しない。** WebView が描画を始める前に表示しても白いウィンドウが
-/// 見えるだけなので、表示は frontend-ready 側の show に一任する。預けたパスは
-/// frontend-ready 受信時に emit される。
+/// **Do not show while not ready.** Showing before the WebView starts painting only shows a white
+/// window, so showing is left to the show on the frontend-ready side. The held paths are emitted when
+/// frontend-ready is received.
 ///
-/// (キャプチャー経路が show しない理由は別で、あちらは撮影前の hide と重なって
-///  show→hide の点滅になるのを避けている。open 経路に撮影前の hide は無い)
+/// (The reason the capture route does not show is different: there it avoids a show→hide flicker
+///  overlapping the hide before capturing. The open route has no hide before capturing)
 fn request_open_files(app: &tauri::AppHandle, files: Vec<String>) {
     if files.is_empty() {
         return;
@@ -1417,7 +1423,7 @@ fn request_open_files(app: &tauri::AppHandle, files: Vec<String>) {
     }
 }
 
-/// Flashcap が開ける画像ファイルの拡張子か
+/// Whether the extension is one of the image files Flashcap can open
 pub(crate) fn is_supported_image_path(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -1425,13 +1431,13 @@ pub(crate) fn is_supported_image_path(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// コールド起動の argv から「開くべき画像」を決める
+/// Decide the "images to open" from the cold-start argv
 ///
-/// **`--capture` が入っていれば画像は無視する。** single-instance 経路は
-/// `request_capture()` を呼んだ時点で return してファイル引数を見ないので、
-/// こちらだけ両方処理すると `flashcap --capture foo.png` の結果が起動状態で変わる
-/// (コールドだけ open-file と do-capture が同時に飛び、loadImageFile() と
-/// captureScreen() が並走して、後に終わった方が表示を上書きする)。
+/// **If `--capture` is present, images are ignored.** The single-instance route returns as soon as it
+/// calls `request_capture()` and does not look at file arguments, so processing both only here would
+/// make the result of `flashcap --capture foo.png` depend on the startup state (only on a cold start
+/// would open-file and do-capture fire together, loadImageFile() and captureScreen() would run in
+/// parallel, and the one that finished last would overwrite the display).
 fn image_args_for_startup<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
     let args: Vec<String> = args.into_iter().collect();
     if args.iter().any(|a| is_capture_arg(a) || is_capture_url(a)) {
@@ -1440,36 +1446,36 @@ fn image_args_for_startup<I: IntoIterator<Item = String>>(args: I) -> Vec<String
     collect_image_args(args)
 }
 
-/// argv のこの要素が「撮影を始めよ」の指示か
+/// Whether this argv element is an instruction to "start a capture"
 ///
-/// **`--capture` だけ。** ローカルのショートカットやランチャーから渡すもので、
-/// Web ページからは渡せない。`flashcap://capture` は `is_capture_url` で別に判定する。
+/// **Only `--capture`.** It is passed from local shortcuts or launchers and cannot be passed from a
+/// web page. `flashcap://capture` is checked separately by `is_capture_url`.
 fn is_capture_arg(arg: &str) -> bool {
     arg == "--capture"
 }
 
-/// argv のこの要素が `flashcap://capture` か
+/// Whether this argv element is `flashcap://capture`
 ///
-/// macOS は URL スキームを `RunEvent::Opened` で渡すので argv には来ないが、
-/// Windows は URL を開くとその URL を引数にして flashcap.exe を起動する
-/// (起動中なら single-instance が既存のインスタンスへ転送する)。
+/// macOS passes URL schemes via `RunEvent::Opened`, so they do not come through argv, but on Windows
+/// opening a URL launches flashcap.exe with that URL as an argument
+/// (if it is running, single-instance forwards it to the existing instance).
 ///
-/// **これでは撮影を始めない (CYBERNEURA-DEV-852)。** Windows 版の撮影は
-/// モニター全体の即時撮影で、macOS の `screencapture -i` のような
-/// ユーザーの操作を挟まない。URL は任意の Web ページやメールのリンクから開けるので、
-/// ここで撮影すると外部から非対話で画面を撮らせられる。ウインドウを前に出して
-/// 撮影ボタンを点滅させるだけにし、撮影はユーザーのボタン押下に任せる。
+/// **This does not start a capture (CYBERNEURA-DEV-852).** The Windows capture is an immediate capture
+/// of the whole monitor and does not involve user interaction the way macOS's `screencapture -i` does.
+/// URLs can be opened from any web page or email link, so capturing here would let outsiders capture
+/// the screen non-interactively. It only brings the window to the front and flashes the capture
+/// button; capturing is left to the user pressing the button.
 fn is_capture_url(arg: &str) -> bool {
     tauri::Url::parse(arg)
         .map(|url| url.scheme() == "flashcap" && url.host_str() == Some("capture"))
         .unwrap_or(false)
 }
 
-/// コマンドライン引数から、実在する対応画像ファイルだけを取り出す
+/// Take only the existing, supported image files from the command-line arguments
 ///
-/// `--capture` のようなフラグや OS が足す引数 (`-psn_0_...` 等) は拡張子を持たないので
-/// 拡張子の判定だけで落ちる。実在確認はその先の話で、`.png` で終わるが存在しないパスを
-/// フロントへ渡さないためのもの (渡しても `load_image_file` が失敗するだけ)
+/// Flags like `--capture` and arguments the OS adds (`-psn_0_...` etc.) have no extension, so the
+/// extension check alone drops them. The existence check comes after that, so that paths ending in
+/// `.png` that do not exist are not passed to the frontend (passing them would only make `load_image_file` fail)
 fn collect_image_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
     args.into_iter()
         .filter(|a| {
@@ -1479,16 +1485,16 @@ fn collect_image_args<I: IntoIterator<Item = String>>(args: I) -> Vec<String> {
         .collect()
 }
 
-/// プリファレンスウィンドウを開く (フロントの Ctrl+, から)
+/// Open the Preferences window (from the frontend's Ctrl+,)
 ///
-/// macOS はアプリメニューの Preferences... (⌘,) から開くが、macOS 以外にはアプリメニューを
-/// 置かないので (setup 参照)、ショートカットをフロントで拾ってここを呼ぶ
+/// macOS opens it from Preferences... (⌘,) in the app menu, but outside macOS no app menu is placed
+/// (see setup), so the frontend catches the shortcut and calls this
 #[tauri::command]
 fn open_preferences(app: tauri::AppHandle) -> Result<(), String> {
     open_preferences_window(&app).map_err(|e| format!("Failed to open Preferences: {}", e))
 }
 
-/// プリファレンスウィンドウを開く (既に開いていればフォーカス)
+/// Open the Preferences window (focus it if it is already open)
 fn open_preferences_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("preferences") {
         let _ = window.set_focus();
@@ -1499,7 +1505,7 @@ fn open_preferences_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         .title("Preferences")
         .inner_size(560.0, 640.0)
         .theme(Some(tauri::Theme::Dark))
-        // ページ (bg-[#1a1a1a]) が描かれる前の白い画面を出さない
+        // Do not show a white screen before the page (bg-[#1a1a1a]) is painted
         .background_color(tauri::window::Color(0x1a, 0x1a, 0x1a, 0xff))
         .resizable(true)
         .center()
@@ -1508,11 +1514,11 @@ fn open_preferences_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// macOS のアプリメニュー (Flashcap / Edit / Window)
+/// The macOS app menu (Flashcap / Edit / Window)
 ///
-/// macOS 以外には置かない。Windows ではメニューがウインドウの中にメニューバーとして
-/// 付き、Edit の Ctrl+C / Ctrl+V / Ctrl+Z がアクセラレーターとして WebView より先に
-/// 奪われる (画像のコピーや undo をフロントの keydown で処理しているため、効かなくなる)。
+/// Not placed outside macOS. On Windows the menu would be attached inside the window as a menu bar,
+/// and Edit's Ctrl+C / Ctrl+V / Ctrl+Z would be grabbed as accelerators before the WebView (image
+/// copy and undo are handled in the frontend's keydown, so they would stop working).
 #[cfg(target_os = "macos")]
 fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
     let preferences = MenuItem::with_id(
@@ -1523,8 +1529,8 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
         Some("CmdOrCtrl+,"),
     )?;
 
-    // 標準の About パネル (PredefinedMenuItem::about) は "Version X (Y)" の 1 行しか出せず、
-    // ビルド日時の行を置けないので、自前の About ウインドウを開く (about.rs)
+    // The standard About panel (PredefinedMenuItem::about) can only show one line, "Version X (Y)",
+    // with no room for a build time line, so open our own About window (about.rs)
     let about = MenuItem::with_id(
         handle,
         about::MENU_ID,
@@ -1541,7 +1547,7 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
 
-    // 更新の手動チェック (update_check.rs)
+    // Manual update check (update_check.rs)
     let check_for_updates = MenuItem::with_id(
         handle,
         update_check::MENU_ID,
@@ -1580,8 +1586,8 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
         ],
     )?;
 
-    // File > New Image from Clipboard (CYBERNEURA-DEV-1295)。メニューバー常駐のメニューと
-    // 同じ id なので、押された後の振り分けは menu_bar::handle_menu_event がまとめて受ける
+    // File > New Image from Clipboard (CYBERNEURA-DEV-1295). It has the same id as the menu bar
+    // resident menu, so once pressed, menu_bar::handle_menu_event receives and dispatches both
     let new_image_from_clipboard = MenuItem::with_id(
         handle,
         menu_bar::NEW_IMAGE_FROM_CLIPBOARD_MENU_ID,
@@ -1628,8 +1634,8 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
 
 const MENU_INSTALL_CLI: &str = "install_cli";
 
-/// アプリメニューの Install Command Line Tools…。管理者のパスワードを尋ねることがあるので、
-/// メニューのイベントを処理するスレッドを塞がない
+/// Install Command Line Tools… in the app menu. It may ask for the administrator password, so it
+/// does not block the thread that handles menu events
 #[cfg(target_os = "macos")]
 fn install_cli(app: tauri::AppHandle) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -1644,8 +1650,9 @@ fn install_cli(app: tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    // ターミナルから PATH の flashcap (symlink) で起動された: LaunchServices に起動させ直す
-    // (cli_install.rs)。ランチャーが叩く .app 内の実行ファイルは symlink ではないので今まで通り
+    // Launched from a terminal through the flashcap (symlink) on PATH: have LaunchServices launch it
+    // again (cli_install.rs). The executable inside the .app that launchers run is not a symlink, so it
+    // works as before
     #[cfg(target_os = "macos")]
     if cli_install::invoked_via_symlink() {
         std::process::exit(cli_install::run_client());
@@ -1664,7 +1671,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // --capture-screen-text: 既存インスタンスでヘッドレス OCR 実行
+            // --capture-screen-text: run headless OCR in the existing instance
             if args.iter().any(|a| a == "--capture-screen-text") {
                 let handle = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -1672,18 +1679,19 @@ pub fn run() {
                 });
                 return;
             }
-            // --capture: 再起動時に点滅させず、そのままキャプチャーを開始する
+            // --capture: start a capture right away without flashing on relaunch
             if args.iter().any(|a| is_capture_arg(a)) {
                 request_capture(app, CaptureKind::Interactive);
                 return;
             }
-            // flashcap://capture (Windows): 撮影はせず、前に出して撮影ボタンを点滅させる。
-            // 理由は is_capture_url のコメント。
-            // **撮影中 (タイマーのカウントダウンや hide 後の待ちを含む) は何もしない。**
-            // ここで show すると撮影中のモニター全体に自分が写り込む。URL は外から
-            // いつでも開けるので、メニューバーの経路 (menu_bar.rs) と同じく弾く。
-            // コールド起動の途中 (frontend-ready 前) に届いた時は、未描画のウインドウを出さず
-            // リスナーも無いので、予約して frontend-ready 側の表示に任せる
+            // flashcap://capture (Windows): do not capture; bring the window forward and flash the
+            // capture button. The reason is in the comment on is_capture_url.
+            // **Do nothing while capturing (including the timer countdown and the wait after hide).**
+            // Showing here would put us into the capture of the whole monitor. URLs can be opened from
+            // outside at any time, so reject it the same way as the menu bar route (menu_bar.rs).
+            // When it arrives in the middle of a cold start (before frontend-ready), do not show the
+            // unpainted window and there is no listener either, so reserve it and leave it to the
+            // display on the frontend-ready side
             if args.iter().any(|a| is_capture_url(a)) {
                 if is_capture_in_progress() {
                     return;
@@ -1697,12 +1705,12 @@ pub fn run() {
                 }
                 return;
             }
-            // 既に起動中のインスタンスに対して再度起動コマンドが来た場合
+            // A launch command came again for an instance that is already running
             if let Some(w) = app.get_webview_window("main") {
                 let _ = w.show();
                 let _ = w.set_focus();
             }
-            // args[0] はバイナリパス。args[1..] がファイルパス
+            // args[0] is the binary path. args[1..] are file paths
             let file_paths = collect_image_args(args.iter().skip(1).cloned());
             if !file_paths.is_empty() {
                 request_open_files(app, file_paths);
@@ -1711,13 +1719,14 @@ pub fn run() {
             }
         }))
         .setup(|app| {
-            // 前回の共有用の縮小画像 ($TMPDIR/flashcap/share) は要らないので消す
+            // The downscaled images for sharing from last time ($TMPDIR/flashcap/share) are not needed,
+            // so remove them
             share_image::cleanup_share_dir();
             // Editable projects that can no longer be restored (image gone / changed / older than 30 days).
             // Off the main thread: the save folder can be a slow or network folder
             std::thread::spawn(projects::cleanup_current_save_dir);
 
-            // macOS ネイティブメニュー
+            // macOS native menu
             #[cfg(target_os = "macos")]
             set_app_menu(app.handle())?;
 
@@ -1741,7 +1750,7 @@ pub fn run() {
                 } else if event.id() == update_check::MENU_ID {
                     update_check::start(app);
                 } else if event.id() == MENU_INSTALL_CLI {
-                    // macOS のアプリメニューにしか無い (set_app_menu)
+                    // Only in the macOS app menu (set_app_menu)
                     #[cfg(target_os = "macos")]
                     install_cli(app.clone());
                 } else if !pin::handle_menu_event(app, event.id().as_ref()) {
@@ -1749,7 +1758,7 @@ pub fn run() {
                 }
             });
 
-            // --capture-screen-text: ヘッドレス OCR モード
+            // --capture-screen-text: headless OCR mode
             let headless_ocr = std::env::args().any(|a| a == "--capture-screen-text");
             if headless_ocr {
                 let handle = app.handle().clone();
@@ -1757,91 +1766,93 @@ pub fn run() {
                     ocr::run_headless_ocr(&handle, true).await;
                 });
             } else if let Err(e) = menu_bar::sync(app.handle()) {
-                // メニューバーに常駐する設定なら、ここでアイコンを置く。
-                // ヘッドレス OCR は終わり次第プロセスごと終了するので、置いても一瞬で消えるだけ。
-                // 置けなくてもウインドウからは全部操作できるので、起動は止めない
+                // If set to stay in the menu bar, put the icon here.
+                // Headless OCR exits the whole process as soon as it is done, so the icon would just flash
+                // and disappear. Even if it cannot be put, everything can be operated from the window, so
+                // startup is not stopped
                 eprintln!("[flashcap] {}", e);
             }
 
-            // 通常起動時はメインウィンドウを表示してアクティブにする
-            // (ウィンドウは visible:false で生成される)
-            // setup 段階で show() すると WebView 未描画の白いウィンドウが
-            // 一瞬見えてしまうため、フロントの描画完了 (frontend-ready) を
-            // 待ってから表示する。frontend-ready は WebView の JS ロード後に
-            // 一度だけ emit される。
-            // ヘッドレス OCR 時は表示しない
+            // On a normal launch, show the main window and activate it
+            // (the window is created with visible:false)
+            // Calling show() during setup would briefly show a white window
+            // with the WebView not yet painted, so wait for the frontend to
+            // finish painting (frontend-ready) before showing. frontend-ready is
+            // emitted exactly once after the WebView's JS has loaded.
+            // Not shown during headless OCR
             if !headless_ocr {
                 let handle = app.handle().clone();
 
-                // --capture コールド起動: frontend-ready 受信前にキャプチャーを予約しておく。
-                // (macOS の URL スキーム capture のコールド起動は RunEvent::Opened →
-                //  request_capture が同じ予約を行う。Windows の flashcap://capture は argv で
-                //  来るが、is_capture_arg に当たらないので予約せず、通常の起動として表示し、
-                //  起動中に受けた時と同じく撮影ボタンを点滅させる)
+                // --capture cold start: reserve the capture before frontend-ready is received.
+                // (The cold start of the macOS URL scheme capture makes the same reservation via
+                //  RunEvent::Opened → request_capture. Windows's flashcap://capture comes through
+                //  argv, but it does not match is_capture_arg, so it is not reserved; it is shown as a
+                //  normal launch and the capture button flashes, as when it is received while running)
                 if std::env::args().any(|a| is_capture_arg(&a)) {
                     app.state::<FrontendHandshake>().set_capture_pending();
                 }
                 if std::env::args().any(|a| is_capture_url(&a)) {
-                    // まだ ready ではないので必ず予約になる
+                    // Not ready yet, so this is always a reservation
                     app.state::<FrontendHandshake>().request_reactivate();
                 }
 
-                // コールド起動の引数で渡された画像 (ターミナルからの `flashcap foo.png`)。
-                // 起動中に同じコマンドを叩くと single-instance 側が argv で受けて開けるのに、
-                // コールド起動だけ無視していたので揃える (--capture との優先順位も
-                // image_args_for_startup が single-instance 経路に合わせている)。
+                // Images passed as cold-start arguments (`flashcap foo.png` from a terminal).
+                // Running the same command while the app is running lets the single-instance side
+                // receive argv and open them, but only the cold start ignored them, so align them (the
+                // priority versus --capture is also matched to the single-instance route by
+                // image_args_for_startup).
                 //
-                // Finder の「このアプリケーションで開く」はここには来ない。起動中でも
-                // コールド起動でも LaunchServices は openURLs を送るので (起動中のアプリに
-                // 2 個目のプロセスは立たない)、あちらは RunEvent::Opened 側で受ける
+                // Finder's "Open With" does not come here. Whether running or cold-starting,
+                // LaunchServices sends openURLs (no second process starts for a running app), so that
+                // is received on the RunEvent::Opened side
                 request_open_files(&handle, image_args_for_startup(std::env::args().skip(1)));
 
                 let handle_cb = handle.clone();
                 app.once_any("frontend-ready", move |_| {
                     let work = handle_cb.state::<FrontendHandshake>().mark_ready();
-                    // コールド起動中に「このアプリケーションで開く」で預かった画像。
-                    // ウィンドウの表示は下のキャプチャー判定と同じ経路に任せる
+                    // Images held from "Open With" during the cold start.
+                    // Showing the window is left to the same route as the capture check below
                     if !work.files.is_empty() {
                         let _ = handle_cb.emit("open-file", work.files);
                     }
                     if let Some(kind) = work.capture {
-                        // キャプチャーが予約済み: do-capture を送る。
-                        // captureScreen 側は撮影前に hide を呼ぶが、ウィンドウは
-                        // visible:false のままなので hide は no-op。撮影完了後に
-                        // show される。ここではウィンドウを表示しない。
+                        // A capture is reserved: send do-capture.
+                        // captureScreen calls hide before capturing, but the window is still
+                        // visible:false, so hide is a no-op. It is shown after the capture
+                        // finishes. The window is not shown here.
                         let _ = handle_cb.emit("do-capture", kind.command());
                     } else if !headless_ocr_requested() {
-                        // 通常起動: フロント描画完了を待って表示する。
-                        // ヘッドレス OCR 中は出さない (撮影に写り込むため)。
+                        // Normal launch: show after waiting for the frontend to finish painting.
+                        // Not shown during headless OCR (it would end up in the capture).
                         if let Some(w) = handle_cb.get_webview_window("main") {
                             let _ = w.show();
                             let _ = w.set_focus();
                         }
-                        // flashcap://capture のコールド起動 (Windows) か、起動途中に
-                        // single-instance で届いた場合: 撮影はせず撮影ボタンを点滅させる。
-                        // reactivate のリスナーは frontend-ready より先に登録される
+                        // A cold start of flashcap://capture (Windows), or one that arrived via
+                        // single-instance during startup: do not capture; flash the capture button.
+                        // The reactivate listener is registered before frontend-ready
                         if work.reactivate {
                             let _ = handle_cb.emit("reactivate", ());
                         }
                     }
                 });
 
-                // フェイルセーフ: frontend-ready が一定時間来ない場合
-                // (WebView の JS ロード失敗・onMount 到達前の例外等) は
-                // ウィンドウが永久に非表示のままになるため、強制的に表示する。
-                // ただしキャプチャー予約中 (--capture / macOS の flashcap://capture のコールド起動)
-                // は表示しない。低速環境で frontend-ready が2秒を超えてから届くと
-                // show → captureScreen の hide で点滅するため。予約中に frontend が
-                // 永久に来ない場合はそもそも captureScreen が動かずキャプチャー不能なので、
-                // 空ウィンドウを出しても無意味。
-                // **画像の預かり中も同じ理由で表示しない。** request_open_files() が
-                // 「未 ready なら show しない」としているのに、ここで出してしまうと
-                // 低速環境で白いウィンドウが 2 秒時点で出てから画像が入ることになり、
-                // ハンドシェイクで避けたかった見え方をこちらが作ってしまう。
-                // frontend が永久に来なければ open-file も処理できないので、
-                // 空ウィンドウを出す意味が無いのもキャプチャーと同じ。
-                // ヘッドレス OCR 中も同様に表示しない (撮影に写り込むため。OCR は
-                // フロントを使わないので、ウィンドウが出ないままでも困らない)。
+                // Failsafe: if frontend-ready does not come within a certain time
+                // (the WebView's JS failed to load, an exception before reaching onMount, etc.),
+                // the window would stay hidden forever, so force it to show.
+                // However, do not show while a capture is reserved (a cold start of --capture /
+                // macOS's flashcap://capture). If frontend-ready arrives after more than 2 seconds in
+                // a slow environment, show → captureScreen's hide would flicker. If the frontend never
+                // comes while reserved, captureScreen never runs and capturing is impossible anyway,
+                // so showing an empty window is pointless.
+                // **Also do not show while images are being held, for the same reason.**
+                // request_open_files() says "do not show while not ready", and showing here would
+                // make a white window appear at the 2-second mark in a slow environment before the
+                // image arrives, creating exactly the look the handshake meant to avoid.
+                // If the frontend never comes, open-file cannot be processed either, so there is no
+                // point showing an empty window, the same as for capture.
+                // Likewise not shown during headless OCR (it would end up in the capture. OCR does
+                // not use the frontend, so it is fine if the window never appears).
                 tauri::async_runtime::spawn(async move {
                     tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                     let handshake = handle.state::<FrontendHandshake>();
@@ -1861,9 +1872,9 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // メニューバーに常駐している間は、メインウインドウを閉じても終了せず隠すだけにする。
-            // 閉じるとウインドウ (= フロントの WebView) ごと破棄され、メニューバーからの
-            // 撮影を受け取る相手がいなくなる
+            // While resident in the menu bar, closing the main window only hides it instead of quitting.
+            // Closing would destroy it along with the window (= the frontend's WebView), leaving nobody
+            // to receive captures from the menu bar
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if window.label() == "main" && menu_bar::is_shown(window.app_handle()) {
                     api.prevent_close();
@@ -1888,7 +1899,7 @@ pub fn run() {
         .run(|app, event| {
             match event {
                 tauri::RunEvent::ExitRequested { .. } => {
-                    // 録画中にアプリ終了する場合、録画プロセスを停止して孤立を防ぐ
+                    // When the app quits during recording, stop the recording process so it is not orphaned
                     video::abort_recording(app);
                 }
                 tauri::RunEvent::Exit => {
@@ -1898,32 +1909,32 @@ pub fn run() {
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
-                    // Dock アイコンクリック時: ウインドウを表示してフォーカス
+                    // Dock icon clicked: show and focus the window
                     if let Some(w) = app.get_webview_window("main") {
                         let _ = w.show();
                         let _ = w.set_focus();
                     }
-                    // キャプチャーボタンを点滅させて目立たせる
+                    // Flash the capture button to draw attention
                     let _ = app.emit("reactivate", ());
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Opened { urls } => {
-                    // flashcap:// URL scheme によるコマンド実行
+                    // Commands via the flashcap:// URL scheme
                     for url in &urls {
                         if url.scheme() != "flashcap" {
                             continue;
                         }
                         match url.host_str() {
-                            // flashcap://ocr: ヘッドレス OCR を実行
+                            // flashcap://ocr: run headless OCR
                             Some("ocr") => {
-                                // ヘッドレス OCR は画面を撮るので、メインウィンドウが
-                                // 出ていると撮影範囲に自分が写り込む。出さないための
-                                // 経路が 2 つあり、両方要る:
-                                // - 既に起動している場合、URL を開くと macOS がアプリを
-                                //   前面に出すので、今出ているものを hide する
-                                // - コールド起動の場合、ウィンドウはまだ visible:false
-                                //   なので hide は no-op。代わりにフラグを立てて、
-                                //   frontend-ready 側の show を止める
+                                // Headless OCR captures the screen, so if the main window is out,
+                                // we end up in the capture area. There are two routes for keeping
+                                // it hidden, and both are needed:
+                                // - If already running, opening a URL makes macOS bring the app
+                                //   to the front, so hide whatever is shown now
+                                // - On a cold start the window is still visible:false, so hide is
+                                //   a no-op. Instead, set a flag to stop the show on the
+                                //   frontend-ready side
                                 HEADLESS_OCR_REQUESTED
                                     .store(true, std::sync::atomic::Ordering::SeqCst);
                                 if let Some(w) = app.get_webview_window("main") {
@@ -1935,9 +1946,9 @@ pub fn run() {
                                 });
                                 return;
                             }
-                            // flashcap://capture: キャプチャーを開始する。
-                            // コールド起動時は frontend-ready を待ってから emit される
-                            // (request_capture 内のハンドシェイクで取りこぼしを防ぐ)。
+                            // flashcap://capture: start a capture.
+                            // On a cold start it is emitted after waiting for frontend-ready
+                            // (the handshake inside request_capture prevents it from being dropped).
                             Some("capture") => {
                                 request_capture(app, CaptureKind::Interactive);
                                 return;
@@ -1946,19 +1957,19 @@ pub fn run() {
                         }
                     }
 
-                    // ファイル関連付け (Finder の「このアプリケーションで開く」) や
-                    // Dock へのドロップで開かれた場合。
+                    // Opened through a file association (Finder's "Open With") or by
+                    // dropping onto the Dock.
                     //
-                    // **コールド起動では、ここはまだ WebView が JS をロードする前に来る。**
-                    // 直接 emit すると届け先が無く捨てられるので、request_open_files に
-                    // 預けて frontend-ready 受信時に送らせる
+                    // **On a cold start this comes before the WebView has loaded its JS.**
+                    // Emitting directly would have no recipient and be discarded, so hand the paths
+                    // to request_open_files to be sent when frontend-ready is received
                     let file_paths: Vec<String> = urls.iter()
                         .filter_map(|url| {
                             if url.scheme() != "file" {
                                 return None;
                             }
                             let path = url.to_file_path().ok()?;
-                            // 対応する画像拡張子のみ許可
+                            // Allow only supported image extensions
                             if is_supported_image_path(&path) {
                                 Some(path.to_string_lossy().to_string())
                             } else {
@@ -1978,12 +1989,12 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
-    /// テスト用の一時ディレクトリ。Drop で消す。
+    /// Temporary directory for tests. Removed on Drop.
     struct TempDir(std::path::PathBuf);
 
     impl TempDir {
         fn new(tag: &str) -> Self {
-            // 同時実行しても衝突しないよう、プロセス id とタグで分ける
+            // Separate by process id and tag so concurrent runs do not collide
             let base = std::env::temp_dir().join(format!(
                 "flashcap-test-{}-{}-{tag}",
                 std::process::id(),
@@ -2015,19 +2026,19 @@ mod tests {
     #[test]
     fn purge_removes_symlinks_and_foreign_entries() {
         let tmp = TempDir::new("purge");
-        // 自分が置いた通常ファイルは残す
+        // Regular files we placed are kept
         std::fs::write(tmp.path().join("mine.png"), b"x").unwrap();
-        // 先置きされた symlink は、リンク先を見ずに消す
+        // A planted symlink is removed without looking at its target
         std::os::unix::fs::symlink("/etc/passwd", tmp.path().join("evil.png")).unwrap();
 
         let removed = purge_foreign_entries(tmp.path()).unwrap();
-        assert!(removed, "symlink があるのに消していない");
+        assert!(removed, "a symlink exists but was not removed");
         assert!(tmp.path().join("mine.png").exists());
         assert!(
             std::fs::symlink_metadata(tmp.path().join("evil.png")).is_err(),
-            "symlink が残っている"
+            "the symlink is still there"
         );
-        // リンク先は消していない
+        // The link target was not removed
         assert!(Path::new("/etc/passwd").exists());
     }
 
@@ -2048,18 +2059,18 @@ mod tests {
         std::os::unix::fs::symlink(&victim, &link).unwrap();
 
         let err = write_without_following_symlinks(&link, b"attacker").unwrap_err();
-        // O_NOFOLLOW は symlink に当たると ELOOP を返す
+        // O_NOFOLLOW returns ELOOP when it hits a symlink
         assert!(
             matches!(err.raw_os_error(), Some(libc::ELOOP)),
             "unexpected error: {err:?}"
         );
-        // リンク先は書き換わっていない
+        // The link target was not rewritten
         assert_eq!(std::fs::read(&victim).unwrap(), b"original");
     }
 
     #[test]
     fn write_creates_and_overwrites_regular_files() {
-        // 同じ秒に 2 回貼ると同名になるので、上書きは正常系として通す必要がある
+        // Pasting twice in the same second gives the same name, so overwriting has to pass as the normal case
         let tmp = TempDir::new("overwrite");
         let path = tmp.path().join("shot.png");
         write_without_following_symlinks(&path, b"first").unwrap();
@@ -2070,14 +2081,14 @@ mod tests {
 
     #[test]
     fn open_files_are_held_until_the_frontend_is_ready() {
-        // Arrange: コールド起動直後 (WebView 未ロード) の状態
+        // Arrange: the state right after a cold start (WebView not loaded)
         let handshake = FrontendHandshake::default();
 
-        // Act: Finder の「このアプリケーションで開く」が届く
+        // Act: Finder's "Open With" arrives
         let immediate = handshake.request_open_files(vec!["/tmp/a.png".to_string()]);
 
-        // Assert: この場では emit させず、frontend-ready で受け取れる
-        assert!(immediate.is_none(), "未 ready なのに即 emit しようとしている");
+        // Assert: not emitted on the spot; received at frontend-ready
+        assert!(immediate.is_none(), "trying to emit immediately while not ready");
         let work = handshake.mark_ready();
         assert_eq!(work.files, vec!["/tmp/a.png".to_string()]);
         assert!(work.capture.is_none());
@@ -2092,14 +2103,14 @@ mod tests {
         // Act
         let immediate = handshake.request_open_files(vec!["/tmp/a.png".to_string()]);
 
-        // Assert: 即 emit させ、預かり分としては残さない
+        // Assert: emitted immediately and not kept as held work
         assert_eq!(immediate, Some(vec!["/tmp/a.png".to_string()]));
-        assert!(handshake.mark_ready().files.is_empty(), "二重に配送されている");
+        assert!(handshake.mark_ready().files.is_empty(), "delivered twice");
     }
 
     #[test]
     fn held_work_is_taken_exactly_once() {
-        // Arrange: コールド起動で複数回開かれ、キャプチャーも予約された状態
+        // Arrange: opened several times during a cold start, with a capture also reserved
         let handshake = FrontendHandshake::default();
         handshake.set_capture_pending();
         handshake.request_open_files(vec!["/tmp/a.png".to_string()]);
@@ -2109,7 +2120,7 @@ mod tests {
         let first = handshake.mark_ready();
         let second = handshake.mark_ready();
 
-        // Assert: 溜めた順に 1 度だけ渡り、2 度目は空
+        // Assert: handed over once, in the order they were held; the second time is empty
         assert_eq!(
             first.files,
             vec!["/tmp/a.png".to_string(), "/tmp/b.png".to_string()]
@@ -2121,7 +2132,7 @@ mod tests {
 
     #[test]
     fn a_reactivate_before_ready_is_held_and_delivered_once() {
-        // Arrange: コールド起動の途中に flashcap://capture が届いた (Windows)
+        // Arrange: flashcap://capture arrived in the middle of a cold start (Windows)
         let handshake = FrontendHandshake::default();
 
         // Act
@@ -2129,55 +2140,55 @@ mod tests {
         let first = handshake.mark_ready();
         let second = handshake.mark_ready();
 
-        // Assert: その場では emit させず、frontend-ready で 1 度だけ渡る
+        // Assert: not emitted on the spot; handed over exactly once at frontend-ready
         assert!(!immediate);
         assert!(first.reactivate);
         assert!(!second.reactivate);
-        // ready 後は即 emit させ、預かり分としては残さない
+        // After ready, emitted immediately and not kept as held work
         assert!(handshake.request_reactivate());
-        assert!(!handshake.mark_ready().reactivate, "二重に配送されている");
+        assert!(!handshake.mark_ready().reactivate, "delivered twice");
     }
 
     #[test]
     fn a_held_capture_keeps_its_kind() {
-        // Arrange: コールド起動の直後にメニューバーの「タイマー付きで撮影」が押された
+        // Arrange: the menu bar's "capture with timer" was pressed right after a cold start
         let handshake = FrontendHandshake::default();
 
         // Act
         let immediate = handshake.request_capture(CaptureKind::Timer);
 
-        // Assert: 通常の撮影に化けずに、タイマー付きのまま frontend-ready で渡る
-        assert!(!immediate, "未 ready なのに即 emit しようとしている");
+        // Assert: handed over at frontend-ready still as a timer capture, not turned into a normal capture
+        assert!(!immediate, "trying to emit immediately while not ready");
         assert!(handshake.is_capture_pending());
         assert_eq!(handshake.mark_ready().capture, Some(CaptureKind::Timer));
         assert!(
             handshake.request_capture(CaptureKind::Interactive),
-            "ready 後は即 emit する"
+            "emit immediately after ready"
         );
         assert!(
             handshake.mark_ready().capture.is_none(),
-            "ready 後の要求を預かっている"
+            "holding a request made after ready"
         );
     }
 
     #[test]
     fn pending_work_is_visible_to_the_startup_fallback() {
-        // Arrange: 2 秒フェイルセーフは「預かり中なら表示しない」を判定に使う
+        // Arrange: the 2-second failsafe uses "do not show while holding work" in its decision
         let handshake = FrontendHandshake::default();
         assert!(!handshake.is_open_pending());
 
         // Act
         handshake.request_open_files(vec!["/tmp/a.png".to_string()]);
 
-        // Assert: 預かっている間は true、取り出したら false に戻る
-        assert!(handshake.is_open_pending(), "預かり中が見えていない");
+        // Assert: true while held, back to false once taken out
+        assert!(handshake.is_open_pending(), "the held work is not visible");
         handshake.mark_ready();
-        assert!(!handshake.is_open_pending(), "取り出した後も残っている");
+        assert!(!handshake.is_open_pending(), "still held after being taken");
     }
 
     #[test]
     fn capture_flag_wins_over_image_arguments_on_cold_start() {
-        // Arrange: 実在する画像 + --capture を同時に渡す
+        // Arrange: pass an existing image + --capture together
         let tmp = TempDir::new("precedence");
         let image = tmp.path().join("shot.png");
         std::fs::write(&image, b"x").unwrap();
@@ -2190,22 +2201,22 @@ mod tests {
             image_args_for_startup(vec!["flashcap://capture".to_string(), path.clone()]);
         let without_capture = image_args_for_startup(vec![path.clone()]);
 
-        // Assert: single-instance 経路と同じ優先順位 (capture ならファイルは見ない)
+        // Assert: the same priority as the single-instance route (with capture, files are not looked at)
         assert!(
             with_capture.is_empty(),
-            "--capture と同時に画像を開こうとしている: {with_capture:?}"
+            "trying to open images together with --capture: {with_capture:?}"
         );
         assert!(
             with_capture_url.is_empty(),
-            "flashcap://capture と同時に画像を開こうとしている: {with_capture_url:?}"
+            "trying to open images together with flashcap://capture: {with_capture_url:?}"
         );
         assert_eq!(without_capture, vec![path]);
     }
 
     #[test]
     fn the_capture_url_is_not_a_capture_request_like_the_flag() {
-        // Windows は flashcap://capture を argv で渡してくる。Web から開ける URL なので、
-        // --capture と違って撮影は始めない (CYBERNEURA-DEV-852)
+        // Windows passes flashcap://capture through argv. It is a URL that can be opened from the web,
+        // so unlike --capture it does not start a capture (CYBERNEURA-DEV-852)
         assert!(is_capture_arg("--capture"));
         assert!(!is_capture_arg("flashcap://capture"));
         assert!(!is_capture_arg("flashcap://capture/"));
@@ -2217,7 +2228,7 @@ mod tests {
         assert!(!is_capture_url("https://capture"));
         assert!(!is_capture_url("/tmp/capture.png"));
 
-        // URL で起動された時も、argv の画像は開かない (従来どおり)
+        // When launched by the URL, images in argv are not opened either (as before)
         assert!(image_args_for_startup(vec!["flashcap://capture".to_string()]).is_empty());
     }
 
@@ -2233,7 +2244,7 @@ mod tests {
 
     #[test]
     fn command_line_arguments_yield_only_existing_images() {
-        // Arrange: フラグ・存在しないパス・非対応拡張子を混ぜる
+        // Arrange: mix flags, nonexistent paths and unsupported extensions
         let tmp = TempDir::new("args");
         let image = tmp.path().join("shot.png");
         std::fs::write(&image, b"x").unwrap();
@@ -2260,18 +2271,18 @@ mod tests {
         create_private_dir(&nested).unwrap();
         for dir in [tmp.path().join("a"), nested] {
             let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
-            assert_eq!(mode & 0o777, 0o700, "{} は 0700 でない", dir.display());
+            assert_eq!(mode & 0o777, 0o700, "{} is not 0700", dir.display());
         }
     }
 
     #[test]
     fn accepts_a_private_directory() {
         let tmp = TempDir::new("ok");
-        // 祖先 (std::env::temp_dir() = 多くの環境で /tmp) が 1777 だと落ちるので、
-        // ここでは自分が作った側だけを対象にする。
+        // If the ancestors (std::env::temp_dir() = /tmp in many environments) are 1777 this fails,
+        // so only the side we created is checked here.
         if reject_if_others_can_meddle(tmp.path()).is_err() {
-            // /tmp が誰でも書ける環境ではこの検査自体が正しく拒否する。
-            // その場合は「拒否されること」が期待動作なので、ここで終わる。
+            // In an environment where /tmp is writable by anyone, this check correctly refuses.
+            // In that case "being refused" is the expected behavior, so stop here.
             return;
         }
         assert!(reject_if_others_can_meddle(tmp.path()).is_ok());
@@ -2291,11 +2302,11 @@ mod tests {
             "unexpected message: {err}"
         );
 
-        // 後始末できるように戻す
+        // Restore it so cleanup can run
         chmod(tmp.path(), 0o700);
     }
 
-    /// `base/share/` に通常ファイルを 1 つ置いて、そのパスを返す
+    /// Put one regular file in `base/share/` and return its path
     fn put_share_file(base: &Path) -> std::path::PathBuf {
         let share = base.join("share");
         create_private_dir(&share).unwrap();
@@ -2310,12 +2321,12 @@ mod tests {
         let base = tmp.path().join("flashcap");
         let file = put_share_file(&base);
         share_image::cleanup_share_dir_with(|| Ok(base.clone()));
-        assert!(!file.exists(), "信頼できる作業ディレクトリなら掃除する");
+        assert!(!file.exists(), "a trusted working directory is cleaned");
     }
 
     #[test]
     fn cleanup_share_dir_leaves_files_when_an_ancestor_is_writable_by_others() {
-        // 書き込み側 (share_dir) が拒否する状態 = 祖先が他人に書ける時は、掃除もしない
+        // When the writing side (share_dir) refuses = an ancestor is writable by others, do not clean either
         let tmp = TempDir::new("share-meddle");
         let base = tmp.path().join("flashcap");
         let file = put_share_file(&base);
@@ -2328,7 +2339,7 @@ mod tests {
 
         assert!(
             file.exists(),
-            "検査に落ちた作業ディレクトリの中を消してはいけない"
+            "must not delete inside a working directory that failed the check"
         );
     }
 
@@ -2342,12 +2353,12 @@ mod tests {
         std::os::unix::fs::symlink(elsewhere.join("share"), base.join("share")).unwrap();
 
         share_image::cleanup_share_dir_with(|| Ok(base.clone()));
-        assert!(victim.exists(), "share が symlink ならリンク先を消さない");
+        assert!(victim.exists(), "the symlink target must survive");
     }
 
     #[test]
     fn rejects_a_group_writable_ancestor_even_without_other_bit() {
-        // 0o020 だけでも拒否する (0o022 のうち片方しか立っていないケース)
+        // Refuse even with only 0o020 (the case where only one of the 0o022 bits is set)
         let tmp = TempDir::new("group");
         let child = tmp.path().join("child");
         create_private_dir(&child).unwrap();
@@ -2361,16 +2372,16 @@ mod tests {
 
     #[test]
     fn accepts_root_owned_ancestors() {
-        // `/` は root 所有で 0755。所有者検査で root を許していないと、
-        // どんなパスでも必ず落ちる (= 機能が完全に死ぬ) ことの回帰テスト。
+        // `/` is owned by root with 0755. Regression test that, if the owner check did not allow root,
+        // every path would always fail (= the feature would be completely dead).
         let root = Path::new("/");
         let meta = std::fs::metadata(root).unwrap();
         use std::os::unix::fs::MetadataExt;
-        assert_eq!(meta.uid(), 0, "前提: / は root 所有");
+        assert_eq!(meta.uid(), 0, "precondition: / is owned by root");
         assert_eq!(
             meta.permissions().mode() & 0o022,
             0,
-            "前提: / は他人に書けない"
+            "precondition: / is not writable by others"
         );
         assert!(reject_if_others_can_meddle(root).is_ok());
     }
@@ -2379,8 +2390,8 @@ mod tests {
     fn reserved_workdir_is_0700_and_holds_the_output_name() {
         let tmp = TempDir::new("workdir");
 
-        // umask を跨いでも 0700 であること。中の出力ファイルはまだ存在せず、
-        // 名前だけが予約された状態になっていること。
+        // It is 0700 regardless of the umask. The output file inside does not exist yet,
+        // and only the name is reserved.
         let work = reserve_private_workdir(tmp.path(), "heic", "converted.png")
             .expect("failed to reserve workdir");
 
@@ -2390,15 +2401,15 @@ mod tests {
             0o700
         );
         assert!(dir.starts_with(tmp.path()));
-        assert!(!work.path.exists(), "出力ファイルはまだ作らない");
+        assert!(!work.path.exists(), "the output file is not created yet");
 
-        // 同じ base に 2 回確保しても衝突しない (別ディレクトリになる)
+        // Reserving twice in the same base does not collide (they become different directories)
         let other = reserve_private_workdir(tmp.path(), "heic", "converted.png")
             .expect("failed to reserve second workdir");
         assert_ne!(work.path, other.path);
 
         drop(other);
-        assert!(dir.exists(), "他方の drop で消えてはいけない");
+        assert!(dir.exists(), "dropping the other must not remove it");
     }
 
     #[test]
@@ -2409,12 +2420,12 @@ mod tests {
             .expect("failed to reserve workdir");
         let dir = work.path.parent().unwrap().to_path_buf();
 
-        // 外部コマンドが出力した後を模して、中身が残っていても消えること
+        // Mimicking after an external command has written output: it is removed even with contents left
         std::fs::write(&work.path, b"captured").expect("failed to write");
         assert!(dir.exists());
 
         drop(work);
-        assert!(!dir.exists(), "drop で中身ごと消えていない");
+        assert!(!dir.exists(), "not removed with its contents on drop");
     }
 
     #[test]
@@ -2427,7 +2438,7 @@ mod tests {
         let second = unused_file_path(&dir.0, "flashcap-paste-1", "png");
         assert_eq!(second, dir.0.join("flashcap-paste-1-2.png"));
 
-        // 宛先の無い symlink も「使われている」として避ける
+        // A symlink with no target is also avoided as "in use"
         std::os::unix::fs::symlink(dir.0.join("missing"), &second).unwrap();
         assert_eq!(
             unused_file_path(&dir.0, "flashcap-paste-1", "png"),
@@ -2437,11 +2448,11 @@ mod tests {
 
     #[test]
     fn write_image_refuses_a_dangling_symlink_planted_in_the_save_dir() {
-        // 攻撃の形: 保存先に書ける相手が、予測できる出力名
-        // (flashcap-<秒>.png) で外向きの symlink を先に置く。リンク先が
-        // **存在しない**ので canonicalize は失敗し、封じ込め検査は
-        // 「親を canonicalize してファイル名を join」した save_dir 内のパスを見る。
-        // 検査だけでは止まらないので、書き込み側 (O_NOFOLLOW) が最後の砦になる。
+        // Shape of the attack: someone who can write to the save folder plants an outward symlink
+        // under the predictable output name (flashcap-<seconds>.png). Its target **does not exist**,
+        // so canonicalize fails, and the containment check looks at the path inside save_dir built by
+        // "canonicalize the parent and join the file name".
+        // The check alone does not stop it, so the writing side (O_NOFOLLOW) is the last line of defense.
         let tmp = TempDir::new("write-dangling");
         let save_dir = std::fs::canonicalize(tmp.path()).unwrap();
 
@@ -2458,7 +2469,7 @@ mod tests {
         assert!(err.contains("Failed to write file"), "{}", err);
         assert!(
             !victim.exists(),
-            "symlink を辿ってリンク先に書いてしまっている"
+            "followed the symlink and wrote to its target"
         );
     }
 
@@ -2471,7 +2482,7 @@ mod tests {
         create_private_dir(&other).unwrap();
         let outside = std::fs::canonicalize(&other).unwrap().join("x.png");
 
-        // save_dir を 1 階層深くして、outside がその外側になるようにする
+        // Make save_dir one level deeper so that outside is outside it
         let inner = save_dir.join("inner");
         create_private_dir(&inner).unwrap();
 
@@ -2488,7 +2499,7 @@ mod tests {
         let save_dir = std::fs::canonicalize(tmp.path()).unwrap();
         let target = save_dir.join("flashcap-20260820-000001.png");
 
-        // 未作成のファイル (canonicalize が失敗し、親で検証される経路)
+        // A file that does not exist yet (the route where canonicalize fails and the parent is checked)
         write_image_within(
             &save_dir,
             &[],
@@ -2498,7 +2509,7 @@ mod tests {
         .unwrap();
         assert_eq!(std::fs::read(&target).unwrap(), b"first");
 
-        // 注釈済み画像で元ファイルを上書きするのは正常系
+        // Overwriting the original file with the annotated image is the normal case
         write_image_within(
             &save_dir,
             &[],
@@ -2511,8 +2522,8 @@ mod tests {
 
     #[test]
     fn write_image_overwrites_a_file_the_user_opened_outside_the_save_dir() {
-        // 開いた画像に注釈して Cmd+S で元ファイルを上書きする経路。
-        // 保存先の外にあっても、開いたファイルそのものなら書ける
+        // The route of annotating an opened image and overwriting the original file with Cmd+S.
+        // Even outside the save folder, the opened file itself can be written
         let tmp = TempDir::new("write-opened");
         let save_dir = std::fs::canonicalize(tmp.path()).unwrap().join("save");
         create_private_dir(&save_dir).unwrap();
@@ -2534,7 +2545,7 @@ mod tests {
 
     #[test]
     fn write_image_does_not_open_the_directory_of_an_opened_file() {
-        // 許可されるのは開いたファイル 1 つだけ。同じフォルダの別ファイルは書けない
+        // Only the one opened file is allowed. Other files in the same folder cannot be written
         let tmp = TempDir::new("write-opened-sibling");
         let save_dir = std::fs::canonicalize(tmp.path()).unwrap().join("save");
         create_private_dir(&save_dir).unwrap();
@@ -2556,7 +2567,7 @@ mod tests {
         assert!(!sibling.exists());
     }
 
-    /// 1x1 の PNG を作る (エンコード経路のテスト用)
+    /// Make a 1x1 PNG (for testing the encoding paths)
     fn tiny_png() -> Vec<u8> {
         let img = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
             1,
@@ -2570,8 +2581,8 @@ mod tests {
 
     #[test]
     fn saving_to_a_jpeg_path_writes_jpeg_bytes() {
-        // JPEG を開いて上書きした時に、中身が PNG のままにならないこと
-        // (注釈済み画像は RGBA なので、アルファを落とさないと encode に失敗する)
+        // When a JPEG is opened and overwritten, its contents must not stay PNG
+        // (the annotated image is RGBA, so encoding fails unless the alpha is dropped)
         let tmp = TempDir::new("encode-jpeg");
         let target = std::fs::canonicalize(tmp.path()).unwrap().join("photo.jpg");
 
@@ -2591,14 +2602,14 @@ mod tests {
         assert_eq!(
             encode_for_target_format(&target, png.clone()).unwrap(),
             png,
-            "PNG は詰め直さずそのまま書く"
+            "PNG is written as is without re-encoding"
         );
     }
 
     #[test]
     fn every_openable_extension_can_be_encoded() {
-        // 開ける形式はすべて書き戻せること。ここが崩れると、その形式のファイルは
-        // 「開けるが保存できない」になる (HEIC は sips 任せなので macOS でしか通らない)
+        // Every format that can be opened can be written back. If this breaks, files of that format
+        // become "openable but not savable" (HEIC is left to sips, so it only passes on macOS)
         let tmp = TempDir::new("encode-openable");
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
 
@@ -2608,12 +2619,12 @@ mod tests {
             }
             let target = dir.join(format!("photo.{}", ext));
             let bytes = encode_for_target_format(&target, tiny_png())
-                .unwrap_or_else(|e| panic!("{} を書き戻せない: {}", ext, e));
+                .unwrap_or_else(|e| panic!("cannot write back {}: {}", ext, e));
             let expected = image::ImageFormat::from_extension(ext).unwrap();
             assert_eq!(
                 image::guess_format(&bytes).unwrap(),
                 expected,
-                "{} の中身が拡張子と食い違う",
+                "the contents of {} disagree with the extension",
                 ext
             );
         }
@@ -2621,8 +2632,8 @@ mod tests {
 
     #[test]
     fn saving_to_an_unknown_extension_is_refused() {
-        // PNG のまま書くと、拡張子はそのままで開けないファイルに変わり、
-        // 上書きなので原本も戻せない。書かずに失敗させる
+        // Writing PNG as is would turn it into an unopenable file with the extension unchanged, and
+        // since it is an overwrite the original could not be recovered either. Fail without writing
         let tmp = TempDir::new("encode-unknown");
         let target = std::fs::canonicalize(tmp.path()).unwrap().join("image.xyz");
 
@@ -2632,7 +2643,7 @@ mod tests {
 
     #[test]
     fn saving_a_grayscale_image_to_a_lossless_format_succeeds() {
-        // 注釈が無い保存では、開いた画像の色形式 (グレースケール等) のまま渡ってくる
+        // A save without annotations comes in the opened image's color format (grayscale etc.) as is
         let tmp = TempDir::new("encode-gray");
         let target = std::fs::canonicalize(tmp.path())
             .unwrap()
@@ -2656,7 +2667,7 @@ mod tests {
         let dir = std::fs::canonicalize(tmp.path()).unwrap();
 
         let opened = OpenedImages::default();
-        // canonicalize できないパス (未作成) はそのまま覚える
+        // A path that cannot be canonicalized (does not exist yet) is remembered as is
         let first = dir.join("first.png");
         opened.remember(&first);
         opened.remember(&first);
@@ -2669,18 +2680,18 @@ mod tests {
         assert_eq!(snapshot.len(), OPENED_IMAGES_LIMIT);
         assert!(
             !snapshot.contains(&first),
-            "上限を超えた分は古い方から落ちる"
+            "entries over the limit drop off from the oldest"
         );
         assert!(snapshot.contains(&dir.join(format!("f{}.png", OPENED_IMAGES_LIMIT - 1))));
     }
 }
 
-/// Windows 専用の実装 (Unix の mode / O_NOFOLLOW の代わり) のテスト。Windows の CI で走る
+/// Tests for the Windows-only implementation (in place of Unix's mode / O_NOFOLLOW). Run on the Windows CI
 #[cfg(all(test, windows))]
 mod windows_tests {
     use super::*;
 
-    /// テスト用の一時ディレクトリ。Drop で消す。
+    /// Temporary directory for tests. Removed on Drop.
     struct TempDir(PathBuf);
 
     impl TempDir {
@@ -2720,8 +2731,8 @@ mod windows_tests {
         let victim = tmp.0.join("victim.txt");
         std::fs::write(&victim, b"original").unwrap();
         let link = tmp.0.join("link.png");
-        // symlink の作成には権限 (管理者か開発者モード) が要る。作れない環境では
-        // 攻撃側も作れないので、検査するものが無い
+        // Creating a symlink needs privileges (administrator or developer mode). In an environment
+        // where it cannot be created, an attacker cannot create one either, so there is nothing to check
         if std::os::windows::fs::symlink_file(&victim, &link).is_err() {
             eprintln!("skipped: this account cannot create symbolic links");
             return;
@@ -2745,14 +2756,14 @@ mod windows_tests {
             .expect("failed to reserve workdir");
         let dir = work.path.parent().unwrap().to_path_buf();
         assert!(dir.is_dir());
-        assert!(!work.path.exists(), "出力ファイルはまだ作らない");
+        assert!(!work.path.exists(), "the output file is not created yet");
 
         let other = reserve_private_workdir(&tmp.0, "heic", "converted.png")
             .expect("failed to reserve second workdir");
         assert_ne!(work.path, other.path);
 
         drop(work);
-        assert!(!dir.exists(), "drop で消えていない");
+        assert!(!dir.exists(), "not removed on drop");
     }
 
     #[test]
@@ -2762,14 +2773,15 @@ mod windows_tests {
 
     #[test]
     fn heic_is_refused_instead_of_being_written_as_png() {
-        // 拡張子と中身が食い違うファイルを作らない (上書きなので原本が戻せなくなる)
+        // Do not create a file whose extension and contents disagree (it is an overwrite, so the original
+        // could not be recovered)
         let err = encode_for_target_format(Path::new("C:\\photo.heic"), Vec::new()).unwrap_err();
         assert!(err.contains("only supported on macOS"), "{}", err);
     }
 }
 
-/// アプリ独自コマンドの ACL (build.rs の `APP_COMMANDS`) が `generate_handler!` と揃っているか。
-/// OS に依存しない文字列の照合なので、macOS / Windows / Linux のどれでも走らせる。
+/// Whether the ACL of the app's own commands (`APP_COMMANDS` in build.rs) matches `generate_handler!`.
+/// It is an OS-independent string comparison, so it runs on any of macOS / Windows / Linux.
 #[cfg(test)]
 mod app_command_acl_tests {
     use std::collections::BTreeSet;
@@ -2777,9 +2789,9 @@ mod app_command_acl_tests {
     const LIB_RS: &str = include_str!("lib.rs");
     const BUILD_RS: &str = include_str!("../build.rs");
 
-    /// `generate_handler![...]` に並んだコマンド名 (モジュールのパスを除いた関数名)
+    /// Command names listed in `generate_handler![...]` (function names without the module path)
     fn registered_commands() -> BTreeSet<String> {
-        // このテスト自身の文字列に一致しないよう、目印を分けて組み立てる
+        // Build the marker in pieces so that it does not match this test's own string
         let marker = concat!("generate_handler", "![");
         let start = LIB_RS
             .find(marker)
@@ -2797,7 +2809,7 @@ mod app_command_acl_tests {
             .collect()
     }
 
-    /// build.rs の `APP_COMMANDS` に並んだコマンド名
+    /// Command names listed in `APP_COMMANDS` in build.rs
     fn manifest_commands() -> BTreeSet<String> {
         let marker = "const APP_COMMANDS: &[&str] = &[";
         let start = BUILD_RS
@@ -2819,23 +2831,24 @@ mod app_command_acl_tests {
     fn every_registered_command_has_an_acl_entry() {
         let registered = registered_commands();
         let manifest = manifest_commands();
-        // 読み取りが壊れて両方空になり、一致してしまうのを防ぐ (先頭と末尾の要素で確かめる)
+        // Prevent both from being empty and matching because reading broke (checked with the first and
+        // last elements)
         for name in ["config_get_all", "capture_region_finish"] {
             assert!(
                 registered.contains(name),
-                "{name} が generate_handler! から読めない: {registered:?}"
+                "{name} cannot be read from generate_handler!: {registered:?}"
             );
         }
-        // build.rs に無いコマンドはどの窓からも呼べなくなる (ACL で拒否される)。
-        // 逆に build.rs だけにあるものは、存在しないコマンドの permission を作るだけの残骸
+        // A command not in build.rs cannot be called from any window (the ACL refuses it).
+        // Conversely, one only in build.rs is a leftover that only creates a permission for a nonexistent command
         assert_eq!(
             registered, manifest,
-            "build.rs の APP_COMMANDS と lib.rs の generate_handler! が一致しない"
+            "APP_COMMANDS in build.rs and generate_handler! in lib.rs do not match"
         );
     }
 
-    /// capability の JSON から「ウインドウのラベル → 許可しているアプリ独自コマンド」を作る。
-    /// `region-selector-*` のようなパターンは `*` を `0` にした実例のラベルで代表させる
+    /// Build "window label → the app's own commands it allows" from the capability JSON.
+    /// A pattern like `region-selector-*` is represented by an example label with `*` replaced by `0`
     fn expected_access() -> Vec<(String, BTreeSet<String>)> {
         let capabilities = [
             include_str!("../capabilities/default.json"),
@@ -2864,15 +2877,15 @@ mod app_command_acl_tests {
         access
     }
 
-    /// 実際にビルドされた ACL (generate_context! が埋め込む RuntimeAuthority) で、
-    /// 各ウインドウから各コマンドを呼べるかどうかが capability の記述どおりかを確かめる。
-    /// build.rs の manifest が効いていないと、アプリ独自のコマンドは ACL に載らず
-    /// (= 実行時に ACL を見ずに全ウインドウから通る)、ここで全部 None になって落ちる
+    /// With the ACL actually built (the RuntimeAuthority that generate_context! embeds), check that
+    /// whether each command can be called from each window is as the capabilities say.
+    /// If build.rs's manifest is not in effect, the app's own commands are not in the ACL
+    /// (= at runtime they pass from every window without checking the ACL), and everything is None here and fails
     #[test]
     fn built_acl_limits_app_commands_per_window() {
-        // test = true: macOS の dev ビルドでは generate_context! が Info.plist を
-        // シンボル (_EMBED_INFO_PLIST) として埋め込むため、run() と二重になってリンクで落ちる。
-        // test を立てるとその埋め込みだけを省く (ACL の生成は変わらない)
+        // test = true: in macOS dev builds generate_context! embeds Info.plist as a symbol
+        // (_EMBED_INFO_PLIST), which duplicates run()'s and fails at link time.
+        // Setting test omits only that embedding (ACL generation does not change)
         let mut context: tauri::Context = tauri::generate_context!(test = true);
         let authority = context.runtime_authority_mut();
         let origin = tauri::ipc::Origin::Local;
@@ -2882,7 +2895,7 @@ mod app_command_acl_tests {
                 .is_some()
         };
 
-        // 代表例を直接書いておく (JSON の読み取りが壊れても検査が空振りしないように)
+        // Write representative cases directly (so the check does not come up empty if reading the JSON breaks)
         assert!(allowed("run_shell_command", "main"));
         assert!(allowed("config_set", "preferences"));
         assert!(allowed("start_video_recording", "region-selector-0"));
@@ -2890,7 +2903,7 @@ mod app_command_acl_tests {
         assert!(allowed("third_party_notices", "licenses"));
         assert!(allowed("about_info", "about"));
         assert!(allowed("about_info", "preferences"));
-        // シェルの実行はメインウインドウだけ。設定の書き換えはメインと Preferences だけ
+        // Running shells is main window only. Rewriting settings is main and Preferences only
         for window in [
             "preferences",
             "region-selector-0",
@@ -2900,13 +2913,13 @@ mod app_command_acl_tests {
         ] {
             assert!(
                 !allowed("run_shell_command", window),
-                "{window} から run_shell_command を呼べる"
+                "run_shell_command can be called from {window}"
             );
         }
         for window in ["region-selector-0", "capture-region-0", "licenses", "about"] {
             assert!(
                 !allowed("config_set", window),
-                "{window} から config_set を呼べる"
+                "config_set can be called from {window}"
             );
         }
 
@@ -2918,15 +2931,15 @@ mod app_command_acl_tests {
                 assert_eq!(
                     allowed(command, label),
                     expected.contains(command),
-                    "{label} からの {command} の可否が capability と違う"
+                    "whether {command} can be called from {label} differs from the capability"
                 );
             }
         }
-        // どの capability にも載っていないウインドウからは何も呼べない
+        // Nothing can be called from a window that is in no capability
         for command in &commands {
             assert!(
                 !allowed(command, "unknown-window"),
-                "未知のウインドウから {command} を呼べる"
+                "{command} can be called from an unknown window"
             );
         }
     }

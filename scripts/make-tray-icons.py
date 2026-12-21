@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""メニューバー (トレイ) のアイコンを描き出す (標準ライブラリだけ)。
+"""Draws the menu bar (tray) icon (standard library only).
 
     python3 scripts/make-tray-icons.py
 
-出力は `src-tauri/icons/tray/menu-bar.png`。36x36 の RGBA で、色は黒・形は
-アルファだけで表す。macOS のテンプレート画像 (`icon_as_template(true)`) として
-使うので、ダーク / ライトの切り替えは OS が行う。
+The output is `src-tauri/icons/tray/menu-bar.png`: 36x36 RGBA, colored black, with the shape
+expressed by alpha alone. It is used as a macOS template image (`icon_as_template(true)`),
+so the OS handles switching between dark and light.
 
-**36px にしているのは tray-icon crate がメニューバーのアイコンを高さ 18pt に
-揃えるため。** Retina では 18pt = 36px なので、等倍で載って縮小のボケが出ない。
+**It is 36px because the tray-icon crate sizes menu bar icons to 18pt high.**
+On Retina 18pt = 36px, so it is shown at 1x with no blur from scaling down.
 
-図柄はアプリアイコン (`src-tauri/icons/icon.png`) と同じ線画のカメラ。
-メニューバーは線の太さが揃っていないと浮くので、どの線も同じ太さで描く。
+The glyph is the same line-drawn camera as the app icon (`src-tauri/icons/icon.png`).
+In the menu bar, lines of uneven thickness stand out, so every line is drawn at the same thickness.
 
-Pillow / ImageMagick / rsvg が無い環境でも作り直せるよう、図形は距離関数で書いて
-4x4 のスーパーサンプリングで塗っている。
+So that it can be regenerated without Pillow / ImageMagick / rsvg, the shapes are written as distance
+functions and filled with 4x4 supersampling.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ OUT_DIR = Path(__file__).resolve().parent.parent / "src-tauri" / "icons" / "tray
 
 
 def capsule(ax: float, ay: float, bx: float, by: float, width: float):
-    """線分 (ax, ay)-(bx, by) を太さ width の丸い端で描く"""
+    """Draws the segment (ax, ay)-(bx, by) with thickness width and round ends"""
     r = width / 2
 
     def inside(x: float, y: float) -> bool:
@@ -54,7 +54,7 @@ LINE_WIDTH = 2.6
 
 
 def rounded_rect_outline(x0: float, y0: float, x1: float, y1: float, radius: float, width: float):
-    """角の丸い長方形の輪郭 (内側を塗らない)"""
+    """Outline of a rounded rectangle (the inside is not filled)"""
     cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
     hx, hy = (x1 - x0) / 2 - radius, (y1 - y0) / 2 - radius
 
@@ -77,15 +77,15 @@ def ring(cx: float, cy: float, r: float, width: float):
 def camera():
     w = LINE_WIDTH
     return [
-        # 本体
+        # body
         rounded_rect_outline(3.5, 11.0, 32.5, 30.5, 4.5, w),
-        # 上のファインダーの出っ張り
+        # viewfinder bump on top
         capsule(12.0, 11.0, 14.5, 6.5, w),
         capsule(14.5, 6.5, 21.5, 6.5, w),
         capsule(21.5, 6.5, 24.0, 11.0, w),
-        # レンズ
+        # lens
         ring(18.0, 20.5, 5.5, w),
-        # フラッシュ
+        # flash
         circle(9.0, 16.0, 1.5),
     ]
 
@@ -96,7 +96,7 @@ def render(shapes) -> bytes:
     total = SUBSAMPLES * SUBSAMPLES
     rows = bytearray()
     for py in range(SIZE):
-        rows.append(0)  # フィルタ種別 None
+        rows.append(0)  # filter type None
         for px in range(SIZE):
             covered = 0
             for oy in offsets:

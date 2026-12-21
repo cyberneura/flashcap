@@ -33,8 +33,8 @@
     currentY = pt.y;
   }
 
-  // ドラッグ中の mousemove/mouseup はウィンドウレベルで処理し、
-  // SVG 外でマウスを離しても dragging が残らないようにする
+  // Handle mousemove/mouseup during a drag at the window level,
+  // so that dragging does not get stuck when the mouse is released outside the SVG
   function handleWindowMouseMove(e: MouseEvent) {
     if (!dragging) return;
     const pt = getSvgCoords(e);
@@ -46,7 +46,7 @@
   function handleWindowMouseUp() {
     if (!dragging) return;
     dragging = false;
-    if (!active) return; // キャンセル済みなら選択を無視
+    if (!active) return; // Ignore the selection if already cancelled
     const x = Math.min(startX, currentX);
     const y = Math.min(startY, currentY);
     const width = Math.abs(currentX - startX);

@@ -3,19 +3,19 @@
   import { invoke } from "@tauri-apps/api/core";
   import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
-  // 自オーバーレイのウィンドウラベル (region-selector-N)
+  // Window label of this overlay (region-selector-N)
   const myLabel = getCurrentWebviewWindow().label;
 
-  // このオーバーレイが乗っているディスプレイの Quartz ポイント原点 (Rust から URL クエリ)
+  // Quartz point origin of the display this overlay is on (URL query from Rust)
   let quartzX = $state(0);
   let quartzY = $state(0);
 
-  // ディスプレイのサイズ (CSS px = ポイント) と物理ピクセル倍率
+  // Display size (CSS px = points) and physical pixel ratio
   let dispW = $state(0);
   let dispH = $state(0);
   let dpr = $state(1);
 
-  // 選択矩形 (CSS px / ポイント)。l,t,r,b で保持
+  // Selection rectangle (CSS px / points). Held as l,t,r,b
   let l = $state(0);
   let t = $state(0);
   let r = $state(0);
@@ -27,7 +27,7 @@
   let rectW = $derived(Math.abs(r - l));
   let rectH = $derived(Math.abs(b - t));
 
-  // ドラッグ状態
+  // Drag state
   type DragKind =
     | null
     | { type: "create" }
@@ -36,15 +36,15 @@
   let drag = $state<DragKind>(null);
 
   let countdown = $state<number | null>(null);
-  // タイマー付き録画の待ち秒数 (URL の delay)。0 ならタイマー無し
+  // Wait in seconds for a timer recording (the URL's delay). 0 means no timer
   let delaySeconds = 0;
-  // タイマー付き録画のカウントダウン中。画面を暗くせず、クリックを透過させる
-  // (待つ間に画面を整えるためのタイマーなので、操作を奪わない)
+  // Counting down for a timer recording. Do not dim the screen, and let clicks pass through
+  // (the timer is for tidying up the screen while waiting, so it does not take over input)
   let passThrough = $state(false);
-  // カウントダウン中に cancel された場合に録画開始を中断するフラグ
+  // Flag that aborts starting the recording if cancelled during the countdown
   let aborted = false;
 
-  // ウィンドウスナップモード
+  // Window snap mode
   interface CaptureWindow {
     x: number;
     y: number;
@@ -57,10 +57,10 @@
   let captureWindows = $state<CaptureWindow[]>([]);
   let hoverWin = $state<CaptureWindow | null>(null);
 
-  // カーソルがこのディスプレイ上にあるか (モード選択パネルはカーソルのある画面のみ表示)
+  // Whether the cursor is on this display (the mode selection panel is shown only on the screen with the cursor)
   let cursorInside = $state(false);
 
-  // グローバル Quartz 座標 → このディスプレイのローカル座標 (表示範囲にクランプ)
+  // Global Quartz coordinates → local coordinates of this display (clamped to the visible area)
   function toLocalRect(w: CaptureWindow) {
     const x1 = clamp(w.x - quartzX, 0, dispW);
     const y1 = clamp(w.y - quartzY, 0, dispH);
@@ -81,11 +81,11 @@
     windowMode = true;
   }
 
-  // カーソル位置にある最前面のウィンドウ (リストは前面→背面順)
+  // Frontmost window under the cursor (the list is in front-to-back order)
   function windowAtPoint(px: number, py: number): CaptureWindow | null {
     for (const w of captureWindows) {
       const r = toLocalRect(w);
-      if (r.w < 8 || r.h < 8) continue; // このディスプレイにほぼ無いウィンドウ
+      if (r.w < 8 || r.h < 8) continue; // a window that is barely on this display
       if (px >= r.x && px < r.x + r.w && py >= r.y && py < r.y + r.h) return w;
     }
     return null;
@@ -105,7 +105,7 @@
 
   const MIN_SIZE = 16;
 
-  // 8 ハンドル: 動かす辺を示す
+  // 8 handles: indicate which edges to move
   const HANDLES = [
     { id: "nw", left: true, top: true, right: false, bottom: false, cursor: "nwse-resize" },
     { id: "n", left: false, top: true, right: false, bottom: false, cursor: "ns-resize" },
@@ -122,19 +122,19 @@
   }
 
   function normalize() {
-    // l<r, t<b を保証
+    // Guarantee l<r, t<b
     if (l > r) [l, r] = [r, l];
     if (t > b) [t, b] = [b, t];
   }
 
-  // カーソル所在の追跡 + ウィンドウモード中のホバー判定
+  // Track where the cursor is + hover detection in window mode
   function onBackgroundPointerMove(e: PointerEvent) {
     cursorInside = true;
     if (!windowMode || countdown != null) return;
     hoverWin = windowAtPoint(e.clientX, e.clientY);
   }
 
-  // --- 新規ドラッグ (空き領域から) / ウィンドウモード時はウィンドウ選択 ---
+  // --- New drag (from empty space) / window selection in window mode ---
   function onBackgroundPointerDown(e: PointerEvent) {
     if (countdown != null) return;
     if (windowMode) {
@@ -150,13 +150,13 @@
     b = y;
     hasSelection = true;
     drag = { type: "create" };
-    // 他ディスプレイのオーバーレイの選択をクリアさせる (Rust 経由で確実に届ける)
+    // Make the overlays on other displays clear their selection (delivered reliably via Rust)
     invoke("broadcast_region_selecting", { origin: myLabel }).catch(() => {});
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
   }
 
-  // --- 矩形内ドラッグで移動 ---
+  // --- Move by dragging inside the rectangle ---
   function onRectPointerDown(e: PointerEvent) {
     if (countdown != null) return;
     e.stopPropagation();
@@ -165,7 +165,7 @@
     window.addEventListener("pointerup", onUp);
   }
 
-  // --- ハンドルでリサイズ ---
+  // --- Resize with the handles ---
   function onHandlePointerDown(e: PointerEvent, h: (typeof HANDLES)[number]) {
     if (countdown != null) return;
     e.stopPropagation();
@@ -205,7 +205,7 @@
   function onUp() {
     if (drag?.type === "create") {
       normalize();
-      // 小さすぎる選択は破棄
+      // Discard selections that are too small
       if (rectW < MIN_SIZE || rectH < MIN_SIZE) {
         hasSelection = false;
       }
@@ -218,7 +218,7 @@
   }
 
   function selectFullscreen() {
-    // ウィンドウスナップモードを抜けて通常の選択状態にする
+    // Leave window snap mode and go to the normal selection state
     windowMode = false;
     hoverWin = null;
     l = 0;
@@ -231,12 +231,12 @@
 
   async function startRecording() {
     if (!hasSelection || rectW < MIN_SIZE || rectH < MIN_SIZE) return;
-    // カウントダウン。途中で cancel された場合は録画を始めない。
-    // タイマー付き録画 (delaySeconds > 0) はその秒数を 1 秒刻みで、通常は 3-2-1 を短く刻む
+    // Countdown. If cancelled midway, the recording is not started.
+    // A timer recording (delaySeconds > 0) counts that many seconds in 1-second steps; otherwise a short 3-2-1
     aborted = false;
     if (delaySeconds > 0) {
       passThrough = true;
-      // クリックの透過と、他のディスプレイのオーバーレイを閉じるのは Rust 側
+      // Letting clicks pass through and closing the overlays on the other displays are done by Rust
       invoke("release_region_selector_for_countdown").catch((err) =>
         console.error("Failed to release the region selector:", err)
       );
@@ -252,7 +252,7 @@
       }
     }
     countdown = null;
-    // ローカル CSS px (= ポイント) に Quartz 原点を足してグローバル Quartz 座標へ
+    // Add the Quartz origin to local CSS px (= points) to get global Quartz coordinates
     await invoke("start_video_recording", {
       x: Math.round(quartzX + rectX),
       y: Math.round(quartzY + rectY),
@@ -267,7 +267,7 @@
     invoke("cancel_region_selection").catch(() => {});
   }
 
-  // コントロールバーの配置 (枠の下、入らなければ上)
+  // Placement of the control bar (below the frame, or above if it does not fit)
   let barTop = $derived(rectY + rectH + 10 + 44 > dispH ? rectY - 54 : rectY + rectH + 10);
   let barLeft = $derived(clamp(rectX + rectW / 2 - 130, 8, Math.max(8, dispW - 268)));
 
@@ -275,23 +275,23 @@
     const params = new URLSearchParams(window.location.search);
     quartzX = Number(params.get("qx") ?? 0) || 0;
     quartzY = Number(params.get("qy") ?? 0) || 0;
-    // Rust 側で 60 秒に頭打ちしてある。整数でなければタイマー無しとして扱う
+    // Rust caps it at 60 seconds. If it is not an integer, treat it as no timer
     const delay = Number(params.get("delay"));
     delaySeconds = Number.isInteger(delay) && delay > 0 ? Math.min(delay, 60) : 0;
     dispW = window.innerWidth;
     dispH = window.innerHeight;
     dpr = window.devicePixelRatio || 1;
 
-    // 他のオーバーレイが選択を始めたら、自分の選択はクリアする。
-    // Tauri のイベント配信はオーバーレイ webview に届かなかったため、
-    // Rust が各 webview に eval で直接呼ぶグローバル関数として公開する
+    // When another overlay starts selecting, clear our own selection.
+    // Tauri event delivery did not reach the overlay webviews, so
+    // this is exposed as a global function that Rust calls directly in each webview via eval
     (window as Window & { __regionClear?: (origin: string) => void }).__regionClear = (
       origin: string
     ) => {
       if (origin === myLabel) return;
-      // カウントダウン中なら止める。止めないと、別のディスプレイで選び直した後に
-      // こちらのカウントダウンが終わって古い範囲の録画を始め、新しい選択ごと閉じてしまう
-      // (タイマー付き録画では最大 10 秒あるので、その間に選び直すのは普通に起きる)
+      // Stop the countdown if one is running. Otherwise, after the user reselects on another display,
+      // our countdown would finish, start recording the old area, and close the new selection along with it
+      // (a timer recording waits up to 10 seconds, so reselecting during that time happens routinely)
       aborted = true;
       countdown = null;
       hasSelection = false;
@@ -333,7 +333,7 @@
   onpointerenter={() => (cursorInside = true)}
   onpointerleave={() => (cursorInside = false)}
 >
-  <!-- 全体を薄暗くし、選択範囲だけ穴を開ける (タイマーのカウントダウン中は暗くしない) -->
+  <!-- Dim everything and cut a hole for just the selection (not dimmed during the timer countdown) -->
   {#if !passThrough}
     <div
       class="absolute inset-0 bg-black/35"
@@ -344,7 +344,7 @@
   {/if}
 
   {#if hasSelection}
-    <!-- 選択枠 (内側はドラッグで移動) -->
+    <!-- Selection frame (drag inside to move) -->
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div
       class="absolute border-2 border-red-500"
@@ -352,7 +352,7 @@
       style="left:{rectX}px;top:{rectY}px;width:{rectW}px;height:{rectH}px;"
       onpointerdown={onRectPointerDown}
     >
-      <!-- サイズ表示 (出力ピクセル) -->
+      <!-- Size display (output pixels) -->
       <div
         class="absolute left-1 top-1 bg-black/80 text-white text-xs px-1.5 py-0.5 rounded pointer-events-none"
       >
@@ -361,7 +361,7 @@
     </div>
 
     {#if countdown == null}
-      <!-- リサイズハンドル -->
+      <!-- Resize handles -->
       {#each HANDLES as h (h.id)}
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
@@ -371,7 +371,7 @@
         ></div>
       {/each}
 
-      <!-- コントロールバー -->
+      <!-- Control bar -->
       <!-- svelte-ignore a11y_no_static_element_interactions -->
       <div
         class="absolute flex items-center gap-2 bg-neutral-900/95 rounded-lg px-2 py-1.5 shadow-lg"
@@ -395,7 +395,7 @@
     {/if}
   {/if}
 
-  <!-- ウィンドウモード: ホバー中のウィンドウをハイライト -->
+  <!-- Window mode: highlight the hovered window -->
   {#if windowMode && hoverWin}
     {@const hr = toLocalRect(hoverWin)}
     <div
@@ -408,9 +408,9 @@
     </div>
   {/if}
 
-  <!-- カウントダウン -->
+  <!-- Countdown -->
   {#if countdown != null && passThrough}
-    <!-- タイマー付き: 画面の操作を邪魔しないよう、枠の外に小さく出す -->
+    <!-- With a timer: show it small outside the frame so it does not get in the way of using the screen -->
     <div
       class="absolute bg-neutral-900/90 text-white text-sm rounded-lg px-3 py-1.5 shadow-lg pointer-events-none tabular-nums"
       style="left:{barLeft}px;top:{barTop}px;"
@@ -423,7 +423,7 @@
     </div>
   {/if}
 
-  <!-- 初期ヒント / モード選択パネル (カーソルのあるディスプレイのみ) -->
+  <!-- Initial hint / mode selection panel (only on the display with the cursor) -->
   {#if !hasSelection && countdown == null && cursorInside}
     <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
       <!-- svelte-ignore a11y_no_static_element_interactions -->

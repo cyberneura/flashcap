@@ -1,46 +1,48 @@
-//! About (アプリ情報) に出すバージョンとビルド日時 (CYBERNEURA-DEV-1463)
+//! The version and build date shown in About (CYBERNEURA-DEV-1463)
 //!
-//! 書式は全デスクトップアプリ共通の 2 行 (`Version N.N.N` と `(YYYY-mm-dd HH:MM <略称>)`)。
-//! 日時は表示するマシンのローカルタイムゾーンで出すので、ここが返すのは Unix 秒と、
-//! その日時でのタイムゾーン略称だけで、整形はページ側 (`src/lib/built.ts`) が行う。
+//! The format is the two lines shared by all desktop apps (`Version N.N.N` and
+//! `(YYYY-mm-dd HH:MM <abbreviation>)`). The date is shown in the local time zone of the machine
+//! displaying it, so this only returns the Unix seconds and the time zone abbreviation at that
+//! moment; the page (`src/lib/built.ts`) does the formatting.
 //!
-//! macOS 標準の About パネル (`PredefinedMenuItem::about`) は `Version X (Y)` の 1 行しか
-//! 出せないので使わず、アプリメニューの About Flashcap から自前の `about` ウインドウ
-//! (`src/routes/about/+page.svelte`) を開く。Windows はアプリメニューが無いので、
-//! Preferences の About 節に同じ 2 行を出す。
+//! The standard macOS About panel (`PredefinedMenuItem::about`) can only show one line,
+//! `Version X (Y)`, so it is not used; About Flashcap in the app menu opens our own `about` window
+//! (`src/routes/about/+page.svelte`). Windows has no app menu, so the same two lines are shown in
+//! the About section of Preferences.
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
-/// アプリメニューの項目 ID (lib.rs の `app.on_menu_event` で振り分ける)
+/// Menu item ID in the app menu (dispatched in `app.on_menu_event` in lib.rs)
 pub(crate) const MENU_ID: &str = "about";
 
-/// このバイナリのビルド日時 (Unix 秒、UTC)。build.rs が埋め込む
+/// Build date of this binary (Unix seconds, UTC). Embedded by build.rs
 const BUILT_AT: &str = env!("FLASHCAP_BUILT_AT");
 
-/// [`BUILT_AT`] を数値で。ページがローカル時刻に直して出す
+/// [`BUILT_AT`] as a number. The page converts it to local time for display
 fn built_at() -> i64 {
     BUILT_AT.parse().unwrap_or_default()
 }
 
-/// `epoch` の時点でのローカルのタイムゾーン略称を、システムの tzdata から取る
-/// (`JST`、夏時間なら `PDT`、文字の略称が無い地域は `+04`)。
+/// Gets the local time zone abbreviation at `epoch` from the system tzdata
+/// (`JST`, `PDT` during daylight saving time, `+04` in regions without a letter abbreviation).
 ///
-/// WebView の `Intl` に聞かないのは、`Intl` が表示言語でよく使う略称しか持たないため
-/// (英語表示の Mac で Asia/Tokyo だと `GMT+9` になる)。
+/// The WebView's `Intl` is not asked because `Intl` only knows abbreviations commonly used in the
+/// display language (on a Mac in English with Asia/Tokyo it gives `GMT+9`).
 #[cfg(unix)]
 fn zone_abbreviation(epoch: i64) -> Option<String> {
     let time = epoch as libc::time_t;
-    // SAFETY: `tm` は全ビット 0 が正しい値になる素のデータで、`localtime_r` は書き込むだけ
+    // SAFETY: `tm` is plain data for which all-zero bits are valid, and `localtime_r` only writes to it
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    // SAFETY: 2 つのポインターは呼び出しの間ずっと有効
+    // SAFETY: both pointers stay valid for the duration of the call
     if unsafe { libc::localtime_r(&time, &mut tm) }.is_null() || tm.tm_zone.is_null() {
         return None;
     }
-    // SAFETY: `tm_zone` は C ライブラリのタイムゾーンデータ内の NUL 終端の名前を指す。
-    // そのバッファは解放されない固定長の静的領域で常に NUL で終わるので、読む範囲はバッファの中に
-    // 収まる。別スレッドがちょうどタイムゾーンを読み直すと (TZ や /etc/localtime が変わった時の
-    // tzset) 中身が書き換わりうり、厳密にはデータ競合になるが、その時も誤った名前か `to_str` が
-    // 弾く値になるだけで、About を開く一瞬に重なることも実質無い。すぐに複製する
+    // SAFETY: `tm_zone` points to a NUL-terminated name inside the C library's time zone data.
+    // That buffer is a fixed-size static area that is never freed and always ends in NUL, so the
+    // read stays inside the buffer. If another thread re-reads the time zone at that exact moment
+    // (tzset when TZ or /etc/localtime changes) the contents can be rewritten, which is strictly a
+    // data race, but even then the result is just a wrong name or a value `to_str` rejects, and it
+    // practically never overlaps the instant About opens. Copy it right away
     let name = unsafe { std::ffi::CStr::from_ptr(tm.tm_zone) }
         .to_str()
         .ok()?
@@ -48,7 +50,7 @@ fn zone_abbreviation(epoch: i64) -> Option<String> {
     (!name.is_empty()).then(|| name.to_string())
 }
 
-/// Windows のタイムゾーンには略称が無い。ページが WebView の `Intl` の名前で補う
+/// Windows time zones have no abbreviation. The page fills it in with the name from the WebView's `Intl`
 #[cfg(not(unix))]
 fn zone_abbreviation(_epoch: i64) -> Option<String> {
     None
@@ -56,15 +58,15 @@ fn zone_abbreviation(_epoch: i64) -> Option<String> {
 
 #[derive(serde::Serialize)]
 pub struct AboutInfo {
-    /// tauri.conf.json の version
+    /// version from tauri.conf.json
     version: String,
-    /// ビルド日時 (Unix 秒、UTC)
+    /// Build date (Unix seconds, UTC)
     built_at: i64,
-    /// その日時でのローカルのタイムゾーン略称。OS が持たない時 (Windows) は None
+    /// Local time zone abbreviation at that date. None when the OS does not have one (Windows)
     zone: Option<String>,
 }
 
-/// About ウインドウと Preferences の About 節が出す情報
+/// Information shown by the About window and the About section of Preferences
 #[tauri::command]
 pub fn about_info(app: tauri::AppHandle) -> AboutInfo {
     let built_at = built_at();
@@ -75,7 +77,7 @@ pub fn about_info(app: tauri::AppHandle) -> AboutInfo {
     }
 }
 
-/// About ウインドウを開く (既に開いていればフォーカス)。作り方は Third-Party Licenses と同じ
+/// Opens the About window (focuses it if already open). Built the same way as Third-Party Licenses
 pub(crate) fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("about") {
         let _ = window.set_focus();
@@ -89,7 +91,7 @@ pub(crate) fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         .minimizable(false)
         .maximizable(false)
         .theme(Some(tauri::Theme::Dark))
-        // ページ (bg-[#1a1a1a]) が描かれる前の白い画面を出さない
+        // Do not show a white screen before the page (bg-[#1a1a1a]) is painted
         .background_color(tauri::window::Color(0x1a, 0x1a, 0x1a, 0xff))
         .center()
         .build()?;
@@ -111,7 +113,7 @@ mod tests {
     fn time_zone_has_a_short_name_without_spaces() {
         let zone =
             zone_abbreviation(1_800_000_000).expect("the C library names the local time zone");
-        // どの略称になるかはマシン次第。長い名前 ("Japan Standard Time") なら略称ではない
+        // The abbreviation depends on the machine. A long name ("Japan Standard Time") is not one
         assert!(
             !zone.is_empty() && !zone.contains(char::is_whitespace),
             "{zone}"

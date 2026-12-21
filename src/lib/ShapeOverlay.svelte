@@ -9,25 +9,25 @@
     toolActive: boolean;
     interactive: boolean;
     scale: number;
-    /** 線の太さ・文字の大きさに掛ける倍率。Retina の撮影なら 2 (AGENTS.md の「Annotations on Retina captures」) */
+    /** Factor applied to line width and text size. 2 for Retina captures ("Annotations on Retina captures" in AGENTS.md) */
     annotationScale?: number;
-    /** 画像の明るさの地図。蛍光ペンを乗算で重ねるか半透明で重ねるかの判定に使う (highlight.ts) */
+    /** Brightness map of the image. Used to decide between multiply and semi-transparent blending for the highlighter (highlight.ts) */
     lumaMap?: LumaMap | null;
     onShapesChange: (shapes: Shape[]) => void;
     onBeforeMutate?: () => void;
     /**
-     * 引いている途中の図形 (無ければ null)。スポットライトの暗い部分は SpotlightLayer が
-     * 全部のスポットライトをまとめて描くので、引いている途中のものも親に渡して加える
+     * The shape currently being drawn (null if none). SpotlightLayer draws the dark part of all
+     * spotlights together, so the one being drawn is also passed to the parent to be added
      */
     onDraftChange?: (shape: Shape | null) => void;
-    /** 選択中の注釈の id。+page.svelte が bind して、ツールバーに選択中の注釈の設定を出す */
+    /** id of the selected annotation. +page.svelte binds it and shows the selected annotation's settings in the toolbar */
     selectedId?: string | null;
   }
 
   let { shapes, settings, toolActive, interactive, scale, annotationScale = 1, lumaMap = null, onShapesChange, onBeforeMutate, onDraftChange, selectedId = $bindable(null) }: Props = $props();
 
   let dragging = $state<"draw" | "move" | "resize" | "duplicate" | null>(null);
-  /** Option / Alt+ドラッグで複製する元 (動き始めるまでは複製しない) */
+  /** The source to duplicate on Option / Alt+drag (not duplicated until it starts moving) */
   let duplicateSource: Shape | null = null;
   let drawingShape = $state<Shape | null>(null);
   let dragStart = $state<{ x: number; y: number } | null>(null);
@@ -46,7 +46,7 @@
     return { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale };
   }
 
-  // Shift 押下で正方形/正円に制約
+  // Holding Shift constrains to a square / circle
   function constrainSquare(startX: number, startY: number, endX: number, endY: number) {
     const dx = endX - startX;
     const dy = endY - startY;
@@ -63,8 +63,8 @@
     const pt = getSvgCoords(e);
     if (!pt) return;
 
-    // Option / Alt を押しながら注釈を押した: 動かし始めたら複製して、複製の方を動かす
-    // (CYBERNEURA-DEV-1321)。押しただけで離したら複製せずに選ぶだけ
+    // Pressed an annotation while holding Option / Alt: once it starts moving, duplicate it and move the duplicate
+    // (CYBERNEURA-DEV-1321). If just pressed and released, only select it without duplicating
     if (e.altKey) {
       const source = [...shapes].reverse().find((s) => hitTestShape(s, pt.x, pt.y));
       if (source) {
@@ -110,8 +110,8 @@
 
     onBeforeMutate?.();
     dragStart = pt;
-    // 蛍光ペンとスポットライトは枠線を描かないので、枠線の設定 (白縁・影) は持たせない。
-    // スポットライトの色は使わない (暗さは設定の spotlightDarkness で、全部のスポットライトで共通)
+    // The highlighter and spotlight draw no border, so they do not get the border settings (white edge, shadow).
+    // The spotlight's color is not used (the darkness is the spotlightDarkness setting, shared by all spotlights)
     const isHighlight = settings.type === "highlight";
     const isSpotlight = settings.type === "spotlight";
     const noOutline = isHighlight || isSpotlight;
@@ -131,15 +131,15 @@
     selectedId = null;
   }
 
-  // 線(stroke)の近くをクリックで選択
+  // Select by clicking near the line (stroke)
   function hitTestShape(shape: Shape, px: number, py: number): boolean {
-    // 蛍光ペンは塗り、スポットライトは明るく残る範囲なので、どちらも内側のどこでも当たる
+    // The highlighter is a fill and the spotlight is the area left bright, so both are hit anywhere inside
     if (shape.type === "highlight" || shape.type === "spotlight") return hitsHighlight(shape, px, py, 6 / scale);
     const threshold = shape.thickness * annotationScale + 6 / scale;
     const { x, y, width: w, height: h } = shape;
 
     if (shape.type === "rect") {
-      // 4辺のいずれかに近いか
+      // Whether it is near any of the 4 edges
       const inXRange = px >= x - threshold && px <= x + w + threshold;
       const inYRange = py >= y - threshold && py <= y + h + threshold;
       const nearLeft = inYRange && Math.abs(px - x) <= threshold;
@@ -148,7 +148,7 @@
       const nearBottom = inXRange && Math.abs(py - (y + h)) <= threshold;
       return nearLeft || nearRight || nearTop || nearBottom;
     } else {
-      // 楕円: stroke 近傍判定
+      // Ellipse: near-stroke test
       const cx = x + w / 2;
       const cy = y + h / 2;
       const rx = w / 2;
@@ -299,7 +299,7 @@
   }
 
   function handleMouseUp() {
-    // Option / Alt を押して離しただけ: 複製せずに選ぶ
+    // Pressed with Option / Alt and released without dragging: select without duplicating
     if (dragging === "duplicate" && duplicateSource) selectedId = duplicateSource.id;
     duplicateSource = null;
     if (dragging === "draw" && drawingShape && drawingShape.width > 3 && drawingShape.height > 3) {
@@ -342,8 +342,8 @@
 <svelte:window onkeydown={handleKeyDown} onkeyup={handleKeyUp} />
 
 <!--
-  置いた蛍光ペンの塗りは HighlightLayer (マスクより下) が描く。ここで描くのは引いている途中の
-  1 つだけ (確定するまでの間だけ、マスクの上に見える)。svg の中には選択枠とハンドルだけを描く。
+  The fill of placed highlighters is drawn by HighlightLayer (below the masks). Only the one being drawn
+  is drawn here (visible above the masks only until it is committed). Inside the svg only the selection frame and handles are drawn.
 -->
 {#if drawingShape && drawingShape.type === "highlight"}
   {@const paint = highlightPaint(lumaMap, drawingShape)}
@@ -378,10 +378,10 @@
     {@const isSelected = shape.id === selectedId}
 
     {#if shape.type === "highlight" || shape.type === "spotlight"}
-      <!-- 蛍光ペンの塗りは HighlightLayer、スポットライトの暗い部分は SpotlightLayer。
-           ここでは選択枠とハンドルだけを描く -->
+      <!-- The highlighter fill is HighlightLayer, the dark part of the spotlight is SpotlightLayer.
+           Only the selection frame and handles are drawn here -->
     {:else if shape.dropShadow && shape.whiteStroke}
-      <!-- 白枠のみに影を適用 -->
+      <!-- Apply the shadow only to the white frame -->
       {#if shape.type === "rect"}
         <rect
           x={shape.x} y={shape.y} width={shape.width} height={shape.height}

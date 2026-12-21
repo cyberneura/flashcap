@@ -148,21 +148,21 @@
   const SUPPORTED_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "heic", "heif"];
 
   let isCapturing = $state(false);
-  // New Image from Clipboard の処理中 (メニューの連打で書き戻しと差し替えが並走しないため)
+  // New Image from Clipboard in progress (so that repeated menu presses do not run write-back and replacement in parallel)
   let isCreatingFromClipboard = false;
   let timerDelay = $state(5);
 
-  // 撮影後の自動コピー。コピーするのは Rust 側 (auto_copy.rs) で、ここは選択の表示と保存だけ
+  // Auto-copy after capture. The copying is done by Rust (auto_copy.rs); this only shows and saves the choice
   const AUTO_COPY_KEY = "auto_copy_on_capture";
-  // null = 設定ファイルをまだ読めていない。ツールバーのボタンはその間押せない
-  // (押せると、選んだ値が保存されないまま初回の読み込みで保存値に戻される)
+  // null = the config file has not been read yet. The toolbar button cannot be pressed meanwhile
+  // (if it could, the chosen value would not be saved and the first load would revert it to the saved value)
   let autoCopyMode = $state<AutoCopyMode | null>(null);
-  // 設定ファイルを読み終えたか。読む前にツール設定の既定値を書き戻さないため
+  // Whether the config file has been read. So that the tool settings' defaults are not written back before reading
   let configLoaded = $state(false);
   let shellCommands = $state<ShellCommand[]>([]);
 
-  // **未設定・知らない値は "none"** (Rust の from_setting と同じ)。
-  // この機能より前から使っている人の撮影で、いきなりクリップボードを書き換え始めないため
+  // **Unset and unknown values are "none"** (same as Rust's from_setting).
+  // So that captures by people who used the app before this feature existed do not suddenly start overwriting the clipboard
   function parseAutoCopyMode(value: unknown): AutoCopyMode {
     return value === "path" || value === "image" ? value : "none";
   }
@@ -173,17 +173,17 @@
     try {
       await setConfig(AUTO_COPY_KEY, mode);
     } catch (e) {
-      // コピーするかは Rust が設定ファイルから読むので、書けなければ選択は効かない。
-      // 表示だけ変わったままにしない
+      // Rust reads from the config file whether to copy, so if it cannot be written the choice has no effect.
+      // Do not leave only the display changed
       console.error("Failed to save the auto-copy setting:", e);
       autoCopyMode = previous;
       toast.error("Could not save the setting", { description: String(e) });
     }
   }
 
-  // 共有用の縮小の設定キー (詳細は下の shareScaleDown)
+  // Config key for downscaling for sharing (see shareScaleDown below for details)
   const SHARE_SCALE_DOWN_KEY = "share_scale_down";
-  // Preferences ウインドウが書くキー。変わったら読み直す
+  // Keys written by the Preferences window. Reload when they change
   const PREFERENCE_KEYS = ["timer_delay", "blur_radius", "mosaic_block_size", AUTO_COPY_KEY, SHELL_COMMANDS_KEY, SHARE_SCALE_DOWN_KEY, EDITABLE_REOPEN_KEY, AI_CHAT_KEY];
 
   function applyPreferences(config: ConfigValues) {
@@ -215,7 +215,7 @@
   let videoPath = $state<string | null>(null);
   let ffmpegAvailable = $state(true);
 
-  // 録画中の状態
+  // Recording state
   let isRecording = $state(false);
   let isStopping = $state(false);
   let recordElapsedMs = $state(0);
@@ -259,8 +259,8 @@
   let shapeToolActive = $state(false);
   let shapes = $state<Shape[]>([]);
   const SHAPE_SETTINGS_KEY = "shape_settings";
-  // ShapeOverlay で引いている途中の図形。スポットライトは SpotlightLayer が全部まとめて描くので、
-  // 引いている途中のものもここから加える
+  // The shape being drawn in ShapeOverlay. SpotlightLayer draws all spotlights together, so
+  // the one being drawn is added from here too
   let shapeDraft = $state.raw<Shape | null>(null);
   let shapeSettings = $state<ShapeSettings>({
     type: "rect",
@@ -287,32 +287,32 @@
     backgroundColor: DEFAULT_TEXT_BACKGROUND_COLOR,
   });
 
-  // 共有に回す画像 (画像のコピー / ドラッグ) だけ Retina の 2 倍を等倍に縮める設定 (CYBERNEURA-DEV-1211)。
-  // 設定ファイルの `share_scale_down`。Preferences が書き、ここは読むだけ。
-  // 縮めるのは撮影で得た画像だけ (貼り付け / ファイルから開いた画像は撮影倍率が分からない)
+  // Setting that scales down from Retina 2x to 1x only the images handed off for sharing (image copy / drag) (CYBERNEURA-DEV-1211).
+  // `share_scale_down` in the config file. Preferences writes it; this only reads it.
+  // Only images obtained by capture are scaled down (for pasted / file-opened images the capture scale is unknown)
   let shareScaleDown = $state(false);
   // Keep annotations editable when a saved image is reopened (CYBERNEURA-DEV-1403, `editable_reopen`,
   // default OFF). Preferences writes it; Rust checks it again before writing or restoring a project
   let editableReopen = $state(false);
-  // 今の画像が撮影で得たものか (貼り付け / ファイル / サイドバーから開いたものなら false)
+  // Whether the current image came from a capture (false if opened by paste / from a file / from the sidebar)
   let imageFromCapture = $state(false);
-  // 注釈の線の太さ・文字の大きさに掛ける倍率 (CYBERNEURA-DEV-1237)。Retina の撮影なら 2、それ以外は 1。
-  // 注釈の座標は画像の自然解像度 px なので、そのままだと Retina の撮影では見た目が半分になる。
-  // 太さや font-size の値はツールバーの値のまま持ち、描画する時にだけ掛ける (ツールバーの表示は変えない)
+  // Factor applied to annotation line thickness and text size (CYBERNEURA-DEV-1237). 2 for Retina captures, 1 otherwise.
+  // Annotation coordinates are in the image's natural-resolution px, so as is they would look half-size on Retina captures.
+  // Thickness and font-size values are kept as the toolbar values and multiplied only when drawing (the toolbar display does not change)
   let annotationScale = $state(1);
 
   interface ShareImage {
     path: string;
-    // 縮めた時だけ入る base64 PNG (クリップボードへ入れる)。縮めなければ null
+    // base64 PNG present only when scaled down (put on the clipboard). null when not scaled down
     data: string | null;
   }
 
-  // 共有用の画像を用意する。設定が OFF、撮影以外の画像、縮める条件を満たさない時は元のパスのまま。
-  // 失敗しても共有を止めない (原寸で渡す)。
-  // **対象は呼び出し側が始めた時点の画像** (path / captured を引数で固定する): await の間に撮影や
-  // 貼り付けで画像が差し替わっても、別の画像を縮めて渡さない。
-  // `bytes` (今まさに共有する PNG) を渡せばそれを縮め、無ければファイルを読む。コピーは bytes を渡す —
-  // undo の後 (注釈が無くなり書き戻しが飛ばされた時) にファイルを読み直すと古い注釈入りになる
+  // Prepare the image for sharing. If the setting is OFF, the image is not from a capture, or the downscale conditions are not met, the original path is kept.
+  // Even on failure, sharing is not stopped (handed over at full size).
+  // **The target is the image at the moment the caller started** (path / captured are fixed via arguments): even if a capture or
+  // paste replaces the image during the await, a different image is not scaled down and handed over.
+  // If `bytes` (the PNG being shared right now) is passed it is scaled down; otherwise the file is read. Copy passes bytes —
+  // re-reading the file after an undo (when the annotations are gone and the write-back was skipped) would give the old annotated version
   async function prepareShareImage(path: string, captured: boolean, bytes?: Uint8Array): Promise<ShareImage | null> {
     if (!shareScaleDown) return null;
     try {
@@ -348,10 +348,10 @@
   // Crop tool state
   const CROP_SNAP_KEY = "crop_snap";
 
-  // 左のサムネイルブラウザ (CYBERNEURA-DEV-995)。表示 / 非表示は設定ファイルに覚える
-  // (Rust の resize_window_for_image も、出している間はその幅ぶんウインドウを広げる)
+  // Thumbnail browser on the left (CYBERNEURA-DEV-995). Visibility is remembered in the config file
+  // (Rust's resize_window_for_image also widens the window by its width while it is shown)
   let sidebarVisible = $state(false);
-  // 一覧を読み直させるための通し番号。画像の書き戻しや保存先の変更で上げる
+  // Sequence number for making the list reload. Bumped on image write-back and save location changes
   let sidebarRefresh = $state(0);
   // AI chat (src/lib/chat.svelte.ts). `chatEnabled` is the Preferences switch (`ai_chat`, OFF unless set);
   // `chatPaneVisible` is whether the pane is open (`ai_chat_pane`; Rust's resize_window_for_image makes room for it)
@@ -362,35 +362,35 @@
   // The pane was opened with the toolbar button in this run (its input then takes the focus). A pane that
   // is open because it was left open must not take the keys away from the editor at startup
   let chatPaneOpenedByUser = $state(false);
-  // サイドバーからドラッグ中のパス。自分のウインドウに落とされた時はクリックと同じ扱いにする
+  // Path being dragged from the sidebar. A drop onto our own window is treated the same as a click
   let sidebarDragPath: string | null = null;
-  // 画像と注釈の中身 (と書き出す絵に効く設定) が変わるたびに進む番号。サイドバーで画像を切り替える間に編集されたかを見る。
-  // undo の件数では足りない — 選択中のテキストの色・太さの変更などは undo を積まずに書き換える
+  // Number that advances whenever the image and annotation contents (and the settings that affect the exported picture) change. Used to see whether edits happened while switching images in the sidebar.
+  // The undo count is not enough — changes like the color / weight of the selected text are rewritten without pushing undo
   let editRevision = 0;
-  // メイン画面の画像 (動画) が差し替わるたびに進む番号。サイドバーで切り替える間に撮影・貼り付け等で
-  // 別の画像に変わっていないかを見る。パスでは足りない — 同じ秒の撮影・貼り付けは同じ名前になる
+  // Number that advances whenever the main view's image (video) is replaced. Used to see whether, while switching in the sidebar, a capture / paste etc.
+  // changed it to a different image. The path is not enough — captures / pastes in the same second get the same name
   let imageGeneration = 0;
   $effect(() => {
     void imageBase64;
     JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps, magnifiers]);
-    // 書き出す絵に効く設定 (renderComposite が読むもの)。Preferences から変えられる
+    // Settings that affect the exported picture (what renderComposite reads). Can be changed from Preferences
     void maskSettings.blurRadius;
     void maskSettings.mosaicBlockSize;
-    // スポットライトの暗さはツールバーから変えられ、置いてあるスポットライト全部の書き出しに効く
+    // Spotlight darkness can be changed from the toolbar and affects the export of every placed spotlight
     void shapeSettings.spotlightDarkness;
     editRevision++;
   });
   let cropToolActive = $state(false);
   let cropRect = $state<CropRect | null>(null);
-  // トリミング枠を画像内の境界線に吸着させるか
+  // Whether to snap the crop frame to boundary lines in the image
   let cropSnapEnabled = $state(true);
   let cropSnapLines = $state<EdgeSnapLines | null>(null);
-  // cropSnapLines がどの画像から取られたか。画像を差し替えたら取り直す
+  // Which image cropSnapLines was taken from. Re-detect when the image is replaced
   let cropSnapLinesRevision = -1;
-  // 固定する縦横比 (width / height)。null なら自由。
-  // **セッションを跨いで覚えない** — 次の起動でトリミングが勝手に固定されていると驚くため
+  // Locked aspect ratio (width / height). null means free.
+  // **Not remembered across sessions** — it would be surprising if cropping were locked on its own at the next launch
   let cropAspect = $state<number | null>(null);
-  // 土台画像の差し替え回数。MaskOverlay にモザイクの再サンプリング契機として渡す
+  // Number of times the base image has been replaced. Passed to MaskOverlay as the trigger to resample the mosaic
   let imageRevision = $state(0);
 
   // Undo history
@@ -402,15 +402,15 @@
     texts: TextAnnotation[];
     steps: Step[];
     magnifiers: Magnifier[];
-    // トリミングを巻き戻せるように土台画像もスナップショットに含める。
-    // 画像データを複製せず同じ base64 文字列を保持するだけなので、
-    // 注釈編集のたびに画像がコピーされるわけではない
+    // Include the base image in the snapshot too so cropping can be undone.
+    // It does not duplicate the image data, only holds the same base64 string, so
+    // the image is not copied on every annotation edit
     image: string | null;
     width: number;
     height: number;
   }
-  // Undo / Redo の履歴。積み方・取り出し方は editHistory.ts (テストは tests/edit-history.test.mts)。
-  // テンプレートからは読まないので $state にしない (スナップショットを proxy で包まない)
+  // Undo / Redo history. How it is pushed and popped is in editHistory.ts (tests in tests/edit-history.test.mts).
+  // Not read from the template, so not $state (do not wrap the snapshots in proxies)
   const editHistory = createEditHistory<EditSnapshot>();
 
   function captureSnapshot(): EditSnapshot {
@@ -428,18 +428,18 @@
     };
   }
 
-  /** 編集の直前に呼ぶ。新しい編集なので Redo の履歴は捨てる */
+  /** Call right before an edit. It is a new edit, so the Redo history is discarded */
   function pushUndo() {
     recordEdit(editHistory, captureSnapshot());
-    // 間に別の編集が入ったので、次の見た目の変更は別の手にする
+    // Another edit came in between, so the next look change is a separate step
     styleEditKey = null;
   }
 
-  // --- 選択中の注釈の見た目の変更 (CYBERNEURA-DEV-1320) ---
+  // --- Changing the look of the selected annotation (CYBERNEURA-DEV-1320) ---
   //
-  // 各オーバーレイの選択 (selectedId) を bind で受け、選択中の注釈があればツールバーにその値を出し、
-  // ツールバーの変更はその注釈だけを書き換える (次に描く注釈の設定 = config は変えない)。
-  // 選択が無い時は従来どおり設定を変える。選択はオーバーレイをまたいで 1 つだけ (下の $effect)。
+  // Receives each overlay's selection (selectedId) via bind; if an annotation is selected, the toolbar shows its values,
+  // and toolbar changes rewrite only that annotation (the settings for the next annotation drawn = config are not changed).
+  // With no selection, the settings change as before. There is only one selection across all overlays (the $effect below).
   let arrowSelectedId = $state<string | null>(null);
   let strokeSelectedId = $state<string | null>(null);
   let maskSelectedId = $state<string | null>(null);
@@ -451,7 +451,7 @@
 
   type SelectionKind = "arrow" | "stroke" | "shape" | "mask" | "text" | "step" | "magnifier";
 
-  /** `keep` 以外のオーバーレイの選択を外す (Delete やツールバーの変更が 2 つに効かないように) */
+  /** Clear the selection of every overlay except `keep` (so Delete and toolbar changes do not apply to two) */
   function deselectOthers(keep: SelectionKind) {
     if (keep !== "arrow") arrowOverlayRef?.deselect();
     if (keep !== "stroke") strokeOverlayRef?.deselect();
@@ -473,7 +473,7 @@
   let selectedStroke = $derived(strokes.find((st) => st.id === strokeSelectedId) ?? null);
   let selectedMask = $derived(masks.find((m) => m.id === maskSelectedId) ?? null);
   let selectedShape = $derived(shapes.find((sh) => sh.id === shapeSelectedId) ?? null);
-  // 入力中のテキストは従来どおり (設定と入力中のテキストの両方に効かせる。updateTextSetting)
+  // Text being typed works as before (affects both the settings and the text being typed. updateTextSetting)
   let selectedText = $derived(
     textEditingId ? null : (textAnnotations.find((t) => t.id === textSelectedId) ?? null),
   );
@@ -483,7 +483,7 @@
     selectedArrow ? "arrow" : selectedStroke ? "stroke" : selectedShape ? "shape" : selectedMask ? "mask" : selectedText ? "text" : selectedStep ? "step" : selectedMagnifier ? "magnifier" : null,
   );
 
-  // ツールバーに出す値。選択中の注釈があればその値、無ければ設定
+  // Values shown in the toolbar. The selected annotation's values if there is one, otherwise the settings
   // A selected pen stroke shows its values in the arrow settings (the pen has no settings of its own)
   let arrowPanel = $derived<ArrowSettings>(
     selectedArrow ??
@@ -504,7 +504,7 @@
     selectedShape
       ? {
           ...shapeSettings,
-          // 蛍光ペンの色はツールバーでは highlightColor の欄に出る
+          // The highlighter color is shown in the highlightColor field of the toolbar
           ...(selectedShape.type === "highlight"
             ? { highlightColor: selectedShape.color }
             : { color: selectedShape.color }),
@@ -517,9 +517,9 @@
   let textPanel = $derived<TextSettings>(selectedText ?? textSettings);
   let stepPanel = $derived<StepSettings>(selectedStep ?? stepSettings);
 
-  // 色ピッカーのドラッグのように同じ注釈の同じ属性を続けて変える間は、Undo を最初の 1 回だけ積む。
-  // 「どの注釈のどの属性か」を持ち、別の属性・別の注釈・別の編集 (pushUndo)・Undo / Redo・
-  // ピッカーを閉じた (change) 時に外す。テンプレートから読まないので $state にしない
+  // While the same attribute of the same annotation keeps changing, as with dragging the color picker, Undo is pushed only the first time.
+  // Holds "which attribute of which annotation", and is cleared on a different attribute / annotation, a different edit (pushUndo), Undo / Redo,
+  // or when the picker is closed (change). Not read from the template, so not $state
   let styleEditKey: string | null = null;
 
   function endStyleEdit() {
@@ -527,8 +527,8 @@
   }
 
   /**
-   * 選択中の注釈の属性を書き換える。値が変わらなければ何もしない (Undo に空の手を積まない)。
-   * 書き換えは `write` が配列ごと差し替える (各オーバーレイの onXxxChange と同じ形)
+   * Rewrite an attribute of the selected annotation. Does nothing if the value does not change (does not push an empty step onto Undo).
+   * `write` replaces the whole array (the same form as each overlay's onXxxChange)
    */
   function restyle<T extends { id: string }>(
     kind: SelectionKind,
@@ -548,9 +548,9 @@
   }
 
   /**
-   * 選択中の注釈を右下にずらして複製し、複製を選ぶ (⌘D / Ctrl+D、CYBERNEURA-DEV-1321)。
-   * ずらす量は Retina の撮影では annotationScale 倍 (見た目の距離を揃える)。ステップは末尾に足して
-   * 次の番号を振る。選択が無ければ何もしない
+   * Duplicate the selected annotation shifted down-right and select the copy (⌘D / Ctrl+D, CYBERNEURA-DEV-1321).
+   * On Retina captures the offset is multiplied by annotationScale (to keep the visual distance the same). A step is appended and
+   * gets the next number. Does nothing if nothing is selected
    */
   function duplicateSelection() {
     const d = DUPLICATE_OFFSET * annotationScale;
@@ -604,7 +604,7 @@
 
   function updateMaskSetting<K extends keyof MaskSettings>(key: K, value: MaskSettings[K], continuous = false) {
     const sel = selectedMask;
-    // マスクが持つのはモードと塗りの色だけ (ぼかし半径・モザイクの粒度は Preferences の値を全部に使う)
+    // A mask only holds its mode and fill color (the blur radius and mosaic granularity use the Preferences values for all)
     if (!sel || (key !== "mode" && key !== "color")) {
       maskSettings[key] = value;
       return;
@@ -614,20 +614,20 @@
 
   function updateShapeSetting<K extends keyof ShapeSettings>(key: K, value: ShapeSettings[K], continuous = false) {
     const sel = selectedShape;
-    // スポットライトの暗さは全部のスポットライトで 1 つの値なので、選択があっても設定を変える
+    // Spotlight darkness is one value for all spotlights, so it changes the setting even while something is selected
     if (!sel || key === "type" || key === "spotlightDarkness") {
       shapeSettings[key] = value;
       return;
     }
-    // 蛍光ペンの色は highlightColor の欄、枠の色は color の欄から来る。どちらも図形の color に入れる。
-    // 種別に合わない欄 (蛍光ペンを選んでいる時の枠の色など) はツールバーに出ないが、念のため弾く
+    // The highlighter color comes from the highlightColor field, the frame color from the color field. Both go into the shape's color.
+    // Fields that do not fit the type (the frame color while a highlighter is selected, etc.) are not shown in the toolbar, but reject them just in case
     if (key === "color" && sel.type === "highlight") return;
     if (key === "highlightColor" && sel.type !== "highlight") return;
     const field = key === "highlightColor" ? "color" : key;
     restyle("shape", sel, { [field]: value } as Partial<Shape>, (u) => (shapes = shapes.map((sh) => (sh.id === u.id ? u : sh))), continuous);
   }
 
-  /** Undo / Redo で取り出したスナップショットを画面に反映する */
+  /** Apply a snapshot popped by Undo / Redo to the screen */
   function applySnapshot(entry: EditSnapshot) {
     arrows = entry.arrows;
     strokes = entry.strokes;
@@ -641,19 +641,19 @@
       imageUrl = entry.image ? `data:image/png;base64,${entry.image}` : null;
       naturalWidth = entry.width;
       naturalHeight = entry.height;
-      // 土台画像が別物に入れ替わるので、旧画像の座標で作った枠と吸着線は持ち越せない
-      // (Cmd+Z / Cmd+Shift+Z は crop ツール表示中でも通るため、閉じないと枠が画像の外にはみ出す)
+      // The base image is replaced by a different one, so the frame and snap lines made in the old image's coordinates cannot be carried over
+      // (Cmd+Z / Cmd+Shift+Z go through even while the crop tool is shown, so without closing it the frame would stick out of the image)
       if (cropToolActive) cancelCrop();
       bumpImageRevision();
-      // ファイルへ書き戻すかは fileState (最後にファイルへ書いた状態) との比較で決まる。
-      // トリミング後に書き戻していれば undo で食い違い、書いていなければ元に戻って一致する
+      // Whether to write back to the file is decided by comparing with fileState (the state last written to the file).
+      // If it was written back after cropping, undo makes them differ; if not, it goes back and they match
     }
   }
 
   /**
-   * 注釈の中身の署名。Undo に積まない編集 (入力中のテキストの色などをツールバーから
-   * 変える `updateActiveAttribute`) が Undo / Redo の後に挟まったかを見分けるのに使う。
-   * 土台画像は含めない (画像が変わるのはトリミングだけで、必ず pushUndo を通る)
+   * Signature of the annotation contents. Used to tell whether an edit not pushed onto Undo (`updateActiveAttribute`, which changes
+   * e.g. the color of the text being typed from the toolbar) came in after an Undo / Redo.
+   * The base image is not included (the image only changes by cropping, which always goes through pushUndo)
    */
   function annotationSignature(): string {
     return JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps, magnifiers]);
@@ -697,29 +697,29 @@
     steps.length > 0 || magnifiers.length > 0
   );
 
-  // 表示中の <img> が現在の imageBase64 を持つまで待つ。
-  // src 差し替えの DOM 反映は次のフレームで、そこからのデコードも非同期なので、
-  // 待たずに <img> を読むと直前の画像を掴む
+  // Wait until the displayed <img> holds the current imageBase64.
+  // The DOM update for the src replacement happens on the next frame, and decoding after that is also asynchronous, so
+  // reading the <img> without waiting would grab the previous image
   async function waitForImageDecode() {
     await tick();
     try {
       await imgEl?.decode();
     } catch {
-      // デコード失敗時は待たずに進む (次の描画で追いつく)
+      // On decode failure, continue without waiting (the next render catches up)
     }
   }
 
-  // モザイクは <img> からサンプリングするため、画像を差し替えたら
-  // デコード完了後に revision を上げて MaskOverlay に取り直させる
+  // The mosaic samples from the <img>, so after replacing the image,
+  // bump the revision once decoding finishes to make MaskOverlay resample
   async function bumpImageRevision() {
-    // 吸着線は旧画像の座標系なので、差し替えが決まった時点で捨てる。revision の更新は
-    // デコード完了後だが、こちらを待たせると「新しい寸法 + 旧画像の線」で吸着する隙ができる。
+    // The snap lines are in the old image's coordinate system, so discard them as soon as the replacement is decided. The revision is updated
+    // after decoding finishes, but making this wait would leave a gap where snapping uses "new dimensions + old image's lines".
     //
-    // **キャッシュ世代の無効化も同期的に行う。** imageRevision の更新はデコード待ちの
-    // 後なので、この await の間に crop ツールを開き直されると
-    // 「cropSnapLinesRevision === imageRevision (どちらも旧世代)」が成立してしまい、
-    // detectCropSnapLines が中身空のまま早期 return する。その後 revision が上がっても
-    // 検出は再スケジュールされないので、吸着が黙って効かないまま残る
+    // **Invalidate the cache generation synchronously too.** imageRevision is updated after waiting for
+    // the decode, so if the crop tool is reopened during this await,
+    // "cropSnapLinesRevision === imageRevision (both old generation)" holds, and
+    // detectCropSnapLines returns early with nothing. Even if the revision goes up afterwards,
+    // detection is not rescheduled, so snapping silently stays broken
     cropSnapLines = null;
     cropSnapLinesRevision = -1;
     await waitForImageDecode();
@@ -729,9 +729,9 @@
     imageRevision++;
   }
 
-  // 蛍光ペンの重ね方 (乗算か半透明か) を決める、画像の明るさの粗い地図 (src/lib/highlight.ts)。
-  // 画面 (ShapeOverlay) には表示中の <img> から作ったものを渡し、書き出し (renderComposite) は
-  // 自分で読み込んだ画像から同じ関数で作る。元の画素も縮め方も同じなので答えは一致する
+  // Coarse map of the image's brightness that decides how the highlighter is composited (multiply or semi-transparent) (src/lib/highlight.ts).
+  // The screen (ShapeOverlay) gets one made from the displayed <img>, and the export (renderComposite)
+  // makes one with the same function from the image it loaded itself. The source pixels and the shrinking are the same, so the answers match
   let lumaMap = $state.raw<LumaMap | null>(null);
 
   function buildLumaMap(source: HTMLImageElement): LumaMap | null {
@@ -748,8 +748,8 @@
     return lumaMapFromRgba(ctx.getImageData(0, 0, width, height).data, width, height, imageWidth, imageHeight);
   }
 
-  // imageRevision はデコード完了後に進むので、その時点の <img> は新しい画像を描ける。
-  // 蛍光ペンが 1 つも無い間は作らない (撮影のたびに全画像を縮小して読む必要は無い)
+  // imageRevision advances after decoding finishes, so at that point the <img> can draw the new image.
+  // Not built while there is no highlighter (no need to shrink and read the whole image on every capture)
   let hasHighlight = $derived(shapes.some((s) => s.type === "highlight"));
   let highlightToolActive = $derived(shapeToolActive && shapeSettings.type === "highlight");
   $effect(() => {
@@ -844,22 +844,22 @@
   }
 
   /**
-   * displayScale の分母になる「画像を置ける実寸」を測る。
+   * Measures the "actual size available for the image", the denominator of displayScale.
    *
-   * **clientWidth/Height は padding を含む** (padding box の寸法) ので、そのまま使うと
-   * viewport の `p-5` ぶん 40px を余分に使えると見積もる。すると画像が **content box** を
-   * 40px はみ出す大きさに拡大され、flex の中央寄せに負の余白が渡る。負の余白を開始側へ
-   * 寄せる実装では「左に 20px の余白は残るのに、右は 20px はみ出して `overflow-hidden`
-   * で切れる」という非対称なズレになる。content box を測れば余白が負にならないので、
-   * 負の余白をどう配る実装でも左右対称の 20px に収まる。
+   * **clientWidth/Height include padding** (padding-box dimensions), so using them as is
+   * estimates 40px more available space for the viewport's `p-5`. The image is then enlarged to
+   * overflow the **content box** by 40px, and flex centering gets a negative margin. With an implementation that pushes
+   * the negative margin to the start side, this becomes an asymmetric shift: "a 20px margin remains on the left, but the right overflows by 20px and is cut
+   * by `overflow-hidden`". Measuring the content box keeps the margin from going negative, so
+   * whatever the implementation does with negative margins, it fits in a symmetric 20px on both sides.
    *
-   * **表面化するかは表示スケール次第**なので、直る前も「たまに」に見えていた:
-   * - Retina (scale_factor 2) では `naturalWidth` が論理 px の 2 倍あるので
-   *   `displayScale` は 0.5 付近になり、`Math.min(..., 1)` の上限に当たらない。
-   *   40px ぶんの過大評価がそのまま効くので **常に**はみ出す。
-   * - 1x ディスプレイでは希望どおりのサイズで開けた時に比が 1 を超え、上限 1 に
-   *   丸められて吸収される。はみ出すのは `resize_window_for_image` が
-   *   `.min(max_w/max_h)` で作業領域にクランプされた時 (= 画像が画面より大きい時)。
+   * **Whether it surfaces depends on the display scale**, so before the fix it looked like it happened "sometimes":
+   * - On Retina (scale_factor 2), `naturalWidth` is twice the logical px, so
+   *   `displayScale` ends up around 0.5 and does not hit the `Math.min(..., 1)` cap.
+   *   The 40px overestimate takes full effect, so it **always** overflows.
+   * - On a 1x display, when it opens at the desired size the ratio exceeds 1 and is rounded
+   *   to the cap of 1 and absorbed. It overflows when `resize_window_for_image` has
+   *   clamped it to the work area with `.min(max_w/max_h)` (= when the image is larger than the screen).
    */
   function updateViewportSize() {
     if (!viewportEl) return;
@@ -871,7 +871,7 @@
   }
 
   onMount(() => {
-    // システム ffmpeg の有無を確認 (動画書き出しの可否判定)
+    // Check whether system ffmpeg is available (decides whether video export is possible)
     invoke<boolean>("check_ffmpeg_available")
       .then((available) => (ffmpegAvailable = available))
       .catch(() => (ffmpegAvailable = false));
@@ -886,9 +886,9 @@
         console.error("Failed to read the config file:", e);
         toast.error("Could not read the config file", { description: String(e), duration: 15000 });
       });
-    // Preferences ウィンドウでの変更を即時反映
+    // Apply changes made in the Preferences window immediately
     const unlistenConfig = onConfigChange(async (key) => {
-      // 保存先が変わったらサムネイルブラウザの一覧も変わる
+      // When the save location changes, the thumbnail browser's list changes too
       if (key === "save_directory") sidebarRefresh++;
       if (!PREFERENCE_KEYS.includes(key)) return;
       try {
@@ -899,29 +899,29 @@
     });
     window.addEventListener("beforeunload", flushConfig);
 
-    // 起動時は自動キャプチャーしない (直接キャプチャーは --capture / do-capture で行う)
+    // Do not auto-capture at startup (direct capture is done with --capture / do-capture)
     updateViewportSize();
 
     const resizeObserver = new ResizeObserver(() => updateViewportSize());
     if (viewportEl) resizeObserver.observe(viewportEl);
 
-    // アプリ再アクティブ時にキャプチャーボタンを点滅して目立たせる
+    // When the app is reactivated, flash the capture button to make it stand out
     const unlisten = listen("reactivate", () => {
       highlightCapture = true;
-      // animationend が発火しない環境(prefers-reduced-motion等)へのフォールバック
+      // Fallback for environments where animationend does not fire (prefers-reduced-motion etc.)
       setTimeout(() => { highlightCapture = false; }, 1500);
     });
 
-    // --capture フラグ付きで再起動された場合 / メニューバーのメニューから撮影した場合:
-    // 点滅させずに直接キャプチャー。payload は実行するコマンド名 (タイマー付きかどうか)。
-    // 知らない値は通常の撮影に倒す (invoke に任意のコマンド名を渡さない)
+    // When relaunched with the --capture flag / when capturing from the menu bar menu:
+    // capture directly without flashing. The payload is the command name to run (with or without timer).
+    // Unknown values fall back to a normal capture (do not pass an arbitrary command name to invoke)
     const unlistenDoCapture = listen<string | null>("do-capture", (event) => {
       if (isCapturing) return;
       captureScreen(event.payload === "take_screenshot_timer" ? "take_screenshot_timer" : undefined);
     });
 
-    // メニューの「New Image from Clipboard」(macOS の File メニュー / メニューバー常駐のメニュー)。
-    // Rust はフロントの描画後にしか送らないので、frontend-ready の預かり対象ではない
+    // "New Image from Clipboard" in the menu (the macOS File menu / the menu-bar resident menu).
+    // Rust only sends it after the frontend has painted, so it is not something frontend-ready holds
     const unlistenNewFromClipboard = listen("new-image-from-clipboard", () => {
       newImageFromClipboard();
     });
@@ -933,7 +933,7 @@
       captureVideo(typeof delay === "number" && Number.isInteger(delay) && delay > 0 ? delay : null);
     });
 
-    // 範囲選択完了で録画が開始された: アプリ内タイマーを動かす
+    // Recording started after the area selection finished: start the in-app timer
     const unlistenRecStart = listen("recording-started", async () => {
       const start = performance.now();
       // Annotations can still change while the region is selected (a redaction finishing, an edit
@@ -965,38 +965,38 @@
       }, 100);
     });
 
-    // ファイル関連付けや Dock ドロップで開かれた場合
+    // When opened via file association or a Dock drop
     const unlistenOpenFile = listen<string[]>("open-file", (event) => {
       if (event.payload.length > 0) {
         loadImageFile(event.payload[0]);
       }
     });
 
-    // バックエンドへの準備完了通知。コールド起動 (WebView 未ロード) で取りこぼす
-    // イベントはバックエンドが frontend-ready まで預かるので、預かり対象の
-    // リスナー (do-capture / open-file / reactivate) が **全部** 登録され終わってから一度だけ送る。
-    // do-capture の登録だけを待って送ると、open-file の登録が間に合う保証が無い。
-    // **預かり対象のイベントを増やしたら、この配列にも足すこと。**
+    // Ready notification to the backend. Events that would be dropped on a cold start (WebView not loaded)
+    // are held by the backend until frontend-ready, so this is sent exactly once, after **all** the listeners
+    // for held work (do-capture / open-file / reactivate) have been registered.
+    // Sending after waiting only for do-capture's registration gives no guarantee that open-file is registered in time.
+    // **If you add an event to be held, add it to this array too.**
     //
-    // allSettled にしているのは、片方の listen が失敗した時に frontend-ready ごと
-    // 飛ばなくなるのを避けるため。all だと 1 つの reject でキャプチャー予約まで
-    // 巻き添えで座礁し、コールド起動が無反応になる。
+    // allSettled is used so that when one listen fails, frontend-ready is not
+    // skipped altogether. With all, a single reject would strand even the capture reservation
+    // along with it, and a cold start would do nothing.
     //
-    // 逆に allSettled では、失敗した側の預かり分が「届け先が無いまま consume される」。
-    // それでも all より被害が小さいので許容する (all は両方失われる)。listen が reject
-    // するのは IPC 自体が壊れている時で、その状態では下の emit も届かない
-    // reactivate は預からないが、flashcap://capture のコールド起動 (Windows) では
-    // frontend-ready の直後に届くので、登録を待ってから送る
+    // Conversely, with allSettled the work held for the failed side is "consumed with nowhere to deliver it".
+    // Still, the damage is smaller than with all, so it is accepted (with all both are lost). listen rejects
+    // only when IPC itself is broken, and in that state the emit below does not arrive either
+    // reactivate is not held, but on a cold start via flashcap://capture (Windows)
+    // it arrives right after frontend-ready, so send only after its registration
     Promise.allSettled([unlistenDoCapture, unlistenOpenFile, unlisten]).then(() => {
       emit("frontend-ready");
     });
 
-    // ウインドウへのファイルドロップ
+    // File drop onto the window
     const unlistenDragDrop = getCurrentWebview().onDragDropEvent((event) => {
       if (event.payload.type === "drop" && event.payload.paths.length > 0) {
         const path = event.payload.paths[0];
-        // サイドバーのサムネイルを自分のウインドウに落とした: クリックと同じく、
-        // 今の画像を書き戻してから開く (素の loadImageFile だと注釈が失われる)
+        // A sidebar thumbnail was dropped onto our own window: like a click,
+        // write back the current image before opening (a plain loadImageFile would lose the annotations)
         if (path === sidebarDragPath) {
           sidebarDragPath = null;
           openFromSidebar(path);
@@ -1039,7 +1039,7 @@
         if (e.defaultPrevented) return;
         e.preventDefault();
         if (isRecording) {
-          // 録画中の Esc は停止 (アプリを閉じて録画プロセスを孤立させない)
+          // Esc while recording stops it (do not close the app and orphan the recording process)
           stopRecording();
           return;
         }
@@ -1060,7 +1060,7 @@
         // not collide with the one-letter tool keys or with typing
         e.preventDefault();
         applyZoomAction(zoomAction);
-      // Shift を押すと Windows の e.key は大文字になる ("C")。小文字に揃えて比べる
+      // With Shift held, e.key on Windows is uppercase ("C"). Compare after lowercasing
       } else if (isModKey(e) && e.shiftKey && e.key.toLowerCase() === "c") {
         e.preventDefault();
         copyImage();
@@ -1078,27 +1078,27 @@
         e.preventDefault();
         copyPath();
       } else if (isDuplicateKey(e, e.target as HTMLElement | null, isWindows)) {
-        // ⌘D / Ctrl+D: 選択中の注釈を右下にずらして複製する。文字入力中などは isDuplicateKey が弾く
+        // ⌘D / Ctrl+D: duplicate the selected annotation shifted down-right. isDuplicateKey rejects it while typing etc.
         e.preventDefault();
         if (imageUrl != null && !videoMode && !isCapturing && !isRecording) duplicateSelection();
       } else if (isModKey(e) && e.key === "s") {
         e.preventDefault();
         saveImage();
       } else if (historyAction) {
-        // 文字入力欄にいる間は入力欄自身の Undo / Redo (WebView / macOS の Edit メニュー) に
-        // 任せる。ここで横取りすると、打ち間違いを戻すつもりの ⌘Z で注釈が消える
+        // While in a text-entry field, leave it to the field's own Undo / Redo (WebView / the macOS Edit menu).
+        // Intercepting here would make ⌘Z, meant to undo a typo, remove an annotation
         if (isTextEntryTarget(e.target as HTMLElement | null)) return;
         e.preventDefault();
         if (historyAction === "undo") undo();
         else redo();
       } else if (isWindows && isModKey(e) && e.key === ",") {
-        // macOS はアプリメニューの Preferences... (⌘,) が受ける。Windows には
-        // アプリメニューを置かないので (lib.rs の set_app_menu)、ここで開く
+        // On macOS, Preferences... (⌘,) in the app menu handles it. Windows has
+        // no app menu (set_app_menu in lib.rs), so open it here
         e.preventDefault();
         invoke("open_preferences").catch((err) => console.error("Failed to open Preferences:", err));
       } else {
-        // 修飾キー無しの 1 文字でツールを切り替える (A / R / E / H / N / T / M / C)。
-        // 入力欄・IME の変換中・撮影中などは toolForKey が弾く (src/lib/toolShortcuts.ts)
+        // A single letter with no modifier switches the tool (A / R / E / H / N / T / M / C).
+        // toolForKey rejects it in input fields, during IME composition, while capturing, etc. (src/lib/toolShortcuts.ts)
         const tool = toolForKey(e, e.target as HTMLElement | null, {
           hasImage: imageUrl != null && !videoMode,
           busy: isCapturing || isRecording,
@@ -1214,7 +1214,7 @@
     };
   });
 
-  // ツールの設定は設定ファイルから戻す。手で書き換えられうるので、型の合うものだけ拾う
+  // Restore the tool settings from the config file. It can be hand-edited, so only pick values of the right type
   function applyToolSettings(config: ConfigValues) {
     const pick = <T,>(source: Record<string, unknown>, key: string, fallback: T): T =>
       typeof source[key] === typeof fallback ? (source[key] as T) : fallback;
@@ -1225,7 +1225,7 @@
       arrowSettings.thickness = pick(arrow, "thickness", arrowSettings.thickness);
       arrowSettings.whiteStroke = pick(arrow, "whiteStroke", arrowSettings.whiteStroke);
       arrowSettings.dropShadow = pick(arrow, "dropShadow", arrowSettings.dropShadow);
-      // 形は知らない値を弾く。この項目が入る前の設定ファイルは頭ありのまま
+      // Reject unknown shape values. Config files from before this item existed keep the head
       arrowSettings.head = parseArrowHead(arrow.head);
     }
     const mask = config[MASK_SETTINGS_KEY];
@@ -1235,11 +1235,11 @@
     }
     const shape = config[SHAPE_SETTINGS_KEY];
     if (isRecord(shape)) {
-      // 種別は typeof だけでは足りない (知らない文字列を弾く)。無ければ今の値のまま
+      // typeof alone is not enough for the type (reject unknown strings). If missing, keep the current value
       if ("type" in shape) shapeSettings.type = parseShapeType(shape.type);
       shapeSettings.color = pick(shape, "color", shapeSettings.color);
       shapeSettings.highlightColor = pick(shape, "highlightColor", shapeSettings.highlightColor);
-      // 暗さは範囲 (0 より大きく 1 以下) まで検める。無ければ今の値のまま
+      // Check the darkness is within range (greater than 0 and at most 1). If missing, keep the current value
       if ("spotlightDarkness" in shape) shapeSettings.spotlightDarkness = parseSpotlightDarkness(shape.spotlightDarkness);
       shapeSettings.thickness = pick(shape, "thickness", shapeSettings.thickness);
       shapeSettings.whiteStroke = pick(shape, "whiteStroke", shapeSettings.whiteStroke);
@@ -1281,7 +1281,7 @@
     }
   }
 
-  // ツールの設定は変わるたびに設定ファイルへ (まとめて) 書く
+  // Tool settings are written to the config file (batched) whenever they change
   $effect(() => {
     const { color, thickness, whiteStroke, dropShadow, head } = arrowSettings;
     if (!configLoaded) return;
@@ -1324,24 +1324,24 @@
     setConfigDebounced(CROP_SNAP_KEY, enabled);
   });
 
-  // サイドバーの表示状態は debounce せずに書く。resize_window_for_image が画像を読み込むたびに
-  // 設定ファイルから読むので、出した直後にサムネイルを押すと古い値で幅を決められてしまう
-  // (画像を開く側は sidebarConfigWrite を待ってから読み込む)
+  // The sidebar visibility is written without debouncing. resize_window_for_image reads it from the config file
+  // every time it loads an image, so pressing a thumbnail right after showing the sidebar would decide the width from the old value
+  // (the side that opens the image waits for sidebarConfigWrite before loading)
   let sidebarConfigWrite: Promise<void> = Promise.resolve();
-  // 最後に設定ファイルへ書けた値と、最後に頼んだ書き込みの番号
+  // The value last successfully written to the config file, and the number of the last requested write
   let sidebarPersisted = false;
   let sidebarWriteSeq = 0;
 
-  // ボタンは設定を読み終えるまで押せない (sidebarToggleReady)。押せると、選んだ値が
-  // 保存されないまま初回の読み込みで保存値に戻される (自動コピーのボタンと同じ)
+  // The button cannot be pressed until the settings have been read (sidebarToggleReady). If it could, the chosen value
+  // would not be saved and the first load would revert it to the saved value (same as the auto-copy button)
   function toggleSidebar() {
     if (!configLoaded) return;
     const visible = !sidebarVisible;
     sidebarVisible = visible;
     const seq = ++sidebarWriteSeq;
-    // 書き込みは順に流す。書けなかった時は、それが最後に頼んだ書き込みなら表示を
-    // 最後に書けた値へ戻す (戻さないと Rust が読む値 = ウインドウの幅の計算と画面が食い違う)。
-    // 後に別の書き込みが控えている時は、そちらの結果に任せる
+    // Writes run in order. If a write fails and it was the last requested write, revert the display
+    // to the last successfully written value (otherwise the value Rust reads = the window width calculation and the screen disagree).
+    // When another write is still pending after it, leave it to that one's result
     sidebarConfigWrite = sidebarConfigWrite
       .then(() => setConfig(THUMBNAIL_SIDEBAR_KEY, visible))
       .then(
@@ -1383,9 +1383,9 @@
   }
 
 
-  // テキストの属性の変更。選んだ (入力中ではない) テキストがあればそれだけを書き換える
-  // (restyle、Undo に積む)。入力中は従来どおり設定と入力中のテキストの両方に効かせる
-  // (新しく書いている途中のテキストは「次に描く注釈」の続きなので)
+  // Changing a text attribute. If a selected text (not being typed) exists, only that one is rewritten
+  // (restyle, pushed onto Undo). While typing, it affects both the settings and the text being typed, as before
+  // (text in the middle of being written is a continuation of "the next annotation drawn")
   function updateTextSetting<K extends keyof TextSettings>(key: K, value: TextSettings[K], continuous = false) {
     const sel = selectedText;
     if (!sel) {
@@ -1396,7 +1396,7 @@
     restyle("text", sel, { [key]: value } as Partial<TextAnnotation>, (u) => (textAnnotations = textAnnotations.map((t) => (t.id === u.id ? u : t))), continuous);
   }
 
-  // ステップの属性の変更。選択中のバッジがあればそれだけを書き換える (restyle、Undo に積む)
+  // Changing a step attribute. If a badge is selected, only that one is rewritten (restyle, pushed onto Undo)
   function updateStepSetting<K extends keyof StepSettings>(key: K, value: StepSettings[K], continuous = false) {
     const sel = selectedStep;
     if (!sel) {
@@ -1442,7 +1442,7 @@
     }
   }
 
-  // ScreenshotResult を画面に反映し、注釈・履歴・寸法キャッシュをリセットする
+  // Apply a ScreenshotResult to the screen and reset the annotations, history and dimension cache
   // `restored`: the editable project of a reopened image (CYBERNEURA-DEV-1403). The base image and the
   // annotations come from it instead of the flat file
   // Empty the editor ("No image"): the image, its annotations, undo history and tools. Bumps
@@ -1474,7 +1474,7 @@
     imageGeneration++;
     imageFromCapture = source === "capture";
     annotationScale = restored ? restored.annotationScale : result.annotation_scale;
-    // 画像を表示する際は動画モードを解除する
+    // Leave video mode when showing an image
     videoMode = false;
     videoUrl = null;
     videoPath = null;
@@ -1631,17 +1631,17 @@
     const seq = ++fileOpenSeq;
     if (refuseTrashingPath(path)) return;
     try {
-      // 今の画像の注釈・トリミングを先にファイルへ書き戻す (CYBERNEURA-DEV-1541。サイドバーと同じ:
-      // 書き戻せなければ開かない — 開くと失われる)。書き戻しと読み込みの間にも編集や撮影は
-      // できるので、その間に何も変わらなくなるまで「書き戻す → 読み込む」を繰り返す
-      // (同じファイルを開き直す場合も、読み込むのは必ず書き戻した後の中身になる)。
-      // 最後の確認から applyScreenshotResult までは await を挟まない
+      // Write the current image's annotations and cropping back to the file first (CYBERNEURA-DEV-1541. Same as the sidebar:
+      // if it cannot be written back, do not open — opening would lose them). Edits and captures are still possible between
+      // the write-back and the load, so repeat "write back → load" until nothing changes in between
+      // (even when reopening the same file, what is loaded is always the content after the write-back).
+      // No await between the last check and applyScreenshotResult
       for (let round = 0; ; round++) {
         if (round >= 5) {
           toast.error("The image kept changing; the file was not opened");
           return;
         }
-        // 入力中のテキストは確定させてから書き戻す (pasteImage と同じ理由)
+        // Commit the text being typed before writing back (same reason as pasteImage)
         textOverlayRef?.deselect();
         await tick();
         const generation = imageGeneration;
@@ -1649,8 +1649,8 @@
         if (!(await writeBackBeforeSwitching())) return;
         const result = await invoke<ScreenshotResult>("load_image_file", { path });
         const restored = await loadEditableProject(result);
-        // 待っている間に打ち始めたテキストは TextOverlay の中にしか無く、editRevision に出ない。
-        // 確定させてから比べる (確定すれば番号が進み、もう 1 周して書き戻す)
+        // Text the user started typing while waiting exists only inside TextOverlay and does not show in editRevision.
+        // Commit it before comparing (committing advances the number, so it goes around once more and writes back)
         textOverlayRef?.deselect();
         await tick();
         if (seq !== fileOpenSeq) return;
@@ -1690,11 +1690,11 @@
     }
   }
 
-  // メニューの「New Image from Clipboard」(CYBERNEURA-DEV-1295。Rust の menu_bar.rs が
-  // new-image-from-clipboard を送る)。「Flashcap を新しく起動して貼り付ける」のと同じ結果にする:
-  // 今の画像は注釈・トリミングを書き戻してから捨て、確認ダイアログは出さない。
-  // ウインドウは Rust (menu_bar.rs の run) が撮影・録画・範囲選択中でないことを確かめてから出す。
-  // ここで出すと、その間に始まったメニューバーからの OCR や録画の範囲選択に写り込む
+  // "New Image from Clipboard" in the menu (CYBERNEURA-DEV-1295. Rust's menu_bar.rs sends
+  // new-image-from-clipboard). Gives the same result as "launch Flashcap fresh and paste":
+  // the current image is discarded after writing back its annotations and cropping, and no confirmation dialog is shown.
+  // The window is shown by Rust (run in menu_bar.rs) after confirming no capture, recording or area selection is in progress.
+  // Showing it here would get it captured in an OCR or recording area selection started from the menu bar in the meantime
   async function newImageFromClipboard() {
     if (isCapturing || isRecording || isCreatingFromClipboard) return;
     isCreatingFromClipboard = true;
@@ -1718,13 +1718,13 @@
   async function replaceWithClipboardImage(
     clipboardImage: Awaited<ReturnType<typeof readImage>>
   ) {
-    // 書き戻しに失敗したら差し替えない (差し替えると注釈が失われる)。
-    // 書き戻し・保存の間にも編集はできるので、openOneFromSidebar と同じく
-    // **書き戻しを始める前に editRevision を控え**、差し替える直前に変わっていたら書き戻し直す。
-    // 間に撮影・貼り付け等で画像が変わっていたら、そちらを優先して何もしない
-    // 入力中で未確定のテキストは TextOverlay の中にしか無く、注釈にも editRevision にも
-    // 入っていない。確定させてから (effect が editRevision を進めるのを待ってから) 書き戻す。
-    // 確定させないと書き戻しから漏れ、しかも差し替え後の画像に乗ってしまう
+    // If the write-back fails, do not replace (replacing would lose the annotations).
+    // Editing is still possible during write-back and saving, so as in openOneFromSidebar,
+    // **note editRevision before starting the write-back**, and if it has changed just before replacing, write back again.
+    // If the image was changed in between by a capture, paste, etc., that takes priority and nothing is done
+    // Uncommitted text being typed exists only inside TextOverlay, and is in neither the annotations nor
+    // editRevision. Commit it (wait for the effect to advance editRevision) before writing back.
+    // Without committing, it is left out of the write-back and also ends up on the replacement image
     textOverlayRef?.deselect();
     await tick();
     const generation = imageGeneration;
@@ -1745,7 +1745,7 @@
     // comparison so it is written back instead of staying on the pasted image
     textOverlayRef?.deselect();
     await tick();
-    // 最後の確認から applyScreenshotResult までは await を挟まない
+    // No await between the last check and applyScreenshotResult
     for (let round = 0; editRevision !== edits; round++) {
       if (round >= 5) {
         toast.error("The image kept changing; it was not replaced");
@@ -1760,7 +1760,7 @@
     applyScreenshotResult(result, "paste");
   }
 
-  // クリップボードの画像を PNG にして保存先へ書く (表示中の画像は差し替えない)
+  // Convert the clipboard image to PNG and write it to the save location (the displayed image is not replaced)
   async function storeClipboardImage(
     clipboardImage: Awaited<ReturnType<typeof readImage>>
   ): Promise<ScreenshotResult> {
@@ -1769,7 +1769,7 @@
       clipboardImage.size(),
     ]);
 
-    // RGBA → PNG (Canvas 経由)
+    // RGBA → PNG (via Canvas)
     const canvas = document.createElement("canvas");
     canvas.width = size.width;
     canvas.height = size.height;
@@ -1796,15 +1796,15 @@
 
   async function captureScreen(command: string = "take_screenshot_interactive") {
     isCapturing = true;
-    // 今の画像の注釈・トリミングを先にファイルへ書き戻す (CYBERNEURA-DEV-1541)。撮影結果は注釈と
-    // 履歴を空にして差し替えるので、書かないと付けた注釈が失われる。書き戻せなければ撮影しない。
-    // ウィンドウを隠す前に行い (隠した後は描画が止まりうる)、入力中のテキストは確定させてから書く。
-    // 書き戻しの間の編集も拾うまで繰り返す (isCapturing の間も画面は操作できる)
+    // Write the current image's annotations and cropping back to the file first (CYBERNEURA-DEV-1541). The capture result replaces
+    // the image with empty annotations and history, so without writing, the annotations would be lost. If it cannot be written back, do not capture.
+    // Done before hiding the window (rendering may stop after hiding), and text being typed is committed before writing.
+    // Repeat until edits made during the write-back are also picked up (the screen can be operated even while isCapturing)
     if (!(await writeBackUntilSettled("The image kept changing; the capture was not started"))) {
       isCapturing = false;
       return;
     }
-    // キャプチャ完了までウィンドウを非表示にする
+    // Hide the window until the capture completes
     const appWindow = getCurrentWindow();
     try {
       await appWindow.hide();
@@ -1816,13 +1816,13 @@
         console.error("Capture failed:", e);
       }
     } finally {
-      // キャプチャ完了・キャンセル後にウィンドウを再表示する。
-      // show 直後に setFocus して最前面化する (--capture / single-instance /
-      // flashcap://capture いずれの経路でも結果ウィンドウを前面に出すため。
-      // Rust 側は do-capture を送るだけで show/focus しない)。
-      // isCapturing は show/setFocus 完了後に false へ戻す。先に戻すと、
-      // ウィンドウ復元の await 中に届いた do-capture が新キャプチャーを開始し、
-      // 旧 show() と新 hide() がインターリーブして撮影に写り込む恐れがある。
+      // Show the window again after the capture completes or is cancelled.
+      // setFocus right after show to bring it to the front (so the result window comes to the front on every route:
+      // --capture / single-instance / flashcap://capture.
+      // The Rust side only sends do-capture and does not show/focus).
+      // isCapturing is set back to false after show/setFocus finish. Resetting it earlier risks
+      // a do-capture arriving during the window-restore await starting a new capture,
+      // with the old show() and the new hide() interleaving and getting captured.
       try {
         await appWindow.show();
         await appWindow.setFocus();
@@ -1834,8 +1834,8 @@
     }
   }
 
-  // 動画録画開始: 範囲選択オーバーレイを開く
-  // (Rust が範囲選択ウィンドウを出し、選択完了で recording-started イベントが届く)
+  // Start video recording: open the area-selection overlay
+  // (Rust shows the area-selection windows, and the recording-started event arrives when the selection is done)
   //
   // The recording view replaces the image (its annotation overlays unmount) and stopping drops the
   // annotations, so the current image is written back first; if that fails, nothing is recorded
@@ -1866,16 +1866,16 @@
     }
   }
 
-  // 録画停止 → finalize された動画をトリム画面へ。
-  // finalize 完了までは isRecording を立てたままにして UI をビジー維持し、
-  // 停止処理中に別キャプチャーで状態が上書きされる race を防ぐ
+  // Stop recording → the finalized video goes to the trim view.
+  // isRecording stays set until finalize completes to keep the UI busy,
+  // preventing a race where another capture overwrites the state during the stop
   async function stopRecording() {
     if (!isRecording || isStopping) return;
     isStopping = true;
     stopRecordTimer();
     try {
       const result = await invoke<{ file_path: string }>("stop_video_recording");
-      // 画像状態をクリアして動画モードへ
+      // Clear the image state and switch to video mode
       clearImageState();
       videoPath = result.file_path;
       videoUrl = convertFileSrc(result.file_path);
@@ -1889,7 +1889,7 @@
     }
   }
 
-  // 動画書き出し完了: Finder で表示して通知
+  // Video export finished: reveal in Finder and notify
   async function onVideoExported(outputPath: string) {
     try {
       await revealItemInDir(outputPath);
@@ -1914,17 +1914,17 @@
     setTimeout(() => (copyPathSuccess = false), 3000);
   }
 
-  /** Box blur を1回適用（水平→垂直の分離フィルタ） */
+  /** Apply a box blur once (separable filter: horizontal → vertical) */
   function boxBlurPass(data: Uint8ClampedArray, w: number, h: number, radius: number) {
     const size = radius * 2 + 1;
     const inv = 1 / size;
     const tmp = new Uint8ClampedArray(data.length);
 
-    // 水平パス
+    // Horizontal pass
     for (let y = 0; y < h; y++) {
       let ri = y * w * 4;
       let sumR = 0, sumG = 0, sumB = 0, sumA = 0;
-      // 初期ウィンドウ: [-radius, radius]
+      // Initial window: [-radius, radius]
       for (let x = -radius; x <= radius; x++) {
         const idx = (y * w + Math.min(Math.max(x, 0), w - 1)) * 4;
         sumR += data[idx]; sumG += data[idx + 1]; sumB += data[idx + 2]; sumA += data[idx + 3];
@@ -1935,7 +1935,7 @@
         tmp[ri + 2] = (sumB * inv + 0.5) | 0;
         tmp[ri + 3] = (sumA * inv + 0.5) | 0;
         ri += 4;
-        // スライディングウィンドウ: 右端を追加、左端を除去
+        // Sliding window: add the right end, remove the left end
         const addIdx = (y * w + Math.min(x + radius + 1, w - 1)) * 4;
         const remIdx = (y * w + Math.max(x - radius, 0)) * 4;
         sumR += data[addIdx] - data[remIdx];
@@ -1945,7 +1945,7 @@
       }
     }
 
-    // 垂直パス
+    // Vertical pass
     for (let x = 0; x < w; x++) {
       let sumR = 0, sumG = 0, sumB = 0, sumA = 0;
       for (let y = -radius; y <= radius; y++) {
@@ -1968,7 +1968,7 @@
     }
   }
 
-  /** Box blur を複数回適用して Gaussian blur を近似 */
+  /** Approximate a Gaussian blur by applying a box blur several times */
   function boxBlur(imageData: ImageData, radius: number, passes: number = 3) {
     for (let i = 0; i < passes; i++) {
       boxBlurPass(imageData.data, imageData.width, imageData.height, radius);
@@ -1997,8 +1997,8 @@
         ctx.fillStyle = mask.color;
         ctx.fillRect(mx, my, mw, mh);
       } else if (mask.mode === "blur") {
-        // WebKit (Tauri WKWebView) は ctx.filter 非対応のため、
-        // box blur 3回適用で Gaussian blur を近似
+        // WebKit (Tauri WKWebView) does not support ctx.filter, so
+        // approximate a Gaussian blur by applying a box blur 3 times
         const regionData = ctx.getImageData(mx, my, mw, mh);
         boxBlur(regionData, maskSettings.blurRadius, 3);
         ctx.putImageData(regionData, mx, my);
@@ -2095,11 +2095,11 @@
         const ctx = canvas.getContext("2d")!;
         ctx.drawImage(img, 0, 0);
 
-        // 蛍光ペンは画像のすぐ上 (他の注釈より下) に重ねる。矢印や文字を覆わないため。
-        // 乗算か半透明かは画面と同じ highlightPaint で決める (地図も同じ作り方)。
-        // **マスクの範囲には描かない** (画面でも HighlightLayer がマスクの範囲をくり抜く)。
-        // ここで描いてしまうと、後のモザイク / ぼかしが蛍光ペンの色を拾う。蛍光ペン 1 つごとに小さなレイヤーへ描き、
-        // マスクの矩形をくり抜いてから重ねる
+        // The highlighter is layered right above the image (below the other annotations), so it does not cover arrows or text.
+        // Whether to multiply or use semi-transparency is decided by highlightPaint, the same as on screen (the map is built the same way too).
+        // **Do not draw inside mask areas** (on screen too, HighlightLayer cuts out the mask areas).
+        // Drawing here would make the later mosaic / blur pick up the highlighter's color. Each highlighter is drawn onto a small layer,
+        // the mask rectangles are cut out, and then it is composited
         const highlightShapes = shapes.filter((s) => s.type === "highlight");
         if (highlightShapes.length > 0) {
           const map = buildLumaMap(img);
@@ -2116,7 +2116,7 @@
             layerCtx.fillStyle = shape.color;
             layerCtx.fillRect(shape.x - bx, shape.y - by, shape.width, shape.height);
             for (const mask of masks) {
-              // 下のマスクの描画と同じ丸め。画面 (HighlightLayer の clip-path) も同じ矩形をくり抜く
+              // Same rounding as the mask drawing below. The screen (HighlightLayer's clip-path) cuts out the same rectangles too
               const hole = roundedMaskRect(mask);
               if (hole) layerCtx.clearRect(hole.x - bx, hole.y - by, hole.width, hole.height);
             }
@@ -2129,10 +2129,10 @@
           }
         }
 
-        // スポットライト: 外側を半透明の黒で暗くする。蛍光ペンの上・他の注釈の下 (画面の
-        // SpotlightLayer と同じ重ね順)。暗くする範囲は画面と同じ spotlightDarkRects で、
-        // 互いに重ならない整数の矩形なので、塗り重ねで濃くなる所も継ぎ目も出ない。
-        // マスクの範囲は暗くしない (画面と同じくマスクを優先する)
+        // Spotlight: darken the outside with semi-transparent black. Above the highlighter and below the other annotations (the same
+        // stacking order as the screen's SpotlightLayer). The area to darken is the same spotlightDarkRects as on screen,
+        // non-overlapping integer rectangles, so there are neither darker overlaps nor seams.
+        // Mask areas are not darkened (masks take priority, as on screen)
         const darkRects = spotlightDarkRects(canvas.width, canvas.height, shapes, masks);
         if (darkRects.length > 0) {
           ctx.save();
@@ -2142,11 +2142,11 @@
         }
 
         // Coords are already in natural pixels, no scale conversion needed.
-        // 太さ・文字・影は Retina の撮影なら 2 倍で描く (オーバーレイと同じ倍率)
+        // Thickness, text and shadows are drawn at 2x for Retina captures (the same factor as the overlays)
         const k = annotationScale;
 
-        // 影付き描画用の共有オフスクリーンキャンバス
-        // 各描画を1レイヤーにまとめることで、影のシームや二重影を防ぐ
+        // Shared offscreen canvas for drawing with shadows
+        // Merging each drawing into one layer prevents shadow seams and double shadows
         let offCanvas: HTMLCanvasElement | null = null;
         let offCtx: CanvasRenderingContext2D | null = null;
         const needsOffscreen =
@@ -2162,7 +2162,7 @@
           offCtx = offCanvas.getContext("2d")!;
         }
 
-        // オフスクリーンに描画 → 影付きで main canvas に転写するヘルパー
+        // Helper: draw offscreen → transfer to the main canvas with a shadow
         function transferWithShadow(
           color: string, blur: number, dx: number, dy: number,
         ) {
@@ -2179,7 +2179,7 @@
 
         applyMasks(ctx, masks);
 
-        // Shapes (rect / ellipse)。蛍光ペンとスポットライトは上で描いてある
+        // Shapes (rect / ellipse). The highlighter and spotlight are drawn above
         for (const shape of shapes) {
           if (shape.type === "highlight" || shape.type === "spotlight") continue;
           function drawShapeWhiteStroke(c: CanvasRenderingContext2D) {
@@ -2262,7 +2262,7 @@
               ctx.fillText(lines[i], textX, baselines[i]);
             }
           } else if (t.dropShadow && t.whiteStroke && offCtx) {
-            // 白枠をオフスクリーンに描画 → 影付きで転写
+            // Draw the white outline offscreen → transfer with a shadow
             offCtx.clearRect(0, 0, offCanvas!.width, offCanvas!.height);
             offCtx.font = fontStr;
             offCtx.textBaseline = "alphabetic";
@@ -2273,7 +2273,7 @@
               offCtx.strokeText(lines[i], textX, baselines[i]);
             }
             transferWithShadow("rgba(0,0,0,0.6)", 3, 1, 1);
-            // 本体は影なしで直接描画
+            // The body is drawn directly without a shadow
             ctx.font = fontStr;
             ctx.textBaseline = "alphabetic";
             ctx.fillStyle = t.color;
@@ -2310,8 +2310,8 @@
         // an arrow in the export while it stayed on top on screen, and a text background box would have hidden it
         for (const arrow of arrows) {
           const t = arrow.thickness * k;
-          // 軸と頭の形は画面 (ArrowOverlay.svelte) と同じ arrowGeometry から取る。曲げた矢印
-          // (CYBERNEURA-DEV-1543) も直線も、画面と同じ path 文字列をそのまま描く
+          // The shaft and head shapes come from arrowGeometry, the same as on screen (ArrowOverlay.svelte). Bent arrows
+          // (CYBERNEURA-DEV-1543) and straight ones alike draw the same path string as the screen
           const geo = arrowGeometry(arrow, t * 4);
           if (!geo) continue;
           const shaft = new Path2D(geo.shaft);
@@ -2330,7 +2330,7 @@
             }
           }
 
-          // 描画ヘルパー: 白枠を指定コンテキストに描画
+          // Drawing helper: draw the white outline onto the given context
           function drawWhiteStroke(c: CanvasRenderingContext2D) {
             c.strokeStyle = "white";
             c.lineWidth = t + 4 * k;
@@ -2346,7 +2346,7 @@
             c.stroke();
           }
 
-          // 描画ヘルパー: 矢印本体を指定コンテキストに描画
+          // Drawing helper: draw the arrow body onto the given context
           function drawArrowBody(c: CanvasRenderingContext2D) {
             c.strokeStyle = arrow.color;
             c.lineWidth = t;
@@ -2533,15 +2533,15 @@
     return bytes;
   }
 
-  // 合成画像をファイルに書き出す (画面の状態がファイルの中身と食い違う場合のみ。fileState を参照)
-  // メモリ上の元画像 (imageBase64) はそのまま保持する
-  // compositeBytes が渡された場合は再レンダリングをスキップする
+  // Write the composite image to the file (only when the screen's state differs from the file's contents; see fileState)
+  // The original image in memory (imageBase64) is kept as is
+  // When compositeBytes is passed, re-rendering is skipped
   // `rendered`: the state compositeBytes was drawn from (renderedState() taken before rendering).
   // Without it, passed bytes are written without a project
   async function saveCompositeToFile(compositeBytes?: Uint8Array, rendered?: RenderedState) {
     if (!filePath || !imageBase64) return;
-    // 待つ間に撮影・貼り付け等で画像が差し替わると、filePath は新しい画像を指すのに、描いた
-    // (または渡された) のは古い画像になる。どの await よりも前にパスと世代を控え、変わっていたら書かない
+    // If a capture / paste etc. replaces the image while waiting, filePath points to the new image while what was drawn
+    // (or passed) is the old image. Note the path and generation before any await, and do not write if they changed
     const path = filePath;
     const generation = imageGeneration;
     // Let writes in flight finish (and note what they wrote) before comparing
@@ -2550,7 +2550,7 @@
     if (imageGeneration !== generation || !imageBase64) return;
     if (fileIsCurrent()) return;
     const state = rendered ?? renderedState();
-    // 注釈が無ければ imageBase64 をそのまま渡し、base64 → bytes → base64 の往復を避ける
+    // With no annotations, pass imageBase64 as is to avoid the base64 → bytes → base64 round trip
     const dataBase64 = compositeBytes
       ? uint8ToBase64(compositeBytes)
       : hasAnnotations
@@ -2569,8 +2569,8 @@
 
   async function copyImage() {
     if (!imageBase64) return;
-    // 始めた時点の画像を対象にする。描画・書き戻し・縮小を待つ間に撮影や貼り付けで画像が
-    // 差し替わったら、古い bytes と新しい filePath が混ざらないよう何も入れない
+    // Target the image at the moment this started. If a capture or paste replaces the image while waiting for rendering, write-back or downscaling,
+    // put nothing in, so that old bytes and a new filePath are not mixed
     const generation = imageGeneration;
     const path = filePath;
     const captured = imageFromCapture;
@@ -2583,8 +2583,8 @@
 
     await saveCompositeToFile(bytes, rendered);
     if (imageGeneration !== generation) return;
-    // 設定が ON で Retina の 2 倍の撮影なら、クリップボードには等倍に縮めたものを入れる
-    // (ファイルは上で原寸を書いた)。縮める元は今の bytes で、ファイルは読み直さない
+    // If the setting is ON and it is a Retina 2x capture, put a copy scaled down to 1x on the clipboard
+    // (the file was written at full size above). The source for downscaling is the current bytes; the file is not re-read
     const share = path ? await prepareShareImage(path, captured, bytes) : null;
     if (imageGeneration !== generation) return;
     await writeImage(share?.data ? base64ToUint8(share.data) : bytes);
@@ -2614,7 +2614,7 @@
     }
   }
 
-  // 注釈をラスタライズして保存フォルダ(元ファイルパス)に書き出す
+  // Rasterize the annotations and write to the save folder (the original file path)
   async function saveImage() {
     if (!filePath || !imageBase64) return;
     // Pin the target: if a capture / open replaces the image while rendering, do not write the old
@@ -2622,8 +2622,8 @@
     const path = filePath;
     const generation = imageGeneration;
     const state = renderedState();
-    // 注釈がある場合のみ再レンダリング。無ければ元の base64 をそのまま渡し、
-    // base64 → Uint8Array → base64 の無駄な往復を避ける
+    // Re-render only when there are annotations. Otherwise pass the original base64 as is,
+    // avoiding a pointless base64 → Uint8Array → base64 round trip
     const dataBase64 = hasAnnotations ? uint8ToBase64(await renderComposite()) : imageBase64;
     if (imageGeneration !== generation) return;
     const project = projectFor(state);
@@ -2637,8 +2637,8 @@
         body: "Saved",
       }).catch(() => {});
     } catch (e) {
-      // 保存先ディレクトリ外のファイル等で write が reject される場合がある。
-      // 無音だと「保存されたか不明」になるため、失敗理由を通知する
+      // The write can be rejected, e.g. for a file outside the save directory.
+      // Failing silently would leave it "unclear whether it was saved", so report the reason for the failure
       console.error("Failed to save image:", e);
       invoke("show_notification", {
         title: "Flashcap",
@@ -2650,10 +2650,10 @@
   async function openFolder() {
     try {
       if (filePath) {
-        // ファイルを指定することでフォルダ内のファイル一覧が表示される
+        // Specifying the file shows the list of files in the folder
         await revealItemInDir(filePath);
       } else {
-        // 未キャプチャ時は保存先フォルダを開く
+        // When nothing has been captured, open the save folder
         await invoke("open_save_directory");
       }
     } catch (e) {
@@ -2681,7 +2681,7 @@
     magnifierOverlayRef?.deselect();
   }
 
-  // 縦横比を固定している時は、画像いっぱいではなくその比で取れる最大の枠を初期値にする
+  // When the aspect ratio is locked, the initial frame is the largest one with that ratio, not the whole image
   function fullImageCropRect(): CropRect {
     const bounds = { width: naturalWidth, height: naturalHeight };
     if (cropAspect !== null) return largestAspectRect(cropAspect, bounds);
@@ -2697,10 +2697,10 @@
     if (cropSnapEnabled) detectCropSnapLines();
   }
 
-  /** 縦横比ボタン。同じ比を押し直すと解除、別の比を押すと乗り換える (排他) */
+  /** Aspect ratio buttons. Pressing the same ratio again releases it; pressing another ratio switches (mutually exclusive) */
   function toggleCropAspect(ratio: number) {
     cropAspect = cropAspect === ratio ? null : ratio;
-    // 押した瞬間に今の枠を新しい比へ合わせ直す。解除時は今の枠をそのまま残す
+    // Refit the current frame to the new ratio the moment it is pressed. On release, the current frame is kept as is
     if (cropAspect !== null && cropRect && naturalWidth > 0 && naturalHeight > 0) {
       cropRect = refitToAspect(cropRect, cropAspect, {
         width: naturalWidth,
@@ -2711,25 +2711,25 @@
 
   function toggleCropSnap() {
     cropSnapEnabled = !cropSnapEnabled;
-    // 吸着を後から ON にした時、まだ検出していなければここで走らせる
+    // When snapping is turned ON later and detection has not run yet, run it here
     if (cropSnapEnabled && cropToolActive) detectCropSnapLines();
   }
 
   /**
-   * トリミングの吸着先になる境界線を検出する (画像 1 枚につき 1 回)。
+   * Detect the boundary lines the crop snaps to (once per image).
    *
-   * **検出そのものはメインスレッドを止める同期処理。** ワーカーには逃がしていない。
-   * 数千万画素のキャンバス確保と getImageData を crop ツールを開くクリックと同じ
-   * フレームで走らせるとツールバーの反応が引っかかって見えるので、ツールが開いた
-   * 見た目を先に描かせてから走らせている (吸着が要るのは最初のドラッグからなので、
-   * 数フレーム遅れても操作には間に合う)。
+   * **The detection itself is synchronous and blocks the main thread.** It is not offloaded to a worker.
+   * Allocating a canvas of tens of millions of pixels and running getImageData in the same
+   * frame as the click that opens the crop tool makes the toolbar response look sluggish, so the opened
+   * tool is painted first and then this runs (snapping is only needed from the first drag,
+   * so a delay of a few frames is still in time for the interaction).
    */
   async function detectCropSnapLines() {
-    // 世代が一致していても中身が無いなら計算し直す (検出が canvas を読めずに null を
-    // 返した場合も、次に開いた時にやり直す)
+    // Even if the generations match, recompute if there is no content (if detection could not read the canvas and returned
+    // null, retry the next time it is opened)
     if (cropSnapLines && cropSnapLinesRevision === imageRevision) return;
     await waitForImageDecode();
-    // ツールを開いた見た目が 1 フレーム描かれるまで待つ (rAF 2 回で描画後になる)
+    // Wait until the opened tool has been painted for one frame (after two rAFs it is past the paint)
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     if (!cropToolActive || !imgEl) return;
     if (cropSnapLines && cropSnapLinesRevision === imageRevision) return;
@@ -2747,14 +2747,14 @@
   }
 
   /**
-   * 選択範囲で土台画像を切り出す。注釈は焼き込まず、切り出した原点ぶん平行移動して
-   * 編集可能なまま残す (mask だけは新しい画像領域へクランプする)
+   * Crop the base image to the selection. The annotations are not burned in but translated by the crop origin
+   * and kept editable (only masks are clamped to the new image area)
    */
   async function applyCrop() {
     if (!cropToolActive || !cropRect) return;
-    // 直前に画像を差し替えていると <img> がまだ古い画を持っている
+    // If the image was just replaced, the <img> may still hold the old picture
     await waitForImageDecode();
-    // await の間に Esc でのキャンセルや 2 回目の適用が入りうるので状態を取り直す
+    // A cancel with Esc or a second apply can come in during the await, so re-read the state
     if (!cropToolActive || !cropRect || !imageBase64 || !imgEl) return;
     if (cropImageTo(cropRect) === "whole") cancelCrop();
   }
@@ -2784,13 +2784,13 @@
     imageUrl = dataUrl;
     naturalWidth = cropW;
     naturalHeight = cropH;
-    // offsetArrowCopy は曲がりの点 (bend) も一緒にずらす
+    // offsetArrowCopy shifts the bend point (bend) too
     arrows = arrows.map((a) => offsetArrowCopy(a, -cropX, -cropY, a.id));
     strokes = strokes.map((st) => offsetStrokeCopy(st, -cropX, -cropY, st.id));
-    // mask は画像の外へはみ出したままにできない。renderComposite() の getImageData は
-    // キャンバス外を transparent black で返すため、blur はアルファごと putImageData で
-    // 焼き付き、mosaic は端のブロックが半透明になって隠したはずの元画像が透ける。
-    // 切り落とされたぶんは undo で元の mask ごと戻る
+    // A mask cannot be left sticking out of the image. getImageData in renderComposite() returns
+    // transparent black outside the canvas, so blur burns the alpha in too via putImageData,
+    // and mosaic makes the edge blocks semi-transparent, so the original image meant to be hidden shows through.
+    // The part cut off comes back with the original mask on undo
     masks = masks
       .map((m) => {
         const left = Math.max(0, m.x - cropX);
@@ -2821,8 +2821,8 @@
   }
 
   /**
-   * 1 文字キー A / L: 矢印ツールを形 (頭あり / 直線) を決めて選ぶ。同じ形で選ばれていればもう一度押すと解除
-   * (toggleShapeTool と同じ)。選択は deactivateAllTools で外れるので、形は次に描く注釈の設定に入る
+   * Single-letter keys A / L: select the arrow tool with a given shape (with head / straight line). Pressing again while it is selected with the same shape releases it
+   * (same as toggleShapeTool). The selection is cleared by deactivateAllTools, so the shape goes into the settings for the next annotation drawn
    */
   function toggleArrowToolWithHead(head: ArrowHead) {
     const wasActive = arrowToolActive && arrowSettings.head === head;
@@ -2854,7 +2854,7 @@
     }
   }
 
-  /** 1 文字のキーからの切り替え。ツールバーのボタンと同じトグルを呼ぶ */
+  /** Switching from a single-letter key. Calls the same toggle as the toolbar button */
   function toggleToolByShortcut(tool: ShortcutTool) {
     switch (tool) {
       case "arrow": toggleArrowToolWithHead("start"); break;
@@ -2901,22 +2901,22 @@
     }).catch(() => {});
   }
 
-  // 「Redact sensitive text」(CYBERNEURA-DEV-1210、macOS のみ): 画像全体を OCR し、メール / IP /
-  // トークン / JWT / 長い英数字の秘密 / カード番号らしい行 (`sensitiveText.ts`) の箱にマスクを置く。
-  // 置くのは普通のマスク注釈なので、誤検出は Delete で外せ、検出漏れは手で足せる。
-  // OCR は注釈の無い土台画像 (imageBase64) に対して行う (既にマスクで隠した文字も拾って
-  // マスクが重なりうるが、隠れている分には害は無い)
+  // "Redact sensitive text" (CYBERNEURA-DEV-1210, macOS only): OCR the whole image and put masks on the boxes of lines that look like
+  // emails / IPs / tokens / JWTs / long alphanumeric secrets / card numbers (`sensitiveText.ts`).
+  // What it places are ordinary mask annotations, so false positives can be removed with Delete and misses can be added by hand.
+  // OCR runs on the base image without annotations (imageBase64) (it also picks up text already hidden by masks, so
+  // masks can overlap, but that is harmless as long as it stays hidden)
   let redactBusy = $state(false);
-  // マスクは OCR の箱より上下左右に 2px 広げる (字面の縁が覗かないように)
+  // Masks are expanded by 2px on every side beyond the OCR box (so the edges of the glyphs do not peek out)
   const REDACT_PAD = 2;
 
   async function redactSensitiveText() {
     if (!imageBase64 || redactBusy) return;
     redactBusy = true;
-    // OCR を待つ間に土台画像が変わったら、古い画像の座標の箱を新しい画像に置かない。
-    // 撮影・貼り付け (imageGeneration が進む) だけでなく、トリミングとその undo は
-    // imageBase64 を差し替えても imageGeneration を進めないので、OCR に渡した base64 そのものと
-    // 突き合わせる
+    // If the base image changes while waiting for OCR, do not put boxes in the old image's coordinates on the new image.
+    // Not only captures / pastes (which advance imageGeneration): cropping and its undo replace
+    // imageBase64 without advancing imageGeneration, so compare against the very base64 passed to OCR
+    // itself
     const generation = imageGeneration;
     const source = imageBase64;
     try {
@@ -2933,7 +2933,7 @@
         .map((r) => ({
           id: crypto.randomUUID(),
           ...r,
-          // 常に塗りつぶし (モザイク / ぼかしは復元されうる。sensitiveText.ts の redactMaskStyle)
+          // Always fill (mosaic / blur can be reversed; redactMaskStyle in sensitiveText.ts)
           ...redactMaskStyle(maskSettings.color),
         }));
       if (added.length === 0) {
@@ -2989,21 +2989,21 @@
         console.error("OCR capture failed:", e);
       }
     } finally {
-      // OCR はクリップボードへのコピーが主目的でウィンドウ操作を伴わないため、
-      // captureScreen() と異なり setFocus() でフォーカスを奪わず show のみ行う。
+      // OCR is mainly for copying to the clipboard and involves no window interaction, so
+      // unlike captureScreen() it only shows the window, without stealing focus via setFocus().
       await appWindow.show();
     }
   }
 
   async function handleDragFile() {
     if (filePath) {
-      // 始めた時点の画像を対象にする (copyImage と同じ理由)
+      // Target the image at the moment this started (same reason as copyImage)
       const generation = imageGeneration;
       const path = filePath;
       const captured = imageFromCapture;
       await saveCompositeToFile();
       if (imageGeneration !== generation) return;
-      // 設定が ON で Retina の 2 倍の撮影なら、渡すファイルは縮めたコピー (保存ファイルは原寸のまま)
+      // If the setting is ON and it is a Retina 2x capture, the file handed over is a downscaled copy (the saved file stays full size)
       const share = await prepareShareImage(path, captured);
       if (imageGeneration !== generation) return;
       const dragPath = share?.path ?? path;
@@ -3011,10 +3011,10 @@
     }
   }
 
-  // サムネイルブラウザで選んだ画像をメイン画面に開く。
-  // 今の画像の注釈・トリミングは先にファイルへ書き戻す (書き戻せなければ開かない — 開くと失われる)。
-  // **続けてクリックされても 1 つずつ処理する。** 並行させると遅い方の読み込みが後から
-  // 最後に選んだ画像を上書きする。処理中に選ばれたものは最後の 1 つだけ覚えておき、後で開く
+  // Open the image chosen in the thumbnail browser in the main view.
+  // The current image's annotations and cropping are written back to the file first (if it cannot be written back, do not open — opening would lose them).
+  // **Even with repeated clicks, process one at a time.** Running in parallel would let the slower load
+  // overwrite the last chosen image afterwards. Of those chosen during processing, only the last one is remembered and opened later
   let sidebarOpening = false;
   let sidebarOpenNext: string | null = null;
 
@@ -3078,9 +3078,9 @@
     if (path === filePath && !videoMode) return;
     if (refuseTrashingPath(path)) return;
     const generation = imageGeneration;
-    // 書き戻しや読み込みの間にも編集はできるので、その後に変わったかを見る目印。
-    // **書き戻しを始める前に取る** — 書き戻しは途中で描画した絵を書くので、
-    // その最中の編集はこの書き戻しに入っていない
+    // Editing is still possible during write-back and loading, so this is the marker for seeing whether things changed afterwards.
+    // **Take it before starting the write-back** — the write-back writes the picture rendered partway through, so
+    // edits made during it are not included in this write-back
     let edits = editRevision;
     if (!(await writeBackBeforeSwitching())) return;
     let result: ScreenshotResult;
@@ -3091,17 +3091,17 @@
       restored = await loadEditableProject(result);
     } catch (e) {
       toast.error("Could not open the image", { description: String(e), duration: 15000 });
-      // 消されていた等。一覧を今の中身に合わせる
+      // It was deleted, etc. Bring the list in line with the current contents
       sidebarRefresh++;
       return;
     }
-    // 読み込みの間に撮影・貼り付け等で別の画像に変わっていたら、それを差し替えない
-    // (書き戻し直しの後にも見る。その間に変わっていれば、書き戻したのは新しい画像の方)
+    // If a capture / paste etc. changed it to a different image during loading, do not replace that one
+    // (also checked after the re-write-back. If it changed in between, what was written back is the new image)
     if (imageGeneration !== generation) return;
-    // 書き戻し・読み込みの間に足された注釈も書き戻してから差し替える。書き戻しの最中にも
-    // 編集されうるので、書き戻しの間に何も変わらなくなるまで繰り返す (最後の確認から
-    // applyScreenshotResult までは await を挟まないので、そこで割り込まれることはない)
-    // editRevision は $effect が進めるので、await の後 (= effect が流れた後) に比べる
+    // Annotations added during write-back / loading are also written back before replacing. Edits can happen during
+    // the write-back too, so repeat until nothing changes during the write-back (there is no await between the last check
+    // and applyScreenshotResult, so nothing can cut in there)
+    // editRevision is advanced by an $effect, so compare after the await (= after the effect has run)
     for (let round = 0; editRevision !== edits; round++) {
       if (round >= 5) {
         toast.error("The image kept changing while switching; it was not replaced");
@@ -3185,15 +3185,15 @@
     }
   }
 
-  // サムネイルをドラッグした: Finder からファイルをドラッグするのと同じく、ファイルそのものを渡す
+  // A thumbnail was dragged: hand over the file itself, the same as dragging a file from Finder
   async function dragFromSidebar(path: string) {
     sidebarDragPath = path;
     try {
-      // メイン画面に出ている画像なら、ツールバーのドラッグと同じく注釈を焼き込んでから渡す
+      // If it is the image shown in the main view, burn in the annotations before handing it over, the same as the toolbar drag
       if (path === filePath && !videoMode) await saveCompositeToFile();
       await startDrag({ item: [path], icon: path }, () => {
-        // 自分のウインドウに落とされた時の onDragDropEvent と、この通知のどちらが先に来るかは
-        // 決まっていないので、少し待ってから忘れる
+        // Whether onDragDropEvent for a drop onto our own window or this notification comes first
+        // is not determined, so forget it after a short wait
         setTimeout(() => {
           if (sidebarDragPath === path) sidebarDragPath = null;
         }, 1000);
@@ -3210,7 +3210,7 @@
     const label = shellCommandLabel(command);
     const toastId = toast.loading(`Running "${label}"...`);
     try {
-      // 注釈やトリミングを焼き込んだものをコマンドに渡す (パスのコピーと同じ)
+      // Pass the version with annotations and cropping burned in to the command (same as copying the path)
       await saveCompositeToFile();
       const result = await invoke<ShellRunResult>("run_shell_command", { id: command.id, imagePath });
       const action = { label: "View log", onClick: () => openShellLog(result.log_path) };
@@ -3771,7 +3771,7 @@
           onBeforeMutate={pushUndo}
           onStepsChange={(newSteps) => (steps = newSteps)}
           onSelect={() => {
-            // バッジを選んだら他のオーバーレイの選択を外す (Delete が両方に効かないように)
+            // When a badge is selected, clear the selection of the other overlays (so Delete does not apply to both)
             arrowOverlayRef?.deselect();
             strokeOverlayRef?.deselect();
             maskOverlayRef?.deselect();

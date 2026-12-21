@@ -24,7 +24,7 @@ type R = { x: number; y: number; width: number; height: number };
 const spot = (x: number, y: number, width: number, height: number) => ({ type: "spotlight" as const, x, y, width, height });
 const area = (rects: R[]) => rects.reduce((sum, r) => sum + r.width * r.height, 0);
 
-/** 各画素が暗くなる回数 (0 か 1 でなければ重なっている) */
+/** How many times each pixel is darkened (anything other than 0 or 1 means overlap) */
 function coverage(w: number, h: number, rects: R[]): number[] {
   const grid = new Array(w * h).fill(0);
   for (const r of rects) {
@@ -39,7 +39,7 @@ check("parseShapeType accepts spotlight", () => {
 
 check("no spotlight darkens nothing", () => {
   assert.deepEqual(spotlightDarkRects(100, 80, [], []), []);
-  // 他の種別の図形はスポットライトではない
+  // Shapes of other types are not spotlights
   assert.deepEqual(spotlightDarkRects(100, 80, [{ type: "rect", x: 10, y: 10, width: 20, height: 20 }], []), []);
   assert.deepEqual(spotlightDarkRects(100, 80, [{ type: "highlight", x: 10, y: 10, width: 20, height: 20 }], []), []);
 });
@@ -48,8 +48,8 @@ check("one spotlight leaves its rectangle bright", () => {
   const rects = spotlightDarkRects(100, 80, [spot(10, 20, 30, 40)], []);
   assert.equal(area(rects), 100 * 80 - 30 * 40);
   const grid = coverage(100, 80, rects);
-  assert.equal(grid[25 * 100 + 15], 0); // 内側は明るい
-  assert.equal(grid[0], 1); // 外側は暗い
+  assert.equal(grid[25 * 100 + 15], 0); // inside is bright
+  assert.equal(grid[0], 1); // outside is dark
   assert.equal(grid[79 * 100 + 99], 1);
   assert.ok(grid.every((c) => c <= 1));
 });
@@ -60,7 +60,7 @@ check("overlapping spotlights leave the union bright and never darken twice", ()
   assert.equal(area(rects), 100 * 80 - union);
   const grid = coverage(100, 80, rects);
   assert.ok(grid.every((c) => c <= 1));
-  assert.equal(grid[35 * 100 + 35], 0); // 重なった所も明るい
+  assert.equal(grid[35 * 100 + 35], 0); // the overlap is bright too
 });
 
 check("separate spotlights all stay bright", () => {
@@ -87,9 +87,9 @@ check("fractional coordinates are rounded to whole pixels", () => {
 });
 
 check("spotlights outside the image or collapsed ones are ignored safely", () => {
-  // 潰れたスポットライトは無いものとして扱う (画像全体を暗くしない)
+  // A collapsed spotlight is treated as absent (it does not darken the whole image)
   assert.deepEqual(spotlightDarkRects(50, 50, [spot(10, 10, 0, 20)], []), []);
-  // 画像より大きいスポットライトは何も暗くしない
+  // A spotlight larger than the image darkens nothing
   assert.deepEqual(spotlightDarkRects(50, 50, [spot(-10, -10, 100, 100)], []), []);
 });
 

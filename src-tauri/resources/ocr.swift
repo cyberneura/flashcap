@@ -1,14 +1,14 @@
 import Foundation
 import Vision
 
-// stdin から base64 エンコードされた PNG データを読み取り、
-// Vision framework で OCR を実行して stdout にテキストを出力する。
-// --region x,y,w,h と --size imgW,imgH オプションで認識領域を指定可能。
-// --json を付けると、改行区切りの文字列の代わりに、認識した行ごとの
-// { "text": ..., "box": [x, y, w, h] } (画像ピクセル、左上原点) の配列を 1 行の JSON で出す
-// (CYBERNEURA-DEV-1210 の自動マスク用)。--json 無しの出力は従来のまま。
-// --json は --region と併用しない (領域付きの boundingBox は領域基準になるため、
-// Rust 側 (ocr.rs の ocr_image_boxes) は常に画像全体で呼ぶ)。
+// Reads base64-encoded PNG data from stdin, runs OCR with the Vision framework and prints the
+// text to stdout.
+// The recognition region can be specified with the --region x,y,w,h and --size imgW,imgH options.
+// With --json, instead of newline-separated strings it prints, as one line of JSON, an array of
+// { "text": ..., "box": [x, y, w, h] } (image pixels, top-left origin), one per recognized line
+// (for the auto-masking of CYBERNEURA-DEV-1210). The output without --json is unchanged.
+// --json is not combined with --region (with a region, boundingBox is relative to the region,
+// so the Rust side (ocr_image_boxes in ocr.rs) always calls it on the whole image).
 
 func parseRegion(_ arg: String, imgWidth: Int, imgHeight: Int) -> CGRect? {
     let parts = arg.split(separator: ",").compactMap { Double($0) }
@@ -18,13 +18,13 @@ func parseRegion(_ arg: String, imgWidth: Int, imgHeight: Int) -> CGRect? {
     let w = parts[2]
     let h = parts[3]
 
-    // Vision の座標系: 左下原点、0-1 正規化
+    // Vision's coordinate system: bottom-left origin, normalized to 0-1
     let normX = x / Double(imgWidth)
     let normY = 1.0 - (y + h) / Double(imgHeight)
     let normW = w / Double(imgWidth)
     let normH = h / Double(imgHeight)
 
-    // regionOfInterest は [0, 1] 範囲内である必要があるためクランプ
+    // regionOfInterest must be within [0, 1], so clamp
     let minX = max(0.0, min(1.0, normX))
     let minY = max(0.0, min(1.0, normY))
     let maxX = max(0.0, min(1.0, normX + normW))
@@ -36,7 +36,7 @@ func parseRegion(_ arg: String, imgWidth: Int, imgHeight: Int) -> CGRect? {
     return CGRect(x: minX, y: minY, width: clampedW, height: clampedH)
 }
 
-// コマンドライン引数の解析
+// Parse command-line arguments
 var regionArg: String? = nil
 var imgWidth: Int = 0
 var imgHeight: Int = 0
@@ -63,7 +63,7 @@ while i < args.count {
     }
 }
 
-// stdin から base64 データを読み取り
+// Read the base64 data from stdin
 guard let inputData = readLine(strippingNewline: false) else {
     fputs("Error: No input data\n", stderr)
     exit(1)
@@ -89,7 +89,7 @@ request.recognitionLevel = .accurate
 request.recognitionLanguages = ["ja", "en"]
 request.usesLanguageCorrection = true
 
-// 認識領域の指定
+// Recognition region
 if let regionStr = regionArg,
    let regionRect = parseRegion(regionStr, imgWidth: imgWidth, imgHeight: imgHeight) {
     request.regionOfInterest = regionRect
@@ -110,7 +110,7 @@ guard let observations = request.results else {
 }
 
 if jsonOutput {
-    // Vision の boundingBox は左下原点の 0-1 正規化。画像ピクセルの左上原点に直す
+    // Vision's boundingBox is bottom-left origin, normalized to 0-1. Convert to image pixels, top-left origin
     let w = Double(cgImage.width)
     let h = Double(cgImage.height)
     var lines: [[String: Any]] = []

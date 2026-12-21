@@ -1,16 +1,16 @@
 import type { Step } from "./types";
 
 /**
- * 番号付きステップ (カウンター) の純粋な計算 (CYBERNEURA-DEV-1209)。DOM もマウスも要らない形にして
- * `tests/steps.test.mts` から直接呼べるようにしてある。
+ * Pure calculations for numbered steps (counters) (CYBERNEURA-DEV-1209). Written to need neither the DOM nor a mouse, so
+ * it can be called directly from `tests/steps.test.mts`.
  */
 
-/** 配列の並び順どおりに 1 から番号を振り直す。途中を消しても番号が詰まる */
+/** Renumbers from 1 in array order. Deleting one in the middle closes the gap */
 export function renumber(steps: readonly Step[]): Step[] {
   return steps.map((s, i) => (s.number === i + 1 ? s : { ...s, number: i + 1 }));
 }
 
-/** 末尾に足す新しいステップ。番号は「今の件数 + 1」 */
+/** A new step appended at the end. Its number is "current count + 1" */
 export function nextStep(
   steps: readonly Step[],
   x: number,
@@ -31,8 +31,8 @@ export function nextStep(
 }
 
 /**
- * 点がバッジ (円) の上にあるか。`slack` は画面 px の余裕を画像 px に直したもの。
- * `annotationScale` は描画時に大きさへ掛ける倍率 (Retina の撮影なら 2)
+ * Whether the point is on a badge (circle). `slack` is the screen px tolerance converted to image px.
+ * `annotationScale` is the factor applied to the size when drawing (2 for Retina captures)
  */
 export function hitsStep(step: Step, px: number, py: number, slack = 0, annotationScale = 1): boolean {
   const r = (step.size * annotationScale) / 2 + slack;
@@ -41,7 +41,7 @@ export function hitsStep(step: Step, px: number, py: number, slack = 0, annotati
   return dx * dx + dy * dy <= r * r;
 }
 
-/** 点の上にある一番手前 (配列の後ろ) のステップ */
+/** The frontmost step (latest in the array) under the point */
 export function topmostStepAt(steps: readonly Step[], px: number, py: number, slack = 0, annotationScale = 1): Step | null {
   for (let i = steps.length - 1; i >= 0; i--) {
     if (hitsStep(steps[i], px, py, slack, annotationScale)) return steps[i];
@@ -50,20 +50,20 @@ export function topmostStepAt(steps: readonly Step[], px: number, py: number, sl
 }
 
 /**
- * 数字を円の中心に見せるための、alphabetic baseline から中心までの下げ幅 (フォントサイズ比)。
- * 数字は descender を持たず cap height がおよそ 0.7em なので、baseline を中心より 0.35em 下に
- * 置くと字面の中央が円の中心に来る。SVG (`StepOverlay.svelte`) と canvas (`renderComposite`) の
- * 両方で alphabetic baseline + この下げ幅を使い、エンジンごとに基準が違う `central` / `middle` に
- * 頼らない (画面と書き出しで縦位置をずらさないため)
+ * How far to lower from the alphabetic baseline to the center so the digits look centered in the circle (as a ratio of the font size).
+ * Digits have no descender and their cap height is about 0.7em, so placing the baseline 0.35em below the center
+ * puts the middle of the glyphs at the circle's center. Both SVG (`StepOverlay.svelte`) and canvas (`renderComposite`)
+ * use the alphabetic baseline + this offset and do not rely on `central` / `middle`, whose reference differs between engines
+ * (so the vertical position does not differ between the screen and the export)
  */
 export const STEP_LABEL_BASELINE_RATIO = 0.35;
 
-/** バッジの中の数字の baseline の y (alphabetic) */
+/** y of the baseline (alphabetic) of the digits inside the badge */
 export function stepLabelBaseline(y: number, fontSize: number): number {
   return y + fontSize * STEP_LABEL_BASELINE_RATIO;
 }
 
-/** バッジの中の数字のフォントサイズ。2 桁以上は少し縮めて円に収める */
+/** Font size of the digits inside the badge. Two or more digits are shrunk slightly to fit in the circle */
 export function stepFontSize(size: number, number: number): number {
   const digits = String(number).length;
   return Math.round(size * (digits >= 3 ? 0.42 : digits === 2 ? 0.5 : 0.58));

@@ -1,19 +1,19 @@
-// About に出すビルド日時の行 (CYBERNEURA-DEV-1463)。バージョンの行の直下に
-// "(2026-12-03 10:20 JST)" の形で、表示しているマシンのローカルタイムゾーンで出す。
-// 略称は Rust が tzdata (localtime_r の tm_zone) から取って渡す (src-tauri/src/about.rs)。
+// The build date-time line shown in About (CYBERNEURA-DEV-1463). Directly below the version line,
+// in the form "(2026-12-03 10:20 JST)", in the local time zone of the machine displaying it.
+// Rust takes the abbreviation from tzdata (localtime_r's tm_zone) and passes it in (src-tauri/src/about.rs).
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
 
-/** 1 行目。`v` は付けない */
+/** Line 1. No `v` prefix */
 export function versionLine(version: string): string {
   return `Version ${version}`;
 }
 
 /**
- * WebView (`Intl`) によるローカルのタイムゾーンの短い名前。表示言語に略称がある時だけ略称で
- * (英語なら `PST`)、それ以外はオフセット (`GMT+9`) になる。OS が略称を持たない Windows で使う
+ * Short name of the local time zone from the WebView (`Intl`). An abbreviation only when the display language has one
+ * (`PST` in English), otherwise an offset (`GMT+9`). Used on Windows, where the OS has no abbreviation
  */
 export function zoneName(date: Date): string {
   const parts = new Intl.DateTimeFormat(undefined, { timeZoneName: "short" }).formatToParts(date);
@@ -21,8 +21,8 @@ export function zoneName(date: Date): string {
 }
 
 /**
- * 2 行目。`date` をこのマシンのローカル時刻で分まで出し、略称を添えて丸括弧で囲む。
- * `zone` は OS から取った略称で、無い時 (Windows) は `fallbackZone` (既定は WebView の名前) で補う
+ * Line 2. Shows `date` in this machine's local time down to the minute, adds the abbreviation, and wraps it in parentheses.
+ * `zone` is the abbreviation from the OS; when there is none (Windows) it is filled in with `fallbackZone` (the WebView's name by default)
  */
 export function builtLine(
   date: Date,
