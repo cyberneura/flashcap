@@ -7,7 +7,7 @@ import {
 
 type Rgb = [number, number, number];
 
-/** 間引き無しの吸着先座標 (検出そのものを見たいテスト用) */
+/** Snap target coordinates without thinning (for tests that want to look at the detection itself) */
 function positionsOf(runs: EdgeSnapRun[], imageSize: number): number[] {
   return snapPositions(runs, imageSize, 0);
 }
@@ -43,7 +43,7 @@ function fillRect(
   }
 }
 
-// 決定的な擬似乱数 (Math.random だと落ちた時に再現できない)
+// Deterministic pseudo-random numbers (with Math.random a failure could not be reproduced)
 function makeRandom(seed: number) {
   let s = seed >>> 0;
   return () => {
@@ -63,7 +63,7 @@ function check(name: string, fn: () => void) {
   }
 }
 
-check("画像の端は常に候補に入る", () => {
+check("the image edges are always candidates", () => {
   // Arrange
   const w = 200;
   const h = 120;
@@ -75,7 +75,7 @@ check("画像の端は常に候補に入る", () => {
   assert.deepEqual(positionsOf(lines.ys, h), [0, h]);
 });
 
-check("1px の縦線は両側の境界が候補になる", () => {
+check("a 1px vertical line makes the boundaries on both sides candidates", () => {
   // Arrange
   const w = 400;
   const h = 300;
@@ -89,7 +89,7 @@ check("1px の縦線は両側の境界が候補になる", () => {
   assert.deepEqual(positionsOf(lines.ys, h), [0, h]);
 });
 
-check("矩形の 4 辺がすべて候補になる", () => {
+check("all 4 sides of a rectangle become candidates", () => {
   // Arrange
   const w = 800;
   const h = 600;
@@ -104,8 +104,8 @@ check("矩形の 4 辺がすべて候補になる", () => {
   assert.ok(positionsOf(lines.ys, h).includes(400), `ys=${positionsOf(lines.ys, h)}`);
 });
 
-check("画像の一部にしか伸びていない線も拾える", () => {
-  // Arrange: 高さの 30% しか無い縦線 (ダイアログの枠を想定)
+check("a line that spans only part of the image is picked up", () => {
+  // Arrange: a vertical line only 30% of the height (a dialog frame, say)
   const w = 600;
   const h = 600;
   const data = blank(w, h, [255, 255, 255]);
@@ -116,8 +116,8 @@ check("画像の一部にしか伸びていない線も拾える", () => {
   assert.ok(positionsOf(lines.xs, w).includes(350), `xs=${positionsOf(lines.xs, w)}`);
 });
 
-check("ノイズ画像では候補がほとんど出ない (吸着で操作不能にならない)", () => {
-  // Arrange: どこを切っても差分が出る画像
+check("a noise image yields hardly any candidates (snapping does not make it unusable)", () => {
+  // Arrange: an image that has differences wherever you cut
   const w = 800;
   const h = 600;
   const data = blank(w, h, [0, 0, 0]);
@@ -129,19 +129,19 @@ check("ノイズ画像では候補がほとんど出ない (吸着で操作不�
   }
   // Act
   const lines = snapLinesFromPixels(data, w, h);
-  // Assert: 端 2 本だけが望ましい。多くても密度上限のさらに 1/4 未満に収まること
-  assert.ok(positionsOf(lines.xs, w).length <= 6, `xs=${positionsOf(lines.xs, w).length} 本: ${positionsOf(lines.xs, w).slice(0, 20)}`);
-  assert.ok(positionsOf(lines.ys, h).length <= 6, `ys=${positionsOf(lines.ys, h).length} 本: ${positionsOf(lines.ys, h).slice(0, 20)}`);
+  // Assert: ideally only the 2 edges. Even at most, it must stay under 1/4 of the density limit
+  assert.ok(positionsOf(lines.xs, w).length <= 6, `xs=${positionsOf(lines.xs, w).length} lines: ${positionsOf(lines.xs, w).slice(0, 20)}`);
+  assert.ok(positionsOf(lines.ys, h).length <= 6, `ys=${positionsOf(lines.ys, h).length} lines: ${positionsOf(lines.ys, h).slice(0, 20)}`);
 });
 
-check("ノイズの中の直線は拾える", () => {
-  // Arrange: ノイズ背景 + 一本の縦線
+check("a straight line inside noise is picked up", () => {
+  // Arrange: a noise background + one vertical line
   const w = 800;
   const h = 600;
   const data = blank(w, h, [0, 0, 0]);
   const rand = makeRandom(999);
   for (let i = 0; i < w * h; i++) {
-    // 弱いノイズ (平均差 ~20)
+    // weak noise (average difference ~20)
     const v = 100 + Math.floor(rand() * 40);
     data[i * 4] = v;
     data[i * 4 + 1] = v;
@@ -155,20 +155,20 @@ check("ノイズの中の直線は拾える", () => {
   assert.ok(positionsOf(lines.xs, w).includes(501), `xs=${positionsOf(lines.xs, w)}`);
 });
 
-check("候補の密度に上限がかかる", () => {
-  // Arrange: 4px ごとに縦線を引いた縞模様
+check("the candidate density is capped", () => {
+  // Arrange: stripes with a vertical line every 4px
   const w = 1200;
   const h = 400;
   const data = blank(w, h, [255, 255, 255]);
   for (let x = 0; x < w; x += 4) fillRect(data, w, x, 0, x + 1, h, [0, 0, 0]);
   // Act
   const lines = snapLinesFromPixels(data, w, h);
-  // Assert: 線の上限 = max(24, 1200/40=30) 本。1 本あたり両端 2 個 + 画像の端 2 個
-  assert.ok(positionsOf(lines.xs, w).length <= 62, `xs=${positionsOf(lines.xs, w).length} 個`);
+  // Assert: line cap = max(24, 1200/40=30) lines. 2 boundaries per line + the 2 image edges
+  assert.ok(positionsOf(lines.xs, w).length <= 62, `xs=${positionsOf(lines.xs, w).length}`);
 });
 
-check("大きい画像でも実用的な速度で終わる", () => {
-  // Arrange: 5K 相当
+check("a large image finishes at a practical speed", () => {
+  // Arrange: about 5K
   const w = 5120;
   const h = 2880;
   const data = blank(w, h, [255, 255, 255]);
@@ -177,19 +177,19 @@ check("大きい画像でも実用的な速度で終わる", () => {
   const started = performance.now();
   const lines = snapLinesFromPixels(data, w, h);
   const elapsed = performance.now() - started;
-  // Assert: 測っているのは検出の計算だけで、canvas 確保・drawImage・getImageData は
-  // 含まない (それらはブラウザ側の処理で node からは動かせない)
-  console.log(`       (5120x2880 の検出計算のみ: ${elapsed.toFixed(0)}ms)`);
+  // Assert: only the detection computation is measured; allocating the canvas, drawImage and getImageData
+  // are not included (they are browser-side work that cannot run from node)
+  console.log(`       (detection computation only for 5120x2880: ${elapsed.toFixed(0)}ms)`);
   assert.ok(positionsOf(lines.xs, w).includes(1000) && positionsOf(lines.xs, w).includes(4000), `xs=${positionsOf(lines.xs, w)}`);
-  assert.ok(elapsed < 1000, `${elapsed}ms かかった`);
+  assert.ok(elapsed < 1000, `took ${elapsed}ms`);
 });
 
-check("アルファだけが違う境界も拾える", () => {
-  // Arrange: 透明な黒 (0,0,0,0) の上に、不透明な黒 (0,0,0,255) の矩形。
-  // RGB は全画素 0 なので、アルファを見ないと差分がゼロになって線が 1 本も出ない
+check("a boundary where only alpha differs is picked up", () => {
+  // Arrange: an opaque black (0,0,0,255) rectangle on transparent black (0,0,0,0).
+  // RGB is 0 in every pixel, so without looking at alpha the difference is zero and not a single line appears
   const w = 400;
   const h = 300;
-  const data = new Uint8Array(w * h * 4); // 全画素 (0,0,0,0)
+  const data = new Uint8Array(w * h * 4); // every pixel (0,0,0,0)
   for (let y = 50; y < 250; y++) {
     for (let x = 100; x < 300; x++) data[(y * w + x) * 4 + 3] = 255;
   }
@@ -202,16 +202,16 @@ check("アルファだけが違う境界も拾える", () => {
   assert.ok(positionsOf(lines.ys, h).includes(250), `ys=${positionsOf(lines.ys, h)}`);
 });
 
-check("不透明な画像のスコアはアルファ導入前と変わらない", () => {
-  // Arrange: 同じ絵を「全画素不透明」で作る。アルファ差は常に 0 なので、
-  // 4 チャンネルの和を 3 で割る限り従来とスコアが一致するはず。
-  // 従来の値は blank/fillRect ベースのテスト群が担保しているので、ここでは
-  // 「アルファを変えても結果が動かないこと」を直接見る
+check("scores of opaque images are the same as before alpha was introduced", () => {
+  // Arrange: make the same picture with "every pixel opaque". The alpha difference is always 0, so
+  // as long as the sum of the 4 channels is divided by 3, the scores should match the old ones.
+  // The old values are guaranteed by the blank/fillRect-based tests, so here we directly check
+  // that "changing alpha does not move the result"
   const w = 400;
   const h = 300;
   const opaque = blank(w, h, [250, 250, 250]);
   fillRect(opaque, w, 100, 50, 300, 250, [40, 90, 200]);
-  // 同じ絵で、アルファだけ一律に別の値 (128) にしたもの
+  // The same picture, with only alpha uniformly set to another value (128)
   const translucent = blank(w, h, [250, 250, 250]);
   fillRect(translucent, w, 100, 50, 300, 250, [40, 90, 200]);
   for (let i = 0; i < w * h; i++) translucent[i * 4 + 3] = 128;
@@ -220,29 +220,29 @@ check("不透明な画像のスコアはアルファ導入前と変わらない"
   const a = snapLinesFromPixels(opaque, w, h);
   const b = snapLinesFromPixels(translucent, w, h);
 
-  // Assert: アルファが一様なら (255 でも 128 でも) 差分に寄与しないので同じ結果になる
+  // Assert: uniform alpha (whether 255 or 128) does not contribute to differences, so the result is the same
   assert.deepEqual(positionsOf(a.xs, w), positionsOf(b.xs, w));
   assert.deepEqual(positionsOf(a.ys, h), positionsOf(b.ys, h));
   assert.ok(positionsOf(a.xs, w).includes(100), `xs=${positionsOf(a.xs, w)}`);
 });
 
-// ---- 吸着先への変換 (snapPositions) ----
+// ---- Conversion to snap targets (snapPositions) ----
 
-check("近すぎる線は強い方だけが残る", () => {
+check("of lines too close together, only the stronger one remains", () => {
   // Arrange
   const runs = [
     { start: 100, end: 100, strength: 20 },
     { start: 110, end: 110, strength: 50 },
     { start: 400, end: 400, strength: 15 },
   ];
-  // Act: tolerance 6 → 最小間隔 18
+  // Act: tolerance 6 → minimum spacing 18
   const positions = snapPositions(runs, 1000, 6);
-  // Assert: 100 と 110 は 10 しか離れていないので強い 110 が残る
+  // Assert: 100 and 110 are only 10 apart, so the stronger 110 remains
   assert.deepEqual(positions, [0, 110, 400, 1000]);
 });
 
-check("1 本の線の両端は間引きで分けられない", () => {
-  // Arrange: 1px の枠線 (両端が 1 しか離れていない)
+check("thinning does not separate the two boundaries of one line", () => {
+  // Arrange: a 1px border (its two boundaries are only 1 apart)
   const runs = [{ start: 300, end: 301, strength: 90 }];
   // Act
   const positions = snapPositions(runs, 1000, 6);
@@ -250,31 +250,31 @@ check("1 本の線の両端は間引きで分けられない", () => {
   assert.deepEqual(positions, [0, 300, 301, 1000]);
 });
 
-check("画像の端は間引きに参加しないので、端の近くの線も残る", () => {
-  // Arrange: 画像の端から 3px の位置にある線 (ウインドウ枠を想定)
+check("image edges do not take part in thinning, so lines near the edge remain", () => {
+  // Arrange: a line 3px from the image edge (a window frame, say)
   const runs = [{ start: 3, end: 3, strength: 90 }];
   // Act
   const positions = snapPositions(runs, 1000, 6);
-  // Assert: 端 (0) が強さ無限で線を潰す、という作りにはしていない
+  // Assert: it is not built so that the edge (0) has infinite strength and crushes the line
   assert.deepEqual(positions, [0, 3, 1000]);
 });
 
-check("別サイズの画像から取った線は捨てる", () => {
-  // Arrange: 画像を差し替えた直後に、旧画像 (幅 1000) の線が残っている状況
+check("lines taken from an image of a different size are discarded", () => {
+  // Arrange: right after the image was replaced, the old image's (width 1000) lines remain
   const runs = [
     { start: 900, end: 900, strength: 90 },
     { start: 200, end: 200, strength: 80 },
   ];
-  // Act: 新しい画像は幅 400 しかない
+  // Act: the new image is only 400 wide
   const positions = snapPositions(runs, 400, 6);
-  // Assert: 画像の外を指す 900 は吸着先にしない (枠が画像外へ飛ぶ)
+  // Assert: 900, which points outside the image, is not a snap target (the frame would jump outside the image)
   assert.deepEqual(positions, [0, 200, 400]);
 });
 
-check("縮小表示でも、吸着しない位置が十分に残る", () => {
-  // Arrange: 5K のスクショに 60px 間隔の 1px 罫線。ビューポート 1200x700 に収めると
-  // scale ≈ 0.234 で、許容距離は画像 px にすると 25.6 まで広がる。
-  // (この条件で「辺を置ける位置の 86.7% が罫線に吸われる」のがレビューで出た実害)
+check("even when scaled down, enough positions without snapping remain", () => {
+  // Arrange: 1px rules every 60px on a 5K screenshot. Fitting it into a 1200x700 viewport gives
+  // scale ≈ 0.234, and the tolerance spreads to 25.6 in image px.
+  // (the real harm raised in review was that under this condition "86.7% of the positions where an edge can be placed are pulled onto rules")
   const w = 5120;
   const h = 2880;
   const data = blank(w, h, [255, 255, 255]);
@@ -286,18 +286,18 @@ check("縮小表示でも、吸着しない位置が十分に残る", () => {
   const lines = snapLinesFromPixels(data, w, h);
   const positions = snapPositions(lines.xs, w, tolerance);
 
-  // Assert: 1 画像 px 刻みで、どこにも吸着しない位置がどれだけ残るかを数える
+  // Assert: count, at 1 image px steps, how many positions snap to nothing
   let free = 0;
   for (let x = 0; x <= w; x++) {
     if (!positions.some((p) => Math.abs(p - x) <= tolerance)) free++;
   }
   const freeRatio = free / (w + 1);
-  console.log(`       (scale ${scale.toFixed(3)} / 候補 ${positions.length} 個 / 自由な位置 ${(freeRatio * 100).toFixed(1)}%)`);
-  assert.ok(freeRatio >= 0.25, `自由に置ける位置が ${(freeRatio * 100).toFixed(1)}% しかない`);
+  console.log(`       (scale ${scale.toFixed(3)} / ${positions.length} candidates / ${(freeRatio * 100).toFixed(1)}% free positions)`);
+  assert.ok(freeRatio >= 0.25, `only ${(freeRatio * 100).toFixed(1)}% of positions are free`);
 });
 
-check("等倍表示では縮小時より多くの線を吸着先に残す", () => {
-  // Arrange: 上と同じ画像を scale 1 で使う
+check("at 1x display, more lines are kept as snap targets than when scaled down", () => {
+  // Arrange: use the same image as above at scale 1
   const w = 5120;
   const h = 2880;
   const data = blank(w, h, [255, 255, 255]);
@@ -308,10 +308,10 @@ check("等倍表示では縮小時より多くの線を吸着先に残す", () =
   const atFullScale = snapPositions(lines.xs, w, 6);
   const atReducedScale = snapPositions(lines.xs, w, 6 / Math.min(1200 / w, 700 / h));
 
-  // Assert: 間引きは表示スケールに追随する (キャッシュに焼き付いていない)
+  // Assert: thinning follows the display scale (it is not baked into the cache)
   assert.ok(
     atFullScale.length > atReducedScale.length,
-    `等倍 ${atFullScale.length} 個 / 縮小 ${atReducedScale.length} 個`
+    `1x: ${atFullScale.length} / scaled down: ${atReducedScale.length}`
   );
 });
 

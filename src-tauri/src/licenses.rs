@@ -1,35 +1,35 @@
-//! 依存ライブラリのライセンス表示 (Third-Party Licenses)
+//! License notices for dependencies (Third-Party Licenses)
 //!
-//! リポジトリ直下の THIRD-PARTY-NOTICES.txt (`pnpm notices` =
-//! scripts/generate-third-party-notices.sh の生成物) をビルド時に埋め込み、
-//! `licenses` ウインドウ (`src/routes/licenses/+page.svelte`) に出す。
-//! 開く入口は macOS のアプリメニュー (About の直下) と、Preferences の About 節のボタン
-//! (Windows にはアプリメニューが無いため)。
+//! Embeds THIRD-PARTY-NOTICES.txt at the repository root (the output of `pnpm notices` =
+//! scripts/generate-third-party-notices.sh) at build time and shows it in the `licenses` window
+//! (`src/routes/licenses/+page.svelte`).
+//! It is opened from the macOS app menu (right below About) and from a button in the About section
+//! of Preferences (Windows has no app menu).
 
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
-/// アプリメニューの項目 ID (lib.rs の `app.on_menu_event` で振り分ける)
+/// The app menu item ID (dispatched in `app.on_menu_event` in lib.rs)
 pub(crate) const MENU_ID: &str = "third-party-licenses";
 
-/// 配布物に含まれる依存ライブラリのライセンス一覧
+/// The licenses of the dependencies included in the distributed app
 const THIRD_PARTY_NOTICES: &str = include_str!("../../THIRD-PARTY-NOTICES.txt");
 
-/// ウインドウに流し込む本文
+/// The text shown in the window
 #[tauri::command]
 pub fn third_party_notices() -> &'static str {
     THIRD_PARTY_NOTICES
 }
 
-/// Preferences のボタンから開く。
-/// async にしておく: 同期コマンドの中でウインドウを作ると Windows でデッドロックする
-/// (WebviewWindowBuilder のドキュメント)
+/// Opened from the button in Preferences.
+/// Kept async: creating a window inside a synchronous command deadlocks on Windows
+/// (per the WebviewWindowBuilder documentation)
 #[tauri::command]
 pub async fn open_third_party_licenses(app: tauri::AppHandle) -> Result<(), String> {
     open_window(&app).map_err(|e| format!("Failed to open Third-Party Licenses: {}", e))
 }
 
-/// Third-Party Licenses ウインドウを開く (既に開いていればフォーカス)。
-/// 作り方は Preferences と同じ
+/// Opens the Third-Party Licenses window (focuses it if already open).
+/// Built the same way as Preferences
 pub(crate) fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window("licenses") {
         let _ = window.set_focus();
@@ -42,7 +42,7 @@ pub(crate) fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         .min_inner_size(400.0, 300.0)
         .resizable(true)
         .theme(Some(tauri::Theme::Dark))
-        // ページ (bg-[#1a1a1a]) が描かれる前の白い画面を出さない
+        // Do not show a white screen before the page (bg-[#1a1a1a]) is drawn
         .background_color(tauri::window::Color(0x1a, 0x1a, 0x1a, 0xff))
         .center()
         .build()?;
@@ -54,11 +54,13 @@ pub(crate) fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
 mod tests {
     use super::*;
 
-    /// 配布物に入る直接依存の crate 名を Cargo.toml から拾う。`[dependencies]` と
-    /// `[target.'cfg(..)'.dependencies]` の `name = ...` の 1 行書式だけを見る
-    /// (`[dependencies.foo]` 形式は拾えない)。build / dev 依存は配布物に入らないので除く。
-    /// 配布しないターゲット (Linux) 専用の target 依存を足すと、about.toml の targets の
-    /// 外なので notices に載らず、このテストが落ちる。その時はここで除外する。
+    /// Picks the names of the direct dependency crates that ship in the app from Cargo.toml. Only
+    /// looks at the one-line `name = ...` form in `[dependencies]` and
+    /// `[target.'cfg(..)'.dependencies]` (the `[dependencies.foo]` form is not picked up). Build /
+    /// dev dependencies do not ship, so they are excluded.
+    /// Adding a target dependency only for a target we do not distribute (Linux) puts it outside
+    /// the targets in about.toml, so it is not in the notices and this test fails. Exclude it here
+    /// in that case.
     fn direct_rust_dependencies(manifest: &str) -> Vec<String> {
         let mut section = String::new();
         let mut names = Vec::new();
@@ -80,7 +82,7 @@ mod tests {
         names
     }
 
-    /// package.json の dependencies (vite が bundle する runtime 依存) の名前
+    /// The names of the dependencies in package.json (runtime dependencies that vite bundles)
     fn direct_npm_dependencies() -> Vec<String> {
         let package: serde_json::Value =
             serde_json::from_str(include_str!("../../package.json")).expect("package.json parses");
@@ -92,16 +94,16 @@ mod tests {
             .collect()
     }
 
-    /// Windows の checkout は autocrlf で CRLF になるので、行末を揃えてから読む
-    /// (`"\nimporters:\n"` のような改行込みの検索が外れる)
+    /// A Windows checkout has CRLF from autocrlf, so normalize line endings before reading
+    /// (otherwise searches that include newlines, like `"\nimporters:\n"`, miss)
     fn lf(text: &str) -> String {
         text.replace("\r\n", "\n")
     }
 
-    /// THIRD-PARTY-NOTICES.txt の "Used by:" ブロックに並ぶ (package 名, version)。
-    /// 生成物のエントリは区切り線 → `License: ...` → 空行 → "Used by:" の並びなので、
-    /// その並びだけをブロックとして読む (ライセンス本文に同じ字面があっても数えない)。
-    /// npm 側と Rust 側は "# Rust crates" の見出しで分かれている
+    /// The (package name, version) pairs in the "Used by:" blocks of THIRD-PARTY-NOTICES.txt.
+    /// Generated entries go separator line → `License: ...` → blank line → "Used by:", so only
+    /// that sequence is read as a block (the same text inside a license body is not counted).
+    /// The npm and Rust parts are separated by the "# Rust crates" heading
     fn packages_in_notices(notices: &str, section: &str) -> Vec<(String, String)> {
         let text = match section {
             "npm" => notices.split("# Rust crates").next(),
@@ -133,7 +135,7 @@ mod tests {
         packages
     }
 
-    /// Cargo.lock の [[package]] ブロック。(name, version, dependencies の行)
+    /// The [[package]] blocks of Cargo.lock: (name, version, dependencies lines)
     fn locked_rust_packages(lock: &str) -> Vec<(String, String, Vec<String>)> {
         lock.split("[[package]]")
             .skip(1)
@@ -155,8 +157,8 @@ mod tests {
             .collect()
     }
 
-    /// Cargo.lock が flashcap の直接依存 `name` に選んだ version。同じ crate が 2 つ以上の
-    /// version で入っている時は、ルートの dependencies に `name version` の形で書かれる
+    /// The version Cargo.lock chose for flashcap's direct dependency `name`. When the same crate is
+    /// present in two or more versions, the root's dependencies list it as `name version`
     fn resolved_rust_version(lock: &[(String, String, Vec<String>)], name: &str) -> String {
         let root = lock
             .iter()
@@ -167,7 +169,8 @@ mod tests {
             .iter()
             .find(|dep| *dep == name || dep.starts_with(&format!("{name} ")))
             .unwrap_or_else(|| panic!("{name} is not a dependency of flashcap in Cargo.lock"));
-        // 同名同 version で source が違う時は `name version (source)` になるので 2 語目だけ
+        // Same name and version with a different source gives `name version (source)`, so take only
+        // the second word
         match entry.split(' ').nth(1) {
             Some(version) => version.to_string(),
             None => {
@@ -185,9 +188,9 @@ mod tests {
         }
     }
 
-    /// pnpm-lock.yaml の importers の `.` (このプロジェクト) が `section`
-    /// (`dependencies` / `devDependencies`) に選んだ (name, version)。
-    /// `name:` → `specifier:` → `version:` の 3 行で並ぶ
+    /// The (name, version) pairs that `.` (this project) in the importers of pnpm-lock.yaml chose
+    /// for `section` (`dependencies` / `devDependencies`).
+    /// They come as three lines: `name:` → `specifier:` → `version:`
     fn resolved_npm_versions(lock: &str, section: &str) -> Vec<(String, String)> {
         let heading = format!("    {section}:");
         let importer = lock
@@ -214,7 +217,7 @@ mod tests {
             {
                 name = key.trim_end_matches(':').trim_matches('\'').to_string();
             } else if let Some(version) = line.strip_prefix("        version: ") {
-                // peer 依存の括弧は notices の version には無い
+                // The parentheses for peer dependencies are not in the notices' versions
                 let version = version.split('(').next().unwrap_or(version).trim();
                 resolved.push((name.clone(), version.to_string()));
             }
@@ -222,9 +225,9 @@ mod tests {
         resolved
     }
 
-    /// pnpm-lock.yaml の packages 節にある (name, version)。`  name@version:` か
-    /// `  'name@version':` の行。devDependencies や推移依存 (生成スクリプトの
-    /// BUNDLED_RUNTIME) もここで突き合わせる
+    /// The (name, version) pairs in the packages section of pnpm-lock.yaml: lines of the form
+    /// `  name@version:` or `  'name@version':`. devDependencies and transitive dependencies
+    /// (BUNDLED_RUNTIME in the generator script) are also checked against this
     fn locked_npm_packages(lock: &str) -> Vec<(String, String)> {
         let packages = lock
             .split("\npackages:\n")
@@ -239,15 +242,16 @@ mod tests {
             .filter(|rest| !rest.starts_with(' '))
             .filter_map(|key| {
                 let key = key.trim_end_matches(':').trim_matches('\'');
-                // スコープ付きの名前は先頭にも @ があるので、最後の @ で分ける
+                // Scoped names also start with @, so split at the last @
                 let (name, version) = key.rsplit_once('@')?;
                 (!name.is_empty()).then(|| (name.to_string(), version.to_string()))
             })
             .collect()
     }
 
-    /// 直接依存が、Cargo.lock が選んだ version で載っているか。名前だけだと、上げた依存の
-    /// 旧 version が推移依存として残っている時に通ってしまう
+    /// Whether each direct dependency is listed with the version Cargo.lock chose. Checking only
+    /// the name would pass when the old version of an upgraded dependency remains as a transitive
+    /// dependency
     #[test]
     fn third_party_notices_list_every_direct_rust_dependency() {
         // Arrange
@@ -272,8 +276,8 @@ mod tests {
         );
     }
 
-    /// 載っている crate の version が Cargo.lock と食い違えば、依存を上げたのに
-    /// `pnpm notices` を流していない
+    /// If a listed crate's version disagrees with Cargo.lock, a dependency was upgraded without
+    /// running `pnpm notices`
     #[test]
     fn third_party_notices_match_cargo_lock_versions() {
         // Arrange
@@ -294,9 +298,10 @@ mod tests {
         );
     }
 
-    /// 直接依存が pnpm-lock.yaml の解決 version で載っているか、また載っている package が
-    /// すべて lock にあるか。notices の npm 側は node_modules の package.json から書くので、
-    /// lock を更新して install と再生成を忘れると古い version のまま残る
+    /// Whether each direct dependency is listed with the version resolved in pnpm-lock.yaml, and
+    /// whether every listed package is in the lock. The npm part of the notices is written from the
+    /// package.json files in node_modules, so updating the lock without installing and regenerating
+    /// leaves the old versions
     #[test]
     fn third_party_notices_match_pnpm_lock() {
         // Arrange
@@ -314,10 +319,11 @@ mod tests {
         );
         let locked = locked_npm_packages(&lock);
         let listed = packages_in_notices(&lf(THIRD_PARTY_NOTICES), "npm");
-        // 生成スクリプトの BUNDLED_RUNTIME (devDependencies / 推移依存だが bundle に入るもの)。
-        // devDependencies は importer の解決 version と比べる。推移依存は lock に 1 つの
-        // version しか無いことを前提に、それと比べる (2 つ以上になったらここで落ちるので、
-        // どの version が bundle されるかを確かめてテストを直す)
+        // BUNDLED_RUNTIME in the generator script (devDependencies / transitive dependencies that
+        // still end up in the bundle). devDependencies are compared with the importer's resolved
+        // version. Transitive dependencies are compared with the single version in the lock,
+        // assuming there is only one (with two or more this fails, so check which version gets
+        // bundled and fix the test)
         let dev_resolved = resolved_npm_versions(&lock, "devDependencies");
         let bundled: Vec<(String, String)> = ["svelte", "@sveltejs/kit", "tailwindcss", "esm-env"]
             .iter()
@@ -342,8 +348,8 @@ mod tests {
             })
             .collect();
 
-        // 生成スクリプトの VENDORED (git submodule で取り込み、bundle に入るもの)。pnpm-lock.yaml には
-        // 無いので、submodule 自身の package.json の version と比べる
+        // VENDORED in the generator script (pulled in as a git submodule and bundled). It is not in
+        // pnpm-lock.yaml, so compare with the version in the submodule's own package.json
         let vendored: Vec<(String, String)> = [(
             "beckwell-ai-chat",
             include_str!("../../vendor/beckwell-ai-chat/package.json"),
@@ -378,7 +384,7 @@ mod tests {
         );
     }
 
-    /// Windows の checkout (CRLF) でも同じ結果になること
+    /// A Windows checkout (CRLF) gives the same results
     #[test]
     fn notices_parsers_accept_crlf() {
         // Arrange

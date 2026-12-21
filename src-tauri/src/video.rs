@@ -7,36 +7,36 @@ use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 #[derive(Debug, Serialize)]
 pub struct VideoResult {
-    /// 録画した生 .mov の絶対パス (temp ディレクトリ内)
+    /// Absolute path of the raw recorded .mov (inside the temp directory)
     pub file_path: String,
 }
 
-/// 進行中の録画プロセスを保持する Tauri 管理ステート
+/// Tauri managed state that holds the recording process in progress
 #[derive(Default)]
 pub struct RecordingState(pub Mutex<Option<Recording>>);
 
 pub struct Recording {
-    /// バックグラウンドの screencapture プロセス
+    /// The background screencapture process
     pub child: std::process::Child,
-    /// 出力先 (temp の生 .mov)
+    /// Output destination (the raw .mov in temp)
     pub path: String,
 }
 
-/// 録画の生データを置く作業ディレクトリ ($TEMP/flashcap) を、
-/// 所有者専用にしたうえで返す
-/// asset protocol の scope ($TEMP/**) に含まれるためプレビュー可能
+/// Returns the working directory for raw recordings ($TEMP/flashcap), after making it
+/// owner-only
+/// It is inside the asset protocol scope ($TEMP/**), so it can be previewed
 ///
-/// 以前は作成失敗を握り潰していたが、この呼び出しは「録画の生データを他ユーザーから
-/// 読まれない場所に置く」という保証を兼ねるようになったので、失敗したら録画を始めない。
+/// Creation failures used to be swallowed, but this call now also guarantees "the raw recording
+/// is put where other users cannot read it", so if it fails, recording does not start.
 fn video_temp_dir() -> Result<PathBuf, String> {
     crate::ensure_private_flashcap_dir()
         .map_err(|e| format!("Failed to prepare the working directory: {}", e))
 }
 
-/// 過去の録画生データ (rec-*.mov) を削除する (best-effort)
-/// 書き出し結果のみ保存する方針のため、生データは溜めない。
-/// keep は削除しない (今回の録画ファイル)。プレビュー中のファイルを
-/// 消さないよう、録画成功後に呼ぶこと
+/// Deletes past raw recordings (rec-*.mov) (best-effort)
+/// Only the export results are kept, so raw data is not accumulated.
+/// keep is not deleted (this recording's file). Call this after a successful recording so as
+/// not to delete the file being previewed
 fn cleanup_old_recordings(dir: &Path, keep: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -57,9 +57,9 @@ fn cleanup_old_recordings(dir: &Path, keep: &Path) {
     }
 }
 
-/// システムにインストールされた実行ファイルを探す
-/// GUI 起動時は PATH が最小限 (/usr/bin:/bin 等) なため、
-/// Homebrew / MacPorts の定番パスを優先的に直接探索する
+/// Looks for an executable installed on the system
+/// When launched from the GUI the PATH is minimal (/usr/bin:/bin etc.), so the usual
+/// Homebrew / MacPorts paths are searched directly first
 fn find_binary(name: &str) -> Option<String> {
     let candidates = [
         format!("/opt/homebrew/bin/{}", name),
@@ -71,7 +71,7 @@ fn find_binary(name: &str) -> Option<String> {
             return Some(c.clone());
         }
     }
-    // フォールバック: PATH を which で探索
+    // Fallback: search the PATH with which
     if let Ok(out) = std::process::Command::new("/usr/bin/which").arg(name).output() {
         if out.status.success() {
             let p = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -87,20 +87,20 @@ fn find_ffmpeg() -> Option<String> {
     find_binary("ffmpeg")
 }
 
-/// 書き出し UI の有効/無効判定用: システム ffmpeg があるか
+/// For enabling / disabling the export UI: whether a system ffmpeg is available
 #[tauri::command]
 pub fn check_ffmpeg_available() -> bool {
     find_ffmpeg().is_some()
 }
 
-/// 停止した録画を書き出している (screencapture の finalize を待っている) 間 true
+/// true while a stopped recording is being exported (waiting for screencapture to finalize)
 ///
-/// stop_video_recording は待つ前に RecordingState から録画を取り出すので、
-/// RecordingState だけを見ると書き出し中を「録画していない」と取り違える。
-/// フロントはこの間も isRecording / isStopping を立てたままにしている
+/// stop_video_recording takes the recording out of RecordingState before waiting, so looking
+/// only at RecordingState mistakes exporting for "not recording".
+/// The frontend keeps isRecording / isStopping set during this time as well
 static FINALIZING: AtomicBool = AtomicBool::new(false);
 
-/// FINALIZING をスコープの間だけ立てる (エラーで抜けても必ず下ろす)
+/// Sets FINALIZING only for the duration of the scope (always cleared, even on an error exit)
 struct FinalizingGuard;
 
 impl FinalizingGuard {
@@ -116,26 +116,26 @@ impl Drop for FinalizingGuard {
     }
 }
 
-/// 録画中、または停止した録画を書き出している最中か
-/// (範囲選択中はまだ録画していないので false)
+/// Whether recording, or exporting a stopped recording
+/// (false during region selection, since nothing is being recorded yet)
 pub fn is_recording(app: &tauri::AppHandle) -> bool {
     let state = app.state::<RecordingState>();
     let guard = state.0.lock();
-    // **FINALIZING はロックを取った後に読む。** 停止側はロックの中で FINALIZING を立ててから
-    // 録画を取り出す。先に読むと「false を読む → ロック待ち → 取り出し済みの None を見る」の
-    // 順で、書き出し中を録画していないと取り違える
+    // **Read FINALIZING after taking the lock.** The stopping side sets FINALIZING inside the lock
+    // before taking the recording out. Reading it first can go "read false → wait for the lock →
+    // see the None left after the take", mistaking exporting for not recording
     let has_recording = guard.as_ref().map(|g| g.is_some()).unwrap_or(false);
     has_recording || FINALIZING.load(Ordering::SeqCst)
 }
 
-/// 指定 PID に SIGINT を送る。screencapture -v は SIGINT で録画を finalize して終了する
+/// Sends SIGINT to the given PID. screencapture -v finalizes the recording and exits on SIGINT
 fn send_sigint(pid: u32) {
     let _ = std::process::Command::new("/bin/kill")
         .args(["-INT", &pid.to_string()])
         .status();
 }
 
-/// アプリ終了時などに進行中の録画を停止する (プロセスの孤立を防ぐ)
+/// Stops the recording in progress, e.g. when the app quits (keeps the process from being orphaned)
 pub fn abort_recording(app: &tauri::AppHandle) {
     let state = app.state::<RecordingState>();
     let Ok(mut guard) = state.0.lock() else {
@@ -147,8 +147,8 @@ pub fn abort_recording(app: &tauri::AppHandle) {
     }
 }
 
-/// 画面上のウィンドウ情報 (ウィンドウスナップ用)
-/// 座標はグローバル Quartz ポイント (screencapture -R / オーバーレイと同じ座標系)
+/// Information about an on-screen window (for window snapping)
+/// Coordinates are global Quartz points (the same coordinate system as screencapture -R / the overlays)
 #[derive(Debug, Serialize)]
 pub struct CaptureWindow {
     pub x: f64,
@@ -159,9 +159,9 @@ pub struct CaptureWindow {
     pub title: String,
 }
 
-/// 画面上の通常ウィンドウを前面→背面の順で列挙する (CGWindowList)。
-/// 自前のオーバーレイは level=1000 (layer != 0) のため自動的に除外される。
-/// メインウィンドウは選択中 hide されているため on-screen に含まれない
+/// Lists the normal on-screen windows from front to back (CGWindowList).
+/// Our own overlays are level=1000 (layer != 0), so they are excluded automatically.
+/// The main window is hidden during selection, so it is not included in on-screen
 #[cfg(target_os = "macos")]
 #[tauri::command]
 pub fn list_capture_windows() -> Vec<CaptureWindow> {
@@ -199,12 +199,12 @@ pub fn list_capture_windows() -> Vec<CaptureWindow> {
 
     let mut out = Vec::new();
     for d in list.iter() {
-        // 通常ウィンドウのみ (メニューバー・Dock・自前オーバーレイ等は layer != 0)
+        // Normal windows only (the menu bar, the Dock, our own overlays etc. have layer != 0)
         let layer = num_f64(&d, "kCGWindowLayer").unwrap_or(-1.0);
         if layer != 0.0 {
             continue;
         }
-        // 不可視・極小ウィンドウを除外
+        // Exclude invisible and tiny windows
         let alpha = num_f64(&d, "kCGWindowAlpha").unwrap_or(1.0);
         if alpha <= 0.0 {
             continue;
@@ -215,7 +215,7 @@ pub fn list_capture_windows() -> Vec<CaptureWindow> {
         else {
             continue;
         };
-        // bounds は型なし CFDictionary なので CFString/CFType として読み直す
+        // bounds is an untyped CFDictionary, so read it again as CFString/CFType
         let bounds: CFDictionary<CFString, CFType> =
             unsafe { CFDictionary::wrap_under_get_rule(bounds.as_concrete_TypeRef()) };
         let (Some(x), Some(y), Some(w), Some(h)) = (
@@ -247,9 +247,9 @@ pub fn list_capture_windows() -> Vec<CaptureWindow> {
     vec![]
 }
 
-/// オーバーレイ窓を「全 Space + フルスクリーンアプリの上」にも表示させる。
-/// Tauri の always_on_top だけでは macOS のフルスクリーン Space を覆えないため、
-/// NSWindow の collectionBehavior と level を直接設定する
+/// Makes an overlay window appear "on every Space and above full-screen apps" too.
+/// Tauri's always_on_top alone cannot cover a macOS full-screen Space, so the NSWindow's
+/// collectionBehavior and level are set directly
 #[cfg(target_os = "macos")]
 fn elevate_overlay_window(win: &tauri::WebviewWindow) {
     use objc::runtime::Object;
@@ -260,15 +260,15 @@ fn elevate_overlay_window(win: &tauri::WebviewWindow) {
         return;
     };
     let ns = ns_ptr as *mut Object;
-    // NSWindowCollectionBehavior のビット:
+    // NSWindowCollectionBehavior bits:
     //   CanJoinAllSpaces(1<<0) | Stationary(1<<4) | FullScreenAuxiliary(1<<8)
     const COLLECTION_BEHAVIOR: u64 = (1 << 0) | (1 << 4) | (1 << 8);
-    // フルスクリーンアプリやメニューバーより前面に出す高い window level
-    const OVERLAY_LEVEL: i64 = 1000; // NSScreenSaverWindowLevel 相当
+    // A high window level that puts it in front of full-screen apps and the menu bar
+    const OVERLAY_LEVEL: i64 = 1000; // Equivalent to NSScreenSaverWindowLevel
     unsafe {
         let _: () = msg_send![ns, setCollectionBehavior: COLLECTION_BEHAVIOR];
         let _: () = msg_send![ns, setLevel: OVERLAY_LEVEL];
-        // 実際に適用されたかを読み戻して確認 (tao 側の上書き検出用)
+        // Read back to confirm it was actually applied (to detect tao overwriting it)
         let behavior: u64 = msg_send![ns, collectionBehavior];
         let level: i64 = msg_send![ns, level];
         eprintln!(
@@ -285,10 +285,10 @@ fn elevate_overlay_window(win: &tauri::WebviewWindow) {
 #[cfg(not(target_os = "macos"))]
 fn elevate_overlay_window(_win: &tauri::WebviewWindow) {}
 
-/// アプリの activation policy を切り替える。
-/// macOS では Dock に出る通常アプリ (Regular) のウィンドウは他アプリの
-/// フルスクリーン Space に重ねられない (Electron の app.dock.hide() と同じ既知制約)。
-/// 範囲選択中だけ Accessory にして、フルスクリーンアプリ上にオーバーレイを出す
+/// Switches the app's activation policy.
+/// On macOS, the windows of a normal app shown in the Dock (Regular) cannot be layered over
+/// another app's full-screen Space (the same known limitation as Electron's app.dock.hide()).
+/// Only during region selection it becomes Accessory, to show the overlays over full-screen apps
 #[cfg(target_os = "macos")]
 fn set_accessory_activation_policy(app: &tauri::AppHandle, accessory: bool) {
     use objc::runtime::{Class, Object, BOOL, YES};
@@ -303,7 +303,7 @@ fn set_accessory_activation_policy(app: &tauri::AppHandle, accessory: bool) {
         let policy: i64 = if accessory { 1 } else { 0 };
         let ok: BOOL = msg_send![ns_app, setActivationPolicy: policy];
         if accessory {
-            // policy 切替後に再アクティブ化しないとキー入力が外れる
+            // Without reactivating after switching the policy, key input is lost
             let _: () = msg_send![ns_app, activateIgnoringOtherApps: YES];
         }
         eprintln!("[flashcap] activation policy -> {} (ok={})", policy, ok as i32);
@@ -313,7 +313,7 @@ fn set_accessory_activation_policy(app: &tauri::AppHandle, accessory: bool) {
 #[cfg(not(target_os = "macos"))]
 fn set_accessory_activation_policy(_app: &tauri::AppHandle, _accessory: bool) {}
 
-/// 開いている範囲選択オーバーレイをすべて閉じる
+/// Closes every open region selector overlay
 fn close_region_selectors(app: &tauri::AppHandle) {
     for (label, window) in app.webview_windows() {
         if label.starts_with("region-selector") {
@@ -322,15 +322,15 @@ fn close_region_selectors(app: &tauri::AppHandle) {
     }
 }
 
-/// 範囲選択用の透明オーバーレイを各ディスプレイに 1 枚ずつ開く (マルチモニタ対応)
-/// 各オーバーレイには自身のディスプレイの Quartz ポイント原点 (qx, qy) を渡す。
-/// screencapture -R はグローバル Quartz 座標 (main 左上=原点, y下, ポイント単位) を取り、
-/// 各モニタの Quartz 原点は Tauri の position()/scale_factor() で求まる
+/// Opens one transparent region selector overlay on each display (multi-monitor support)
+/// Each overlay is given the Quartz point origin (qx, qy) of its own display.
+/// screencapture -R takes global Quartz coordinates (origin = top-left of main, y down, in points),
+/// and each monitor's Quartz origin is obtained from Tauri's position()/scale_factor()
 ///
-/// `delay_seconds` はタイマー付き録画の待ち秒数。範囲を選んで Record を押した後の
-/// カウントダウンを、既定の 3-2-1 の代わりにこの秒数で行う (メニューバーの
-/// 「Record Video with Timer」)。範囲を選ぶ前に待たせないのは、待っている間に
-/// 画面を整えるためのタイマーだから (選択オーバーレイは画面を覆ってしまう)
+/// `delay_seconds` is the wait for a recording with a timer. The countdown after choosing the
+/// region and pressing Record uses this many seconds instead of the default 3-2-1 (the menu bar's
+/// "Record Video with Timer"). It does not wait before the region is chosen because the timer is
+/// for tidying up the screen while waiting (the selector overlay would cover the screen)
 #[tauri::command]
 pub fn open_region_selector(
     app: tauri::AppHandle,
@@ -344,8 +344,8 @@ pub fn open_region_selector(
     }
     let result = open_region_selector_impl(&app, delay_seconds);
     if result.is_err() {
-        // 失敗時: 既に作成済みのオーバーレイを閉じ、メインウィンドウと
-        // activation policy を確実に復帰する (中途半端な状態を残さない)
+        // On failure: close the overlays already created and reliably restore the main window and
+        // the activation policy (do not leave a half-finished state)
         close_region_selectors(&app);
         set_accessory_activation_policy(&app, false);
         if let Some(main) = app.get_webview_window("main") {
@@ -365,7 +365,7 @@ fn open_region_selector_impl(
         .ok_or_else(|| "main window not found".to_string())?;
     let _ = main.hide();
 
-    // 既に開いていれば作り直さない
+    // If already open, do not recreate
     let already_open = app
         .webview_windows()
         .keys()
@@ -381,16 +381,16 @@ fn open_region_selector_impl(
         return Err("No monitors found".to_string());
     }
 
-    // 選択中だけ Accessory にしてフルスクリーン Space 上にもオーバーレイを出せるようにする
+    // Accessory only during selection, so the overlays can also appear over a full-screen Space
     set_accessory_activation_policy(app, true);
 
     for (i, m) in monitors.iter().enumerate() {
         let pos = m.position();
         let size = m.size();
         let scale = m.scale_factor();
-        // 論理ポイント (= Quartz ポイント原点 / サイズ)。
-        // Retina 混在では物理ピクセルで配置すると窓のスケールで誤変換されるため、
-        // スケール非依存な論理ポイントで配置する
+        // Logical points (= Quartz point origin / size).
+        // With mixed Retina displays, placing in physical pixels gets converted wrongly by the
+        // window's scale, so place in scale-independent logical points
         let lx = pos.x as f64 / scale;
         let ly = pos.y as f64 / scale;
         let lw = size.width as f64 / scale;
@@ -402,8 +402,8 @@ fn open_region_selector_impl(
         let label = format!("region-selector-{}", i);
         let url = region_selector_url(lx, ly, delay_seconds);
 
-        // visible_on_all_workspaces は使わない (tao が collectionBehavior を
-        // 上書きするため)。必要なフラグは elevate_overlay_window で直接設定する
+        // Do not use visible_on_all_workspaces (tao overwrites collectionBehavior).
+        // The needed flags are set directly in elevate_overlay_window
         let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(url.into()))
             .transparent(true)
             .decorations(false)
@@ -414,33 +414,33 @@ fn open_region_selector_impl(
             .build()
             .map_err(|e| format!("Failed to open region selector: {}", e))?;
 
-        // 配置・サイズ・NSWindow 設定はすべてメインスレッドで行う。
-        // AppKit (setLevel/setCollectionBehavior) はメインスレッド必須で、
-        // ワーカースレッドから呼ぶと効かないため
+        // Position, size and the NSWindow settings are all done on the main thread.
+        // AppKit (setLevel/setCollectionBehavior) requires the main thread and has no effect
+        // when called from a worker thread
         let win_main = win.clone();
         let _ = win.run_on_main_thread(move || {
-            // 論理座標で配置 (NSWindow はポイント単位なのでスケール非依存)
+            // Place in logical coordinates (NSWindow works in points, so scale-independent)
             let _ = win_main.set_position(tauri::LogicalPosition::new(lx, ly));
             let _ = win_main.set_size(tauri::LogicalSize::new(lw, lh));
             let _ = win_main.show();
-            // フルスクリーンアプリの上にも出すための NSWindow 設定。
-            // show() が tao 側の level/collectionBehavior を再適用する可能性があるため
-            // show の後に設定する
+            // NSWindow settings for appearing above full-screen apps too.
+            // show() may reapply tao's level/collectionBehavior, so set them
+            // after show
             elevate_overlay_window(&win_main);
         });
     }
 
-    // 最初のオーバーレイにフォーカス (Esc 受付用)
+    // Focus the first overlay (to receive Esc)
     if let Some(w) = app.get_webview_window("region-selector-0") {
         let _ = w.set_focus();
     }
     Ok(())
 }
 
-/// 範囲選択オーバーレイの URL。待ち秒数はオーバーレイのカウントダウンに渡す
+/// URL of the region selector overlay. The wait in seconds is passed to the overlay's countdown
 ///
-/// 秒数は 60 で頭打ちにする。設定の選択肢は 3 / 5 / 10 秒だが、config.json を
-/// 手で書き換えられると、Esc 以外で止められないカウントダウンが延々と続くため
+/// The seconds are capped at 60. The setting offers 3 / 5 / 10 seconds, but if config.json is
+/// edited by hand, a countdown that only Esc can stop would go on and on
 fn region_selector_url(qx: f64, qy: f64, delay_seconds: Option<u32>) -> String {
     match delay_seconds {
         Some(delay) if delay > 0 => {
@@ -450,16 +450,16 @@ fn region_selector_url(qx: f64, qy: f64, delay_seconds: Option<u32>) -> String {
     }
 }
 
-/// あるオーバーレイが選択を開始したことを他のオーバーレイに伝え、選択をクリアさせる。
-/// Tauri のイベント配信 (emit / emit_to) はオーバーレイ webview に届かなかったため、
-/// 各 webview への eval (evaluateJavaScript 直叩き) で確実に通知する
+/// Tells the other overlays that one overlay has started a selection, so they clear theirs.
+/// Tauri's event delivery (emit / emit_to) did not reach the overlay webviews, so they are
+/// notified reliably with eval on each webview (calling evaluateJavaScript directly)
 #[tauri::command]
 pub fn broadcast_region_selecting(app: tauri::AppHandle, origin: String) {
     for (label, window) in app.webview_windows() {
         if !label.starts_with("region-selector") || label == origin {
             continue;
         }
-        // ラベルは英数とハイフンのみなので {:?} の文字列リテラルで JS に安全に埋め込める
+        // Labels are only alphanumerics and hyphens, so a {:?} string literal embeds safely in JS
         let js = format!("window.__regionClear && window.__regionClear({:?});", origin);
         let result = window.eval(&js);
         eprintln!(
@@ -469,20 +469,21 @@ pub fn broadcast_region_selecting(app: tauri::AppHandle, origin: String) {
     }
 }
 
-/// 録画の範囲選択オーバーレイが開いているか
+/// Whether the recording region selector overlay is open
 pub fn is_selecting_region(app: &tauri::AppHandle) -> bool {
     app.webview_windows()
         .keys()
         .any(|label| label.starts_with("region-selector"))
 }
 
-/// タイマー付き録画のカウントダウンに入ったオーバーレイを、画面の操作を妨げない状態にする
+/// Puts an overlay that has entered the countdown of a recording with a timer into a state that
+/// does not get in the way of using the screen
 ///
-/// タイマーは「範囲を決めた後、録画が始まるまでに画面を整える」ためのもの。オーバーレイが
-/// 全ディスプレイを暗くしてクリックを奪ったままだと、待つ間に何も操作できない。
-/// 呼んだオーバーレイはクリックを透過させ (選択枠とカウントダウンだけを描く)、
-/// 他のディスプレイのオーバーレイは閉じる。キャンセルは、このオーバーレイにフォーカスが
-/// 残っている間の Esc か、メニューバーの Open Flashcap で行う
+/// The timer is for "tidying up the screen after choosing the region, before recording starts".
+/// If the overlays kept every display darkened and kept taking the clicks, nothing could be done
+/// while waiting. The calling overlay lets clicks through (drawing only the selection frame and
+/// the countdown), and the overlays on the other displays are closed. Cancelling is done with Esc
+/// while this overlay still has focus, or with Open Flashcap in the menu bar
 #[tauri::command]
 pub fn release_region_selector_for_countdown(
     app: tauri::AppHandle,
@@ -501,7 +502,7 @@ pub fn release_region_selector_for_countdown(
         .map_err(|e| format!("Failed to let clicks through the region selector: {}", e))
 }
 
-/// 範囲選択をキャンセルする (オーバーレイを閉じてメインを戻す)
+/// Cancels region selection (closes the overlays and brings back the main window)
 #[tauri::command]
 pub fn cancel_region_selection(app: tauri::AppHandle) {
     close_region_selectors(&app);
@@ -512,10 +513,10 @@ pub fn cancel_region_selection(app: tauri::AppHandle) {
     }
 }
 
-/// 指定領域の録画をバックグラウンドで開始する
-/// x,y,width,height はグローバル Quartz 座標 (ポイント単位、main 左上=原点、y下)。
-/// オーバーレイ側で各モニタの Quartz 原点 + ローカル選択座標として算出済み。
-/// screencapture -R にそのまま渡す (外部ディスプレイは負座標になりうる)
+/// Starts recording the given region in the background
+/// x,y,width,height are global Quartz coordinates (in points, origin = top-left of main, y down).
+/// The overlay has already computed them as each monitor's Quartz origin + the local selection.
+/// They are passed to screencapture -R as is (external displays can have negative coordinates)
 #[tauri::command]
 pub fn start_video_recording(
     app: tauri::AppHandle,
@@ -525,12 +526,12 @@ pub fn start_video_recording(
     width: i32,
     height: i32,
 ) -> Result<String, String> {
-    // 録画は screencapture -v に頼っている。Windows のフロントは録画ボタンを出さないが、
-    // 呼ばれた時に存在しないコマンドを起動しようとして分かりにくく落ちないよう先に断る
+    // Recording relies on screencapture -v. The Windows frontend does not show the record button,
+    // but if called, refuse up front rather than fail confusingly trying to start a missing command
     if !cfg!(target_os = "macos") {
         return Err("Screen recording is only available on macOS".to_string());
     }
-    // 上限は最大級のディスプレイ構成でも届かない防御値
+    // The upper bound is a defensive value that even the largest display setups do not reach
     if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
         return Err("Invalid recording region".to_string());
     }
@@ -543,7 +544,7 @@ pub fn start_video_recording(
         .to_string();
 
     let region = format!("{},{},{},{}", x, y, width, height);
-    // -r: DPI メタデータを付けない (プレイヤーが表示時に勝手にスケールするのを防ぐ)
+    // -r: no DPI metadata (keeps players from scaling it on their own when displaying)
     let child = std::process::Command::new("screencapture")
         .args(["-v", "-x", "-r", "-R", &region, &path])
         .spawn()
@@ -551,7 +552,7 @@ pub fn start_video_recording(
 
     {
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
-        // 既存の録画があれば停止しておく (二重起動防止)
+        // Stop any existing recording first (prevents running twice)
         if let Some(mut prev) = guard.take() {
             send_sigint(prev.child.id());
             let _ = prev.child.wait();
@@ -562,7 +563,7 @@ pub fn start_video_recording(
         });
     }
 
-    // オーバーレイを閉じてメインを表示、録画開始を通知
+    // Close the overlays, show the main window and announce that recording started
     close_region_selectors(&app);
     set_accessory_activation_policy(&app, false);
     if let Some(main) = app.get_webview_window("main") {
@@ -574,15 +575,15 @@ pub fn start_video_recording(
     Ok(path)
 }
 
-/// 録画を停止し、finalize された .mov のパスを返す。
-/// screencapture の finalize は数百ms〜数秒かかるため、wait は blocking タスクで行い
-/// コマンドスレッドを塞がない
+/// Stops recording and returns the path of the finalized .mov.
+/// screencapture's finalize takes from a few hundred ms to several seconds, so the wait runs in a
+/// blocking task and does not tie up the command thread
 #[tauri::command]
 pub async fn stop_video_recording(
     state: tauri::State<'_, RecordingState>,
 ) -> Result<VideoResult, String> {
-    // 取り出してから書き出しが終わるまで、メニューバーからの撮影・録画を止めておく。
-    // 取り出しと同じロックの中で立てる (間に隙があると is_recording が false を返す)
+    // From taking it out until the export finishes, keep captures / recordings from the menu bar
+    // stopped. Set it inside the same lock as the take (with a gap, is_recording returns false)
     let (rec, _finalizing) = {
         let mut guard = state.0.lock().map_err(|e| e.to_string())?;
         let finalizing = FinalizingGuard::start();
@@ -595,7 +596,7 @@ pub async fn stop_video_recording(
 
     tokio::task::spawn_blocking(move || {
         send_sigint(rec.child.id());
-        // SIGINT 後、screencapture が finalize して終了するのを待つ
+        // After SIGINT, wait for screencapture to finalize and exit
         let _ = rec.child.wait();
     })
     .await
@@ -605,8 +606,8 @@ pub async fn stop_video_recording(
         return Err("Recording file was not created".to_string());
     }
 
-    // 片付けは best-effort。ここで失敗しても録画自体は成功しているので、
-    // 結果を捨てずに掃除だけ諦める
+    // Cleanup is best-effort. The recording itself has succeeded even if this fails, so keep the
+    // result and only give up on the cleanup
     if let Ok(dir) = video_temp_dir() {
         cleanup_old_recordings(&dir, Path::new(&path));
     }
@@ -614,8 +615,8 @@ pub async fn stop_video_recording(
     Ok(VideoResult { file_path: path })
 }
 
-/// pad_color を ffmpeg 用の安全な色指定 (0xRRGGBB) に正規化する
-/// フィルタ文字列インジェクションを防ぐため hex 6 桁のみ許可、不正値は黒
+/// Normalizes pad_color to a safe ffmpeg color (0xRRGGBB)
+/// Only 6 hex digits are allowed to prevent filter string injection; invalid values become black
 fn sanitize_color(hex: &str) -> String {
     let h = hex.trim().trim_start_matches('#');
     if h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()) {
@@ -625,8 +626,8 @@ fn sanitize_color(hex: &str) -> String {
     }
 }
 
-/// サイズプリセット + リサイズモードから ffmpeg の scale フィルタ文字列を組み立てる
-/// すべて偶数寸法になる (h264 の要件)
+/// Builds the ffmpeg scale filter string from the size preset + resize mode
+/// Every result has even dimensions (an h264 requirement)
 fn build_scale_filter(
     size_preset: &str,
     resize_mode: &str,
@@ -634,8 +635,8 @@ fn build_scale_filter(
     pad_color: &str,
 ) -> Result<String, String> {
     match size_preset {
-        // 等倍はドットバイドット: scale だと奇数寸法時に全体が補間リサンプルされるため、
-        // crop で偶数化のみ行う (補間ゼロ)
+        // 1x is pixel-for-pixel: scale would resample the whole frame with interpolation for odd
+        // dimensions, so only crop to even dimensions (zero interpolation)
         "original" => Ok("crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0".to_string()),
         "half" => Ok("scale=trunc(iw/4)*2:trunc(ih/4)*2".to_string()),
         "hd" | "720p" | "square512" => {
@@ -667,8 +668,8 @@ fn build_scale_filter(
     }
 }
 
-/// ffmpeg を実行し、失敗時は stderr 末尾を返す。
-/// デバッグ用にコマンドと失敗時の stderr をターミナルにも出す
+/// Runs ffmpeg and, on failure, returns the tail of stderr.
+/// For debugging, the command and the stderr on failure are also printed to the terminal
 async fn run_ffmpeg(ffmpeg: &str, args: &[String]) -> Result<(), String> {
     eprintln!("[flashcap] ffmpeg {}", args.join(" "));
     let output = tokio::process::Command::new(ffmpeg)
@@ -686,7 +687,7 @@ async fn run_ffmpeg(ffmpeg: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// 録画した生データをトリム・形式変換・リサイズして保存ディレクトリに書き出す
+/// Trims, converts and resizes the raw recording and exports it to the save directory
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn export_video(
@@ -704,12 +705,12 @@ pub async fn export_video(
     let ffmpeg = find_ffmpeg()
         .ok_or_else(|| "ffmpeg not found. Install it with `brew install ffmpeg`.".to_string())?;
 
-    // 形式の検証
+    // Validate the format
     if format != "mp4" && format != "gif" {
         return Err(format!("Invalid format: {}", format));
     }
 
-    // トリム範囲の検証
+    // Validate the trim range
     if !start_sec.is_finite() || !end_sec.is_finite() || start_sec < 0.0 || end_sec <= start_sec {
         return Err(format!(
             "Invalid trim range: start={}, end={}",
@@ -718,7 +719,7 @@ pub async fn export_video(
     }
     let duration = end_sec - start_sec;
 
-    // 入力は temp 作業ディレクトリ内に制限する
+    // Restrict the input to the temp working directory
     let temp_dir = std::fs::canonicalize(video_temp_dir()?)
         .map_err(|e| format!("Failed to resolve temp dir: {}", e))?;
     let input_canon = std::fs::canonicalize(&input)
@@ -728,20 +729,21 @@ pub async fn export_video(
     }
     let input_str = input_canon.to_string_lossy().to_string();
 
-    // scale フィルタ組み立て。setsar=1 で SAR を正規化し、
-    // プレイヤーの表示スケーリング (非正方画素扱い) を防ぐ
+    // Build the scale filter. setsar=1 normalizes the SAR and prevents
+    // display scaling in players (treating the pixels as non-square)
     let vf_base = format!(
         "{},setsar=1",
         build_scale_filter(&size_preset, &resize_mode, pad, &pad_color)?
     );
 
-    // 出力先 (保存ディレクトリ内)
-    // 書き出し先も撮影と同じ経路で用意する。ここだけ get_save_directory() を直接
-    // 使うと、旧版が 0755 で作った作業ディレクトリを締め直さないまま動画を置くことになる
+    // Output destination (inside the save directory)
+    // The export destination is prepared the same way as for captures. Using get_save_directory()
+    // directly here alone would put the video in a directory an older version created as 0755
+    // without tightening it
     let save_dir = crate::prepare_save_directory(&app)?;
     let save_dir_canon = std::fs::canonicalize(&save_dir)
         .map_err(|e| format!("Failed to resolve save directory: {}", e))?;
-    // ミリ秒まで含めて同一秒内の連続書き出しでも衝突しないようにする
+    // Include milliseconds so that consecutive exports within the same second do not collide
     let timestamp = Local::now().format("%Y%m%d-%H%M%S-%3f");
     let ext = if format == "gif" { "gif" } else { "mp4" };
     let output_path = save_dir_canon
@@ -752,8 +754,8 @@ pub async fn export_video(
     let start = format!("{:.3}", start_sec);
     let dur = format!("{:.3}", duration);
 
-    // -ss/-t は入力オプションとして input の直前に置く。
-    // 出力側に置くと複数入力 (gif の palette) で意図しない入力に適用される
+    // -ss/-t go right before the input as input options.
+    // On the output side, with several inputs (the gif palette) they apply to the wrong input
     if format == "mp4" {
         let args: Vec<String> = vec![
             "-y".into(),
@@ -771,7 +773,7 @@ pub async fn export_video(
         ];
         run_ffmpeg(&ffmpeg, &args).await?;
     } else {
-        // gif: palettegen → paletteuse の 2 パス
+        // gif: two passes, palettegen → paletteuse
         let fps = fps.clamp(1, 50);
         let palette_path = temp_dir
             .join(format!(
@@ -782,7 +784,7 @@ pub async fn export_video(
             .to_string_lossy()
             .to_string();
 
-        // -update 1: 単一画像出力 (ffmpeg 8 の image2 警告対策)
+        // -update 1: single image output (avoids ffmpeg 8's image2 warning)
         let pass1: Vec<String> = vec![
             "-y".into(),
             "-ss".into(), start.clone(),
@@ -811,7 +813,7 @@ pub async fn export_video(
         let result = run_ffmpeg(&ffmpeg, &pass2).await;
         let _ = std::fs::remove_file(&palette_path);
         if result.is_err() {
-            // 失敗時に 0 バイトの出力ゴミを保存フォルダに残さない
+            // On failure, do not leave a 0-byte output file in the save folder
             let _ = std::fs::remove_file(&output_path);
         }
         result?;

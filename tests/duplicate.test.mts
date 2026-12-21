@@ -90,12 +90,12 @@ check("duplicate, delete and undo keep the numbering consistent", () => {
   const before = [step("a", 1), step("b", 2)];
   const dup = stepsWithDuplicate(before, before[1], 16, 16, "c");
   assert.deepEqual(dup.map((s) => s.number), [1, 2, 3]);
-  // 1 を消すと詰め直される (StepOverlay の Delete と同じ)
+  // Deleting 1 renumbers the rest (the same as StepOverlay's Delete)
   const deleted = renumber(dup.filter((s) => s.id !== "a"));
   assert.deepEqual(deleted.map((s) => [s.id, s.number]), [["b", 1], ["c", 2]]);
-  // Undo はスナップショット (dup) に戻すだけで、番号も並び順どおり
+  // Undo just goes back to the snapshot (dup), and the numbers follow the order too
   assert.deepEqual(renumber(dup).map((s) => s.number), [1, 2, 3]);
-  // 消した後に複製すると、残りの数の次になる
+  // Duplicating after a deletion gives the number after the remaining count
   const again = stepsWithDuplicate(deleted, deleted[0], 16, 16, "d");
   assert.deepEqual(again.map((s) => s.number), [1, 2, 3]);
 });

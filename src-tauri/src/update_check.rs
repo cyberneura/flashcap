@@ -1,20 +1,20 @@
-//! "Check for Updates…" (CYBERNEURA-DEV-1127。queryfolio の CYBERNEURA-DEV-1079 の移植)
+//! "Check for Updates…" (CYBERNEURA-DEV-1127. A port of queryfolio's CYBERNEURA-DEV-1079)
 //!
-//! ユーザーが選んだ時だけ動く。起動時や定期のチェックはしないので、頼まれない限り
-//! GitHub には何も送らない。
+//! Runs only when the user chooses it. There is no check at startup or on a schedule, so nothing
+//! is sent to GitHub unless asked.
 //!
-//! - GitHub の releases API で最新の公開 Release (draft / prerelease は `releases/latest` に
-//!   出てこない) を取り、そのタグを自分の version と比べる。
-//! - Homebrew の cask で入れたアプリなら `brew upgrade --cask flashcap` と再起動を勧める。
-//!   それ以外は Release ページを開いて手で入れてもらう。
+//! - Gets the latest published Release from GitHub's releases API (drafts / prereleases do not
+//!   appear in `releases/latest`) and compares its tag with our own version.
+//! - If the app was installed with the Homebrew cask, it suggests `brew upgrade --cask flashcap`
+//!   and a restart. Otherwise it opens the Release page for a manual install.
 //!
-//! tauri-plugin-updater は使わない。更新署名の鍵を CI の secret に登録する必要があり、
-//! それは人間の作業になる。Homebrew は cask の sha256 でダウンロードを検証するので、
-//! brew 経由ならその鍵なしで更新できる。
+//! tauri-plugin-updater is not used. It needs the update signing key registered as a CI secret,
+//! which is human work. Homebrew verifies the download with the cask's sha256, so updating via
+//! brew works without that key.
 //!
-//! 入口は macOS のアプリメニュー (About / Third-Party Licenses の直下) と Preferences の
-//! About 節のボタン。Windows にはアプリメニューを置いていない (lib.rs の set_app_menu) ので、
-//! Windows で使えるのは後者だけ。
+//! The entry points are the macOS app menu (directly below About / Third-Party Licenses) and a
+//! button in the About section of Preferences. Windows has no app menu (set_app_menu in lib.rs),
+//! so only the latter is available on Windows.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +26,7 @@ use tauri_plugin_dialog::{
 };
 
 const LATEST_RELEASE_API: &str = "https://api.github.com/repos/cyberneura/flashcap/releases/latest";
-/// API の `html_url` ではなくこちらを開く。アプリが開くのはこの固定のページだけになる
+/// Open this rather than the API's `html_url`, so the only page the app opens is this fixed one
 const RELEASES_PAGE: &str = "https://github.com/cyberneura/flashcap/releases/latest";
 const CASK: &str = "flashcap";
 
@@ -37,7 +37,7 @@ const OPEN_RELEASE_PAGE: &str = "Open Release Page";
 const LATER: &str = "Later";
 const RESTART_NOW: &str = "Restart Now";
 
-/// チェック・brew upgrade・それらのダイアログのどれかが進行中の間だけ立てる
+/// Set only while the check, brew upgrade or one of their dialogs is in progress
 static IN_PROGRESS: AtomicBool = AtomicBool::new(false);
 
 #[derive(Debug, serde::Deserialize)]
@@ -49,8 +49,8 @@ struct LatestRelease {
     prerelease: bool,
 }
 
-/// `v1.2.3` / `1.2.3` を (major, minor, patch) にする。それ以外 (pre-release の接尾辞、
-/// 欠けた要素) は受け付けない。flashcap の Release は常に素の `v<major>.<minor>.<patch>`。
+/// Turns `v1.2.3` / `1.2.3` into (major, minor, patch). Anything else (a pre-release suffix,
+/// missing parts) is rejected. flashcap's Releases are always a plain `v<major>.<minor>.<patch>`.
 fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
     let s = s.trim();
     let s = s.strip_prefix('v').unwrap_or(s);
@@ -64,7 +64,7 @@ fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
-/// 最新版が `current` より新しい時だけ、その version (`v` 抜き) を返す。
+/// Returns the latest version (without the `v`) only when it is newer than `current`.
 fn newer_version(current: &str, latest: &LatestRelease) -> Option<String> {
     if latest.draft || latest.prerelease {
         return None;
@@ -81,7 +81,7 @@ async fn fetch_latest() -> Result<LatestRelease, String> {
         .map_err(|e| e.to_string())?;
     let res = client
         .get(LATEST_RELEASE_API)
-        // GitHub は User-Agent の無い API リクエストを拒否する
+        // GitHub rejects API requests without a User-Agent
         .header("User-Agent", "Flashcap update check")
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -94,8 +94,8 @@ async fn fetch_latest() -> Result<LatestRelease, String> {
     res.json::<LatestRelease>().await.map_err(|e| e.to_string())
 }
 
-/// Caskroom に cask がある Homebrew prefix の `brew` (GUI アプリはシェルの PATH を
-/// 引き継がないので、`brew` はフルパスで呼ぶ)。
+/// The `brew` of each Homebrew prefix whose Caskroom has the cask (a GUI app does not inherit
+/// the shell's PATH, so `brew` is called by its full path).
 fn brew_candidates(prefixes: &[&Path]) -> Vec<PathBuf> {
     prefixes
         .iter()
@@ -105,7 +105,7 @@ fn brew_candidates(prefixes: &[&Path]) -> Vec<PathBuf> {
         .collect()
 }
 
-/// 実行中の実行ファイルが入っている `.app`
+/// The `.app` containing the running executable
 /// (`/Applications/Flashcap.app/Contents/MacOS/flashcap` -> `/Applications/Flashcap.app`)。
 fn running_app_bundle() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
@@ -114,10 +114,10 @@ fn running_app_bundle() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-/// cask の appdir (アプリを置く場所)。`Caskroom/flashcap/.metadata/config.json` は Homebrew が
-/// インストール時に書く設定で、`explicit` (`--appdir`) > `env` (`HOMEBREW_CASK_OPTS`) >
-/// `default` の順に効く (Homebrew の `Cask::Config`)。読めなければ Homebrew の既定の
-/// `/Applications`。
+/// The cask's appdir (where the app is put). `Caskroom/flashcap/.metadata/config.json` is the
+/// configuration Homebrew writes at install time, applied in the order `explicit` (`--appdir`) >
+/// `env` (`HOMEBREW_CASK_OPTS`) > `default` (Homebrew's `Cask::Config`). If it cannot be read,
+/// Homebrew's default `/Applications`.
 fn cask_appdir(config_json: Option<&str>, home: Option<&Path>) -> PathBuf {
     let config = config_json.and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok());
     let appdir = config.as_ref().and_then(|config| {
@@ -138,13 +138,14 @@ fn cask_appdir(config_json: Option<&str>, home: Option<&Path>) -> PathBuf {
     }
 }
 
-/// appdir が `HOMEBREW_CASK_OPTS` (`env`) だけで決まっていたか。
+/// Whether the appdir was determined only by `HOMEBREW_CASK_OPTS` (`env`).
 ///
-/// `brew upgrade` は保存された設定のうち `explicit` だけを引き継ぎ、`env` は upgrade を
-/// 実行した時の環境から取り直す (Homebrew の `Cask::Upgrade` / `Config#merge`)。GUI アプリは
-/// シェルの環境変数を引き継がないので、ここから upgrade すると既定の `/Applications` に
-/// 入れ直され、動いている場所に新しい版が来ない (再起動しても古い版のまま)。
-/// この場合は brew を勧めず Release ページに回す。
+/// `brew upgrade` carries over only `explicit` from the saved configuration and takes `env`
+/// afresh from the environment upgrade runs in (Homebrew's `Cask::Upgrade` / `Config#merge`). A
+/// GUI app does not inherit the shell's environment variables, so upgrading from here would
+/// reinstall into the default `/Applications`, and the new version would not land where the app
+/// is running (it would still be the old version after a restart).
+/// In this case brew is not suggested; the user is sent to the Release page.
 fn appdir_set_only_by_env(config_json: Option<&str>) -> bool {
     let Some(config) =
         config_json.and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
@@ -161,15 +162,16 @@ fn appdir_set_only_by_env(config_json: Option<&str>) -> bool {
     appdir("explicit").is_none() && appdir("env").is_some_and(|env| Some(env) != appdir("default"))
 }
 
-/// `brew info --cask --json=v2 flashcap` から、cask が置いたアプリの場所を取る。
+/// Gets where the cask put the app from `brew info --cask --json=v2 flashcap`.
 ///
-/// 現行の Homebrew は `app` の成果物に、インストール時の設定で解決済みの絶対パスを
-/// `target` として付ける (`{"app":["Flashcap.app"],"target":"/Applications/Flashcap.app"}`)。
-/// それが無い古い brew では appdir と成果物の名前から組み立てる
-/// (`app "Foo.app", target: "Bar.app"` の形なら置かれる名前は `Bar.app`)。
+/// Current Homebrew attaches to the `app` artifact the absolute path resolved with the install-time
+/// configuration, as `target` (`{"app":["Flashcap.app"],"target":"/Applications/Flashcap.app"}`).
+/// For older brew without it, the path is built from the appdir and the artifact's name
+/// (for `app "Foo.app", target: "Bar.app"` the installed name is `Bar.app`).
 ///
-/// `brew list --cask flashcap` の成果物の一覧 (`/Applications/Flashcap.app (...)`) は
-/// stdout が端末の時しか出ない (パイプだと Caskroom の中を find した一覧になる) ので使わない。
+/// The artifact list of `brew list --cask flashcap` (`/Applications/Flashcap.app (...)`) is only
+/// printed when stdout is a terminal (through a pipe you get a find listing of the Caskroom), so
+/// it is not used.
 fn cask_app_paths(info_json: &str, appdir: &Path, home: Option<&Path>) -> Vec<PathBuf> {
     let Ok(info) = serde_json::from_str::<serde_json::Value>(info_json) else {
         return Vec::new();
@@ -192,8 +194,8 @@ fn cask_app_paths(info_json: &str, appdir: &Path, home: Option<&Path>) -> Vec<Pa
                 continue;
             }
         }
-        // Homebrew の Relocated と同じ解決: target があればそれ (`~/` は展開、相対なら
-        // appdir の下)、無ければ source の basename を appdir の下に置く
+        // The same resolution as Homebrew's Relocated: the target if there is one (`~/` expanded,
+        // under the appdir if relative), otherwise the source's basename under the appdir
         let source = args.first().and_then(|v| v.as_str()).map(Path::new);
         let renamed = args
             .iter()
@@ -215,18 +217,19 @@ fn cask_app_paths(info_json: &str, appdir: &Path, home: Option<&Path>) -> Vec<Pa
     paths
 }
 
-/// cask が置いたアプリの場所のどれかが `bundle` か。
+/// Whether any of the places the cask put the app is `bundle`.
 ///
-/// パスは大文字小文字まで完全一致で比べる。0.8.3 で .app 名が `flashcap.app` から
-/// `Flashcap.app` に変わったが、APFS の既定は大文字小文字を区別しないので、緩く比べると
-/// 旧名で動いている古い版にも brew を走らせうる (brew info は tap の最新の cask を読むので、
-/// 旧名の bundle は一致しない = 旧版からの更新は Release ページに回る)。
-/// 実行中のパスは canonicalize 済み (= ディスク上の綴り)。
+/// Paths are compared exactly, including letter case. In 0.8.3 the .app name changed from
+/// `flashcap.app` to `Flashcap.app`, and APFS is case-insensitive by default, so a loose comparison
+/// could run brew for an old version running under the old name too (brew info reads the tap's
+/// latest cask, so a bundle with the old name does not match = updates from old versions go to the
+/// Release page).
+/// The running path is canonicalized (= the spelling on disk).
 fn cask_installs_bundle(app_paths: &[PathBuf], bundle: &Path) -> bool {
     app_paths.iter().any(|path| path == bundle)
 }
 
-/// `brew list --cask --versions flashcap` の出力 (`flashcap 0.8.3`) のうち一番新しい version
+/// The newest version in the output of `brew list --cask --versions flashcap` (`flashcap 0.8.3`)
 fn parse_cask_version(output: &str) -> Option<(u64, u64, u64)> {
     output
         .lines()
@@ -238,15 +241,16 @@ fn parse_cask_version(output: &str) -> Option<(u64, u64, u64)> {
         .max()
 }
 
-/// 端末なしで brew を動かす (入力待ちにさせない)。成功なら stdout、失敗なら出力の末尾を返す。
+/// Runs brew without a terminal (so it never waits for input). Returns stdout on success, and the
+/// tail of the output on failure.
 fn run_brew(brew: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<String, String> {
     let output = std::process::Command::new(brew)
         .args(args)
         .envs(envs.iter().copied())
         .env("HOMEBREW_NO_ENV_HINTS", "1")
-        // 最近の Homebrew は既定で ask モード (確認を求める) になり、stdin が閉じていると
-        // 中断する。`--no-ask` ではなく環境変数にしているのは、古い brew は未知のフラグを
-        // エラーにするが未知の環境変数は無視するため
+        // Recent Homebrew defaults to ask mode (it asks for confirmation) and aborts when stdin is
+        // closed. An environment variable is used rather than `--no-ask` because older brew fails
+        // on an unknown flag but ignores an unknown environment variable
         .env("HOMEBREW_NO_ASK", "1")
         .stdin(std::process::Stdio::null())
         .output()
@@ -261,10 +265,10 @@ fn run_brew(brew: &Path, args: &[&str], envs: &[(&str, &str)]) -> Result<String,
     Err(tail_lines(&text, 10))
 }
 
-/// 実行中のアプリを管理している `brew` (あれば)。Caskroom にあるだけでは足りない。
-/// 動いているのが別の場所に手で置いたコピーなら、cask を上げても別のアプリが更新される
-/// だけになる。だから cask が置いた場所が自分自身の bundle であることを条件にする。
-/// ブロックする (`brew info` を実行する)。
+/// The `brew` that manages the running app (if any). Being in the Caskroom is not enough.
+/// If what is running is a copy placed elsewhere by hand, upgrading the cask would only update a
+/// different app. So the condition is that the place the cask installed to is our own bundle.
+/// Blocks (runs `brew info`).
 fn homebrew_brew_for_running_app() -> Option<PathBuf> {
     if !cfg!(target_os = "macos") {
         return None;
@@ -274,7 +278,7 @@ fn homebrew_brew_for_running_app() -> Option<PathBuf> {
     brew_candidates(&[Path::new("/opt/homebrew"), Path::new("/usr/local")])
         .into_iter()
         .find(|brew| {
-            // brew_candidates は <prefix>/bin/brew を返す
+            // brew_candidates returns <prefix>/bin/brew
             let Some(prefix) = brew.parent().and_then(Path::parent) else {
                 return false;
             };
@@ -300,8 +304,8 @@ fn tail_lines(text: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
-/// ダイアログを出し、閉じられるまで待つ。待ちはブロッキング用のスレッドで行い、
-/// ユーザーがダイアログを読んでいる間 async ランタイムのワーカーを塞がない。
+/// Shows a dialog and waits until it is closed. The wait runs on a blocking thread so that an
+/// async runtime worker is not tied up while the user reads the dialog.
 async fn ask(
     app: &AppHandle,
     kind: MessageDialogKind,
@@ -331,15 +335,16 @@ fn open_release_page() {
     }
 }
 
-/// Preferences の Check for Updates… ボタン (Windows ではここが唯一の入口)
+/// The Check for Updates… button in Preferences (the only entry point on Windows)
 #[tauri::command]
 pub fn check_for_updates(app: AppHandle) {
     start(&app);
 }
 
-/// メニュー / Preferences からの入口。すぐ戻り、チェックとダイアログは裏のタスクで動く。
+/// Entry point from the menu / Preferences. Returns at once; the check and the dialogs run in a
+/// background task.
 pub(crate) fn start(app: &AppHandle) {
-    // 最後のダイアログが閉じるまで立てたままにし、連打でダイアログが積み重ならないようにする
+    // Keep it set until the last dialog closes, so repeated clicks do not stack up dialogs
     if IN_PROGRESS.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -395,11 +400,11 @@ async fn run(app: &AppHandle) {
 
 async fn upgrade_with_brew(app: &AppHandle, brew: PathBuf, newer: String) {
     let result = tauri::async_runtime::spawn_blocking(move || {
-        // brew は前回の更新から HOMEBREW_AUTO_UPDATE_SECS (既定 1 日) 経っていないと tap を
-        // 読み直さない。0 にして今の tap を見させる。
-        // brew は upgrade の前に動いている cask のアプリを終了させるので、結果を確かめて
-        // 再起動を勧める前にこのプロセスが殺される。HOMEBREW_NO_UPGRADE_QUIT_CASKS
-        // (= --no-quit。HOMEBREW_NO_ASK と同じ理由で環境変数) でそれを止める
+        // brew does not reread the tap unless HOMEBREW_AUTO_UPDATE_SECS (default 1 day) has passed
+        // since the last update. Set it to 0 so it looks at the current tap.
+        // brew quits the running cask app before upgrading, so this process would be killed before
+        // it checks the result and suggests a restart. HOMEBREW_NO_UPGRADE_QUIT_CASKS
+        // (= --no-quit; an environment variable for the same reason as HOMEBREW_NO_ASK) stops that
         run_brew(
             &brew,
             &["upgrade", "--cask", CASK],
@@ -408,8 +413,8 @@ async fn upgrade_with_brew(app: &AppHandle, brew: PathBuf, newer: String) {
                 ("HOMEBREW_NO_UPGRADE_QUIT_CASKS", "1"),
             ],
         )?;
-        // upgrade が成功しても新しい版が入ったとは限らない。tap がまだ Release を拾って
-        // いなければ、brew は最新扱いで cask を飛ばす
+        // A successful upgrade does not mean the new version was installed. If the tap has not
+        // picked up the Release yet, brew treats the cask as up to date and skips it
         run_brew(&brew, &["list", "--cask", "--versions", CASK], &[])
             .map(|out| parse_cask_version(&out))
     })
@@ -550,7 +555,7 @@ mod tests {
             cask_appdir(Some(json), Some(home)),
             PathBuf::from("/Applications")
         );
-        // 読めない・壊れている時は Homebrew の既定
+        // Homebrew's default when it cannot be read or is broken
         assert_eq!(
             cask_appdir(None, Some(home)),
             PathBuf::from("/Applications")
@@ -561,18 +566,18 @@ mod tests {
         );
     }
 
-    // Homebrew は macOS 専用で、ここの /Users/... は Windows では絶対パスにならない
+    // Homebrew is macOS only, and the /Users/... paths here are not absolute on Windows
     #[cfg(unix)]
     #[test]
     fn test_cask_app_paths() {
         let appdir = Path::new("/Applications");
-        // 現行の brew: 解決済みの target を使う
+        // Current brew: use the resolved target
         let json = r#"{"formulae":[],"casks":[{"token":"flashcap","artifacts":[{"uninstall":[{"quit":"com.cyberneura.flashcap"}]},{"app":["Flashcap.app"],"target":"/Users/me/Applications/Flashcap.app"},{"zap":[{"trash":["~/.config/flashcap"]}]}]}]}"#;
         assert_eq!(
             cask_app_paths(json, appdir, Some(Path::new("/Users/me"))),
             vec![PathBuf::from("/Users/me/Applications/Flashcap.app")]
         );
-        // target の無い古い brew: appdir + 名前
+        // Older brew without target: appdir + name
         let json = r#"{"casks":[{"token":"flashcap","artifacts":[{"app":["Flashcap.app"]}]}]}"#;
         assert_eq!(
             cask_app_paths(json, appdir, Some(Path::new("/Users/me"))),
@@ -583,20 +588,20 @@ mod tests {
             cask_app_paths(json, appdir, Some(Path::new("/Users/me"))),
             vec![PathBuf::from("/Applications/Renamed.app")]
         );
-        // source のディレクトリは置き場所に入らない (basename だけ)
+        // The source's directory is not part of the install location (only the basename)
         let json =
             r#"{"casks":[{"token":"flashcap","artifacts":[{"app":["dist/Flashcap.app"]}]}]}"#;
         assert_eq!(
             cask_app_paths(json, appdir, Some(Path::new("/Users/me"))),
             vec![PathBuf::from("/Applications/Flashcap.app")]
         );
-        // target の ~/ はホームに展開する
+        // ~/ in target expands to the home folder
         let json = r#"{"casks":[{"token":"flashcap","artifacts":[{"app":["Flashcap.app",{"target":"~/Apps/Flashcap.app"}]}]}]}"#;
         assert_eq!(
             cask_app_paths(json, appdir, Some(Path::new("/Users/me"))),
             vec![PathBuf::from("/Users/me/Apps/Flashcap.app")]
         );
-        // 別の cask の成果物は見ない
+        // Artifacts of another cask are ignored
         let json = r#"{"casks":[{"token":"other","artifacts":[{"app":["Flashcap.app"]}]}]}"#;
         assert!(cask_app_paths(json, appdir, Some(Path::new("/Users/me"))).is_empty());
         assert!(cask_app_paths("not json", appdir, None).is_empty());
@@ -606,10 +611,10 @@ mod tests {
     fn test_appdir_set_only_by_env() {
         let env_only = r#"{"default":{"appdir":"/Applications"},"env":{"appdir":"/Users/me/Applications"},"explicit":{}}"#;
         assert!(appdir_set_only_by_env(Some(env_only)));
-        // explicit (--appdir) は upgrade に引き継がれる
+        // explicit (--appdir) is carried over by upgrade
         let explicit = r#"{"default":{"appdir":"/Applications"},"env":{"appdir":"/Users/me/Applications"},"explicit":{"appdir":"/Users/me/Applications"}}"#;
         assert!(!appdir_set_only_by_env(Some(explicit)));
-        // env が既定と同じなら upgrade でも同じ場所に入る
+        // If env equals the default, upgrade installs to the same place
         let same = r#"{"default":{"appdir":"/Applications"},"env":{"appdir":"/Applications"},"explicit":{}}"#;
         assert!(!appdir_set_only_by_env(Some(same)));
         let plain = r#"{"default":{"appdir":"/Applications"},"env":{},"explicit":{}}"#;
@@ -624,7 +629,7 @@ mod tests {
             &paths,
             Path::new("/Applications/Flashcap.app")
         ));
-        // 別の場所に手で置いたコピーは cask のものではない
+        // A copy placed elsewhere by hand is not the cask's
         assert!(!cask_installs_bundle(
             &paths,
             Path::new("/Users/me/Apps/Flashcap.app")
@@ -633,8 +638,8 @@ mod tests {
             &paths,
             Path::new("/Applications/Flashcap.app.old")
         ));
-        // 0.8.2 以前の旧名 (flashcap.app) で動いている時は、tap の cask (Flashcap.app) と
-        // 綴りが違うので一致させない (brew を走らせない)
+        // When running under the old name (flashcap.app) of 0.8.2 and earlier, the spelling
+        // differs from the tap's cask (Flashcap.app), so it does not match (brew is not run)
         assert!(!cask_installs_bundle(
             &paths,
             Path::new("/Applications/flashcap.app")

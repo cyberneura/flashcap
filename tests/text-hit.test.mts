@@ -12,47 +12,47 @@ const text = (over: Partial<Text> = {}): Text => ({
   ...over,
 });
 
-// 箱
+// Box
 
 {
-  // 1 行の箱は、字数 x font-size x 0.6 に余白。高さは 1 行ぶん。
+  // A one-line box is characters x font-size x 0.6 plus padding. The height is one line.
   const bbox = textBBox(text({ text: "hello", fontSize: 20 }));
   assert.equal(bbox.width, 5 * 20 * 0.6 + 8);
   assert.equal(bbox.height, 20 * 1.3 + 8);
 }
 
 {
-  // 複数行は、いちばん長い行の幅と、行数ぶんの高さ
+  // Multiple lines: the width of the longest line, and the height of all the lines
   const bbox = textBBox(text({ text: "ab\nabcd\na", fontSize: 10 }));
   assert.equal(bbox.width, 4 * 10 * 0.6 + 8);
   assert.equal(bbox.height, 10 * 1.3 * 3 + 8);
 }
 
 {
-  // 入力を始めたばかりの空の注釈も掴める大きさを持つ。掴めないと、選ぶことも
-  // 消すこともできないまま画面に残る。
+  // An empty annotation that has just started being typed still has a grabbable size. If it could not
+  // be grabbed, it would stay on screen with no way to select or delete it.
   const bbox = textBBox(text({ text: "", fontSize: 20 }));
   assert.ok(bbox.width >= 40);
   assert.ok(bbox.height > 0);
   assert.ok(hitsText(text({ text: "" }), 5, 5));
 }
 
-// 当たり判定
+// Hit testing
 
 {
   const t = text({ x: 100, y: 50, text: "ab", fontSize: 10 });
   const bbox = textBBox(t);
-  assert.ok(hitsText(t, 100, 50), "左上の角は中");
-  assert.ok(hitsText(t, 100 + bbox.width, 50 + bbox.height), "右下の角も中");
-  assert.ok(!hitsText(t, 99, 50), "1px 左は外");
-  assert.ok(!hitsText(t, 100, 49), "1px 上は外");
-  assert.ok(!hitsText(t, 100 + bbox.width + 1, 50), "1px 右は外");
+  assert.ok(hitsText(t, 100, 50), "the top-left corner is inside");
+  assert.ok(hitsText(t, 100 + bbox.width, 50 + bbox.height), "the bottom-right corner is inside too");
+  assert.ok(!hitsText(t, 99, 50), "1px to the left is outside");
+  assert.ok(!hitsText(t, 100, 49), "1px above is outside");
+  assert.ok(!hitsText(t, 100 + bbox.width + 1, 50), "1px to the right is outside");
 }
 
-// 重なり
+// Overlap
 
 {
-  // 後ろに足したものが手前に描かれるので、末尾から探す。
+  // Later additions are drawn in front, so search from the end.
   const back = text({ id: "back", x: 0, y: 0 });
   const front = text({ id: "front", x: 0, y: 0 });
   assert.equal(topmostTextAt([back, front], 5, 5)?.id, "front");
@@ -63,38 +63,38 @@ const text = (over: Partial<Text> = {}): Text => ({
   assert.equal(topmostTextAt([], 0, 0), null);
 }
 
-// ドラッグの閾値
+// Drag threshold
 
 {
-  // ダブルクリックの 2 回目の押下も移動の開始なので、指の微小なブレで
-  // 「動かした」と扱うと、編集を開くたびに文字がずれて undo が積まれる。
+  // The second press of a double-click also starts a move, so if a tiny finger wobble
+  // counted as "moved", the text would shift and undo would be pushed every time editing opens.
   assert.ok(!exceedsDragSlop(0, 0, 1));
   assert.ok(!exceedsDragSlop(1, 1, 1));
   assert.ok(exceedsDragSlop(DRAG_SLOP_PX, 0, 1));
-  assert.ok(exceedsDragSlop(0, -DRAG_SLOP_PX, 1), "向きは問わない");
+  assert.ok(exceedsDragSlop(0, -DRAG_SLOP_PX, 1), "direction does not matter");
 }
 
 {
-  // 座標は自然解像度なので、縮小表示ほど小さな dx で閾値に届く。
-  // 見た目の距離で判断しないと、縮小時だけ閾値が実質的に大きくなる。
-  assert.ok(exceedsDragSlop(1, 0, 2), "2 倍表示なら 1px の座標差が 2px の見た目");
-  assert.ok(!exceedsDragSlop(1, 0, 0.5), "縮小表示では同じ座標差でも届かない");
+  // Coordinates are natural resolution, so the more it is scaled down, the smaller the dx that reaches the threshold.
+  // Without judging by the on-screen distance, the threshold would effectively grow only when scaled down.
+  assert.ok(exceedsDragSlop(1, 0, 2), "at 2x display a 1px coordinate difference is 2px on screen");
+  assert.ok(!exceedsDragSlop(1, 0, 0.5), "when scaled down the same coordinate difference does not reach it");
 }
 
 {
-  // scale が 0 で来ても 0 除算にしない
+  // Even if scale comes in as 0, do not divide by 0
   assert.ok(!exceedsDragSlop(0, 0, 0));
   assert.ok(exceedsDragSlop(100, 0, 0));
 }
 
 {
-  // Retina の撮影 (倍率 2) では字面が 2 倍で描かれるので、箱も余白ごと 2 倍になる
+  // On a Retina capture (scale 2) the glyphs are drawn at 2x, so the box doubles too, padding included
   const bbox = textBBox(text({ text: "hello", fontSize: 20 }), 2);
   assert.equal(bbox.width, (5 * 20 * 0.6 + 8) * 2);
   assert.equal(bbox.height, (20 * 1.3 + 8) * 2);
   const inDoubledBox = bbox.width - 1;
-  assert.ok(!hitsText(text(), inDoubledBox, 1), "倍率 1 なら箱の外");
-  assert.ok(hitsText(text(), inDoubledBox, 1, 2), "倍率 2 なら箱の中");
+  assert.ok(!hitsText(text(), inDoubledBox, 1), "outside the box at scale 1");
+  assert.ok(hitsText(text(), inDoubledBox, 1, 2), "inside the box at scale 2");
   assert.equal(topmostTextAt([text()], inDoubledBox, 1, 2)?.id, "a");
 }
 

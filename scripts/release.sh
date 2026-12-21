@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# version を採番して main に載せ、それで始まる Release ワークフローを watch する。
-# `pnpm release [patch|minor|major]` から呼ばれる (省略時は patch)。
+# Assigns the next version, puts it on main, and watches the Release workflow that it starts.
+# Called from `pnpm release [patch|minor|major]` (patch when omitted).
 #
-# 処理の流れ:
-#   1. 作業ツリーがクリーン かつ HEAD == origin/main であることを検証
-#   2. tauri.conf.json の version を bump 種別に応じて採番
-#   3. tauri.conf.json / package.json の version を書き換えて commit & push
-#   4. その push で始まった run を探して watch
+# Flow:
+#   1. Verify that the working tree is clean and HEAD == origin/main
+#   2. Compute the version from tauri.conf.json according to the bump type
+#   3. Rewrite the version in tauri.conf.json / package.json, then commit & push
+#   4. Find the run started by that push and watch it
 #
-# リリースを始めるのは push であってこのスクリプトではない (workflow の on: push)。
-# ここが落ちてもビルドは走るし、同じ version をもう一度 push しても workflow 側の
-# 判定が「リリース済み」を見て何もしない。
+# What starts the release is the push, not this script (the workflow's on: push).
+# Even if this script fails the build still runs, and pushing the same version again makes the
+# workflow's decision see "already released" and do nothing.
 #
-# gh CLI (認証済み) が必要。
+# Requires the gh CLI (authenticated).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -26,9 +26,9 @@ case "${BUMP}" in
     ;;
 esac
 
-# gh の存在と認証を、何かを書き換える前に確認する。リリース自体は push で始まるので
-# gh が無くてもビルドは走るが、その場合このスクリプトは watch できずに終わる。
-# 「起動したかどうか分からないまま終わる」より、先に言って止める。
+# Check that gh exists and is authenticated before rewriting anything. The release itself starts with
+# the push, so the build runs even without gh, but this script would then end without being able to watch.
+# Better to say so up front and stop than to end "without knowing whether it started".
 if ! command -v gh >/dev/null 2>&1; then
   echo "Error: gh CLI not found. Install it and run 'gh auth login'." >&2
   exit 1
@@ -38,8 +38,8 @@ if ! gh auth status >/dev/null 2>&1; then
   exit 1
 fi
 
-# 採番は main のクリーンな状態からのみ行う。ローカルの未コミット変更が紛れ込んだり、
-# origin/main とズレたままビルドするのを防ぐ (ビルドは origin/main の内容で走るため)。
+# Versions are only assigned from a clean main. This prevents uncommitted local changes from slipping in
+# and building while out of sync with origin/main (the build runs on the contents of origin/main).
 if [ "$(git branch --show-current)" != "main" ]; then
   echo "Error: not on the 'main' branch. Switch to main first." >&2
   exit 1
@@ -48,20 +48,20 @@ if [ -n "$(git status --porcelain)" ]; then
   echo "Error: working tree is not clean. Commit or stash your changes first." >&2
   exit 1
 fi
-# refspec を明示して origin/main を確実に更新する。`git fetch origin main` でも
-# remote-tracking ref は更新されるが (git 1.8.4 以降の opportunistic update)、
-# 明示しておけば remote の fetch 設定に依存せず必ず最新と比較できる。
-# 先頭の + は clone 既定の refspec と同じ強制更新。force push 後も fetch 自体は
-# 成功させ、ズレは下の HEAD 比較で検出する。
+# Give the refspec explicitly so origin/main is surely updated. `git fetch origin main` also
+# updates the remote-tracking ref (opportunistic update since git 1.8.4), but being explicit
+# always compares against the latest regardless of the remote's fetch configuration.
+# The leading + is a forced update, the same as clone's default refspec. Even after a force push the
+# fetch itself succeeds, and the divergence is detected by the HEAD comparison below.
 git fetch origin +main:refs/remotes/origin/main
 if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
   echo "Error: local HEAD does not match origin/main. Push (or pull) first." >&2
   exit 1
 fi
 
-# 現行 version を読み、bump 種別に応じて次の version を計算する。厳密な X.Y.Z
-# だけを受け付ける (Number.isNaN(undefined) は false のため、"1.2" や "1.2.3.4"
-# のような不正な値を弾くには正規表現で全体を検証する必要がある)。
+# Read the current version and compute the next one according to the bump type. Only a strict X.Y.Z
+# is accepted (Number.isNaN(undefined) is false, so rejecting invalid values such as "1.2" or "1.2.3.4"
+# requires validating the whole string with a regular expression).
 CURRENT=$(node -p "require('./src-tauri/tauri.conf.json').version")
 VERSION=$(node -e '
   const cur = process.argv[1];
@@ -79,12 +79,12 @@ VERSION=$(node -e '
 
 echo "Bumping version: ${CURRENT} -> ${VERSION} (${BUMP})"
 
-# tauri.conf.json / package.json の version を更新する。両ファイルを先に読んで
-# 置換に成功することを確認してから書き込む (片方だけ更新されて中途半端な状態で
-# 終わるのを避ける)。JSON をパースしてトップレベルの version 値を取得し、その値を
-# 持つ最初の "version" 行だけを置換する (ファイル全体を再整形しないため diff が
-# version 1 行に収まる)。両ファイルともトップレベル version が先頭付近にあるので
-# 誤爆しないが、将来同じ値の nested な version キーがそれより前に来ると当たる。
+# Update the version in tauri.conf.json / package.json. Both files are read first and the
+# replacement is confirmed to succeed before writing (to avoid ending half-done with only one
+# updated). It parses the JSON to get the top-level version value and replaces only the first
+# "version" line holding that value (the file is not reformatted, so the diff stays within the
+# single version line). In both files the top-level version is near the top, so it does not hit the
+# wrong line, but it would if a nested version key with the same value came before it in the future.
 node -e '
   const fs = require("fs");
   const version = process.argv[1];
@@ -115,15 +115,15 @@ fi
 
 echo "Waiting for the release build of v${VERSION} ..."
 
-# push で始まった run は API に出てくるまで少し遅れるので、ポーリングして拾う。
-# 「最新の run」ではなく「今 push した bump コミットを head に持つ push の run」を探す:
-# 待っている間に別の push や dispatch が挟まっても、他の run を watch してしまわない。
+# A run started by a push takes a while to show up in the API, so poll for it.
+# Look for "the push run whose head is the bump commit just pushed", not "the latest run":
+# even if another push or dispatch comes in while waiting, it does not watch some other run.
 RELEASE_SHA=$(git rev-parse HEAD)
 
-# `|| true` が無いと、GitHub API の一時エラーで set -e がリトライループごと殺す。
-# ここは「まだ run が出てこない」状態を待つループなので、失敗は空文字として扱う。
-# 60 回 x 2 秒 = 最大 2 分待つ。run は通常数秒で現れるが、GitHub の run 一覧 API が
-# 遅れることがあり、短い上限だと「起動はしているのに見つからない」と誤判定する。
+# Without `|| true`, a transient GitHub API error would make set -e kill the whole retry loop.
+# This loop waits for the "run has not appeared yet" state, so failures are treated as an empty string.
+# 60 times x 2 seconds = waits up to 2 minutes. A run usually appears within seconds, but GitHub's run
+# list API can lag, and a short limit would misjudge it as "started but not found".
 RUN_ID=""
 for _ in $(seq 1 60); do
   sleep 2
@@ -136,7 +136,7 @@ for _ in $(seq 1 60); do
   fi
 done
 if [ -z "${RUN_ID}" ]; then
-  # 見つからないだけで、run 自体は動いている可能性が高い (watch できないだけ)。
+  # It just was not found; the run itself is most likely running (it only cannot be watched).
   echo "Error: could not find the workflow run within 2 minutes." >&2
   echo "  The build may still be running. Check it with:" >&2
   echo "    gh run list --workflow=release.yml" >&2
@@ -145,9 +145,9 @@ fi
 echo "Watching run ${RUN_ID} ..."
 gh run watch "${RUN_ID}" --exit-status
 
-# run の成功は「公開された」を意味しない。plan が release=false を返した run
-# (後から push された新しい version に先に公開された等) も、build 以降が skip されて
-# 成功で終わる。公開済み (draft ではない) Release があることを確かめてから Done と言う。
+# A successful run does not mean "published". A run where plan returned release=false
+# (e.g. a newer version pushed later was published first) also ends in success with build
+# and later skipped. Say Done only after confirming a published (non-draft) Release exists.
 if [ "$(gh release view "v${VERSION}" --json isDraft --jq '.isDraft' 2>/dev/null || true)" != "false" ]; then
   echo "Error: the run succeeded but v${VERSION} is not published. See why in the plan job:" >&2
   echo "  gh run view ${RUN_ID} --log" >&2

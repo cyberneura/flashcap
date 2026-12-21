@@ -1,32 +1,32 @@
-// builtLine / versionLine (src/lib/built.ts): About の 2 行。日時はローカルの値
-// (`new Date(2026, 11, 3, 10, 20)`) で作る。CI は UTC で動くので、Unix 秒から作ると
-// 期待値がマシンのタイムゾーンで変わる
+// builtLine / versionLine (src/lib/built.ts): the two About lines. Dates are made from local values
+// (`new Date(2026, 11, 3, 10, 20)`). CI runs in UTC, so making them from Unix seconds would make the
+// expected values change with the machine's time zone
 import assert from "node:assert/strict";
 import { builtLine, versionLine, zoneName } from "../src/lib/built.ts";
 
-// 1 行目は "Version " + バージョン。v は付けない
+// The first line is "Version " + the version. No v prefix
 assert.equal(versionLine("0.25.0"), "Version 0.25.0");
 
-// ローカルの年月日・時分を分まで、略称と一緒に丸括弧で囲む (秒は出さない)
+// The local date and time down to the minute, in parentheses together with the abbreviation (no seconds)
 assert.equal(builtLine(new Date(2026, 11, 3, 10, 20, 59), "JST"), "(2026-12-03 10:20 JST)");
 
-// 月・日・時・分をゼロ埋めする
+// Month, day, hour and minute are zero-padded
 assert.equal(builtLine(new Date(2026, 0, 5, 7, 3), "PDT"), "(2026-01-05 07:03 PDT)");
 
-// 24 時間表記
+// 24-hour clock
 assert.equal(builtLine(new Date(2026, 11, 3, 23, 59), "JST"), "(2026-12-03 23:59 JST)");
 
-// 文字の略称が無い地域の数字の略称はそのまま出す
+// A numeric abbreviation for a region without a letter abbreviation is shown as is
 assert.equal(builtLine(new Date(2026, 11, 3, 0, 0), "+04"), "(2026-12-03 00:00 +04)");
 
-// OS が略称を持たない時 (Windows) は WebView の名前で補う
+// When the OS has no abbreviation (Windows), fall back to the WebView's name
 assert.equal(builtLine(new Date(2026, 11, 3, 23, 59), null, () => "GMT+9"), "(2026-12-03 23:59 GMT+9)");
 assert.equal(builtLine(new Date(2026, 11, 3, 23, 59), "", () => "GMT+9"), "(2026-12-03 23:59 GMT+9)");
 
-// どこからも名前が取れなければ、末尾に空白を残さず略称を省く
+// If no name is available from anywhere, omit the abbreviation without leaving a trailing space
 assert.equal(builtLine(new Date(2026, 11, 3, 10, 20), null, () => ""), "(2026-12-03 10:20)");
 
-// WebView (ここでは Node) がタイムゾーンに名前を付ける。どの名前かはマシンと言語による
+// The WebView (here Node) names the time zone. Which name depends on the machine and the language
 assert.notEqual(zoneName(new Date(2026, 11, 3, 10, 20)), "");
 
 console.log("built tests passed");

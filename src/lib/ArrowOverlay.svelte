@@ -21,28 +21,28 @@
     toolActive: boolean;
     interactive: boolean;
     scale: number;
-    /** 線の太さ・文字の大きさに掛ける倍率。Retina の撮影なら 2 (AGENTS.md の「Annotations on Retina captures」) */
+    /** Factor applied to line width and text size. 2 for Retina captures ("Annotations on Retina captures" in AGENTS.md) */
     annotationScale?: number;
     onArrowsChange: (arrows: Arrow[]) => void;
     onBeforeMutate?: () => void;
-    /** 選択中の注釈の id。+page.svelte が bind して、ツールバーに選択中の注釈の設定を出す */
+    /** id of the selected annotation. +page.svelte binds it and shows the selected annotation's settings in the toolbar */
     selectedId?: string | null;
   }
 
   let { arrows, settings, toolActive, interactive, scale, annotationScale = 1, onArrowsChange, onBeforeMutate, selectedId = $bindable(null) }: Props = $props();
 
-  // "duplicate" = Option / Alt で押して、動き始めるのを待っている。"move-all" = 複製した矢印を丸ごと動かす
-  // "move-bend" = 中点のハンドルを引いて曲げている (CYBERNEURA-DEV-1543)
+  // "duplicate" = pressed with Option / Alt, waiting for movement to start. "move-all" = moving the duplicated arrow as a whole
+  // "move-bend" = bending by dragging the midpoint handle (CYBERNEURA-DEV-1543)
   let dragging = $state<"draw" | "move-start" | "move-end" | "move-bend" | "duplicate" | "move-all" | null>(null);
-  /** 曲げのドラッグで、元に戻す用の履歴をもう積んだか (ハンドルを押しただけ・ダブルクリックでは積まない) */
+  /** Whether the bend drag has already pushed an undo history entry (not pushed by just pressing the handle or by a double-click) */
   let bendMutated = false;
-  /** Option / Alt+ドラッグで複製する元と、押した位置 */
+  /** The source to duplicate on Option / Alt+drag, and the press position */
   let duplicateSource: Arrow | null = null;
   let duplicateStart: { x: number; y: number } | null = null;
-  /** 丸ごと動かしている複製の、動かし始めの位置 */
+  /** Starting position of the duplicate being moved as a whole */
   let moveOrig: Arrow | null = null;
   let drawingArrow = $state<Arrow | null>(null);
-  /** 端点の移動中に一度でもポインターが動いたか。動かずに離したら mouseup で座標を書き換えない */
+  /** Whether the pointer moved at all while moving an end point. If released without moving, mouseup does not rewrite the coordinates */
   let endpointMoved = false;
   let hoverCursor = $state<string>("default");
 
@@ -50,16 +50,16 @@
     return thickness * annotationScale * 4;
   }
 
-  /** 描く形 (軸と頭)。画面と書き出し (renderComposite) が同じ arrowGeometry を使う */
+  /** The shape to draw (shaft and head). The screen and the export (renderComposite) use the same arrowGeometry */
   function geometry(arrow: Arrow) {
     return arrowGeometry(arrow, headSize(arrow.thickness));
   }
 
-  /** 中点のハンドルを直線の中点へここまで寄せたら直線に戻す (画面上の px) */
+  /** Revert to a straight line when the midpoint handle is brought this close to the straight line's midpoint (on-screen px) */
   const STRAIGHTEN_SNAP_PX = 4;
   /**
-   * 中点のハンドルを出す・つかめるのは、両端のハンドルからこれだけ離れている時だけ (画面上の px)。
-   * 端点の当たり判定 (10px) と重なると、中点を押したつもりで端点が動く。短い矢印は端点で伸ばしてから曲げる
+   * The midpoint handle is shown and grabbable only when it is at least this far from both end handles (on-screen px).
+   * If it overlapped the end point hit area (10px), pressing what you meant as the midpoint would move an end point. Short arrows are lengthened by their end points first, then bent
    */
   const BEND_HANDLE_CLEARANCE_PX = 18;
 
@@ -84,8 +84,8 @@
     const pt = getSvgCoords(e);
     if (!pt) return;
 
-    // Option / Alt を押しながら注釈を押した: 動かし始めたら複製して、複製の方を動かす (矢印は端点ではなく丸ごと)
-    // (CYBERNEURA-DEV-1321)。押しただけで離したら複製せずに選ぶだけ
+    // Pressed an annotation while holding Option / Alt: once it starts moving, duplicate it and move the duplicate (arrows move as a whole, not by an end point)
+    // (CYBERNEURA-DEV-1321). If just pressed and released, only select it without duplicating
     if (e.altKey) {
       const source = [...arrows].reverse().find((a) => distToArrow(a, pt.x, pt.y) < a.thickness * annotationScale + 6 / scale);
       if (source) {
@@ -110,7 +110,7 @@
           dragging = "move-end";
           return;
         }
-        // 中点のハンドル: 引くと曲がる
+        // Midpoint handle: dragging bends the arrow
         if (bendHandleAt(sel, pt)) {
           bendMutated = false;
           dragging = "move-bend";
@@ -147,10 +147,10 @@
   }
 
   function updateHoverCursor(pt: { x: number; y: number }) {
-    // ドラッグ中はカーソルを変えない
+    // Do not change the cursor while dragging
     if (dragging) return;
 
-    // 選択中の矢印のエンドポイント上 → grab
+    // Over an end point of the selected arrow → grab
     if (selectedId) {
       const sel = arrows.find((a) => a.id === selectedId);
       if (sel) {
@@ -163,7 +163,7 @@
       }
     }
 
-    // 既存の矢印の上 → pointer（再選択可能）
+    // Over an existing arrow → pointer (can be reselected)
     const hit = [...arrows].reverse().find((a) => distToArrow(a, pt.x, pt.y) < a.thickness * annotationScale + 6 / scale);
     if (hit) {
       hoverCursor = "pointer";
@@ -197,7 +197,7 @@
       const moved = offsetArrowCopy(moveOrig, pt.x - duplicateStart.x, pt.y - duplicateStart.y, moveOrig.id);
       onArrowsChange(arrows.map((a) => (a.id === selectedId ? moved : a)));
     } else if (dragging === "move-bend" && selectedId) {
-      // ボタンを画像の外で離すと mouseup がここへ来ない。押していないのに動いたら、そこで終える
+      // Releasing the button outside the image does not deliver mouseup here. If it moves without the button pressed, end there
       if (e.buttons === 0) {
         dragging = null;
         return;
@@ -205,7 +205,7 @@
       const current = arrows.find((a) => a.id === selectedId);
       if (!current) return;
       const next = withArrowBend(current, pt, STRAIGHTEN_SNAP_PX / scale);
-      // 直線のまま (吸着の範囲内で動かしただけ) なら何も変えない。履歴も積まない (Redo を捨てないため)
+      // If it is still straight (only moved within the snap range), change nothing. No history is pushed either (so Redo is not discarded)
       if (next === current) return;
       if (!bendMutated) {
         onBeforeMutate?.();
@@ -218,7 +218,7 @@
     }
   }
 
-  /** 中点のハンドルをダブルクリック: 直線に戻す */
+  /** Double-click the midpoint handle: revert to a straight line */
   function handleDoubleClick(e: MouseEvent) {
     if (!selectedId) return;
     const pt = getSvgCoords(e);
@@ -230,8 +230,8 @@
   }
 
   /**
-   * 描画中・端点の移動中の座標を反映する。Shift を押している間は 0 / 45 / 90 度に吸着 (矢印・直線の両方)。
-   * mouseup でも呼ぶ (止まったまま Shift を押して離した時も吸着させるため)
+   * Applies the coordinates while drawing / moving an end point. While Shift is held, snaps to 0 / 45 / 90 degrees (for both arrows and straight lines).
+   * Also called on mouseup (so it snaps even when Shift is pressed and released while stationary)
    */
   function applyEndpointDrag(pt: { x: number; y: number }, shift: boolean) {
     if (dragging === "draw" && drawingArrow) {
@@ -242,7 +242,7 @@
         arrows.map((a) => {
           if (a.id !== selectedId) return a;
           const start = shift ? snapEndpoint(a.endX, a.endY, pt.x, pt.y) : pt;
-          // 曲げてある矢印は、曲がりも端点に付いて動く (withArrowEnd)
+          // For a bent arrow, the bend moves along with the end point (withArrowEnd)
           return withArrowEnd(a, "start", start);
         })
       );
@@ -258,13 +258,13 @@
   }
 
   function handleMouseUp(e: MouseEvent) {
-    // 端点は実際に動かした時だけ (ハンドルを押して離しただけで、押した位置へ端点がずれないように)
+    // End points only when actually moved (so just pressing and releasing a handle does not shift the end point to the press position)
     if (dragging === "draw" || ((dragging === "move-start" || dragging === "move-end") && endpointMoved)) {
       const pt = getSvgCoords(e);
       if (pt) applyEndpointDrag(pt, e.shiftKey);
     }
     endpointMoved = false;
-    // Option / Alt を押して離しただけ: 複製せずに選ぶ
+    // Option / Alt was just pressed and released: select without duplicating
     if (dragging === "duplicate" && duplicateSource) selectedId = duplicateSource.id;
     duplicateSource = null;
     duplicateStart = null;
@@ -312,8 +312,8 @@
   style:pointer-events={interactive ? "auto" : "none"}
 >
   <defs>
-    <!-- userSpaceOnUse: 既定の objectBoundingBox だと、水平・垂直の直線 (頭なし) は高さか幅が 0 になり
-         影が描かれない (書き出しの Canvas には影が付くので見た目がずれる) -->
+    <!-- userSpaceOnUse: with the default objectBoundingBox, a horizontal or vertical straight line (no head) has zero height or width and
+         no shadow is drawn (the exported Canvas does get a shadow, so the look would diverge) -->
     <filter id="arrow-shadow" filterUnits="userSpaceOnUse" x="0" y="0" width="100%" height="100%">
       <feDropShadow dx={2 * annotationScale} dy={2 * annotationScale} stdDeviation={2 * annotationScale} flood-opacity="0.5" />
     </filter>
@@ -327,7 +327,7 @@
     {@const isSelected = arrow.id === selectedId}
 
     {#if arrow.dropShadow && arrow.whiteStroke}
-      <!-- 白枠のみに影を適用 -->
+      <!-- Apply the shadow only to the white frame -->
       <g filter="url(#arrow-shadow)">
         <path
           d={shaft} fill="none"
@@ -337,7 +337,7 @@
         />
         {#each hps as hp}<polygon points={hp} fill="white" stroke="white" stroke-width={4 * annotationScale} stroke-linejoin="round" />{/each}
       </g>
-      <!-- 本体は影なし -->
+      <!-- Body without shadow -->
       <path
         d={shaft} fill="none"
         stroke={arrow.color}
@@ -346,7 +346,7 @@
       />
       {#each hps as hp}<polygon points={hp} fill={arrow.color} />{/each}
     {:else if arrow.dropShadow}
-      <!-- 影あり・白枠なし -->
+      <!-- With shadow, without white frame -->
       <g filter="url(#arrow-shadow)">
         <path
           d={shaft} fill="none"
@@ -357,7 +357,7 @@
         {#each hps as hp}<polygon points={hp} fill={arrow.color} />{/each}
       </g>
     {:else}
-      <!-- 影なし -->
+      <!-- No shadow -->
       {#if arrow.whiteStroke}
         <path
           d={shaft} fill="none"
@@ -379,7 +379,7 @@
     {#if isSelected}
       <circle cx={arrow.startX} cy={arrow.startY} r={6 / scale} fill="white" stroke="#0066cc" stroke-width={2 / scale} class="handle" />
       <circle cx={arrow.endX} cy={arrow.endY} r={6 / scale} fill="white" stroke="#0066cc" stroke-width={2 / scale} class="handle" />
-      <!-- 中点のハンドル (引くと曲がる、ダブルクリックで直線に戻す)。端点より小さく、色を反転して見分ける -->
+      <!-- Midpoint handle (drag to bend, double-click to revert to a straight line). Smaller than the end points, with inverted colors to tell them apart -->
       {#if bendHandleClear(arrow, BEND_HANDLE_CLEARANCE_PX / scale)}
         {@const mid = arrowMidpoint(arrow)}
         <circle cx={mid.x} cy={mid.y} r={4.5 / scale} fill="#0066cc" stroke="white" stroke-width={1.5 / scale} class="handle" />

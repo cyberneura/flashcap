@@ -1,5 +1,5 @@
-// Windows の撮影範囲選択 (src/routes/capture-region/+page.svelte) の幾何計算。
-// DOM もマウスも要らない形にして、tests/region-select.test.mts から直接呼べるようにしてある。
+// Geometry for the Windows capture region selection (src/routes/capture-region/+page.svelte).
+// Written to need neither the DOM nor a mouse, so it can be called directly from tests/region-select.test.mts.
 
 export interface Rect {
   x: number;
@@ -8,7 +8,7 @@ export interface Rect {
   height: number;
 }
 
-/** 押してから離すまでにこれ未満しか動いていなければ、範囲を引いたのではなくクリック */
+/** If the pointer moved less than this between press and release, it was a click rather than drawing a region */
 export const CLICK_SLOP = 2;
 
 function clamp(v: number, min: number, max: number): number {
@@ -16,8 +16,8 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 /**
- * ドラッグの始点と現在点から矩形を作る (どちら向きに引いても幅・高さは正)。
- * 画面 (オーバーレイ) の外へ出たポインタは端に寄せる。
+ * Builds a rectangle from the drag's start point and current point (width and height are positive whichever way it is drawn).
+ * A pointer that leaves the screen (overlay) is clamped to the edge.
  */
 export function dragRect(
   ax: number,
@@ -34,19 +34,19 @@ export function dragRect(
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
-/** 範囲を引いたとみなせるだけ動いたか (どちらかの軸で CLICK_SLOP 以上) */
+/** Whether it moved enough to count as drawing a region (CLICK_SLOP or more on either axis) */
 export function isDrag(ax: number, ay: number, bx: number, by: number): boolean {
   return Math.abs(bx - ax) >= CLICK_SLOP || Math.abs(by - ay) >= CLICK_SLOP;
 }
 
 /**
- * 画面 (CSS px) 上の矩形を、撮影画像のピクセル単位に直す。
+ * Converts a rectangle on the screen (CSS px) into pixels of the captured image.
  *
- * オーバーレイは撮影画像をウインドウいっぱいに引き伸ばして映しているので、
- * 倍率は軸ごとに「画像の寸法 / 表示の寸法」。高 DPI のモニターでは 1 CSS px が
- * 複数の画像ピクセルに当たるので、端数は外側へ丸めて、選んだ範囲を欠かさない。
- * 画像からはみ出した分は削る。Rust (region_capture.rs の crop_bounds) も同じ丸めを
- * もう一度行うので、ここで丸めるのは表示するサイズ (幅 x 高さ) を合わせるため。
+ * The overlay shows the captured image stretched to fill the window, so
+ * the scale per axis is "image size / displayed size". On a high-DPI monitor one CSS px
+ * covers several image pixels, so fractions are rounded outward so the chosen region is not cut short.
+ * Anything sticking out of the image is trimmed. Rust (crop_bounds in region_capture.rs) does the same rounding
+ * again, so rounding here is to make the displayed size (width x height) match.
  */
 export function toImageRect(
   rect: Rect,

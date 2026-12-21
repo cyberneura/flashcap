@@ -1,27 +1,27 @@
 import type { TextAnnotation } from "./types";
 
 /**
- * テキスト注釈の当たり判定。
+ * Hit testing for text annotations.
  *
- * 実際に描かれた字面ではなく、字数と font-size からの**推定**の箱で判定する。
- * SVG の `<text>` は測らないと本当の幅が分からず、測るにはレンダリング後の
- * `getBBox()` が要る — マウスが動くたびにそれを呼ぶと、レイアウトの再計算が
- * 1 フレームに何度も入る。推定で足りるのは、掴む対象が「だいたいこの辺の文字」
- * だからで、外れても隣の注釈を掴むだけの距離ではない。
+ * The test uses a box **estimated** from the character count and font-size, not the glyphs actually drawn.
+ * The real width of an SVG `<text>` is unknown without measuring, and measuring needs
+ * `getBBox()` after rendering — calling it on every mouse move would trigger layout recalculation
+ * several times per frame. An estimate is enough because what is grabbed is "the text roughly around here",
+ * and being off is not far enough to grab the neighboring annotation.
  *
- * ここに置いてあるのは、この判定が **TextOverlay の操作の全部を決めている**ため。
- * どれを選ぶか、どれをダブルクリックで編集するか、カーソルを何にするかが、
- * すべてこの箱で決まる。DOM もマウスも要らない純粋な計算なので、
- * `edgeSnap.ts` / `cropAspect.ts` と同じくテストから直接呼べる場所に出してある。
+ * It lives here because this test **decides all of TextOverlay's interaction**.
+ * Which one is selected, which one is edited on double-click, and what the cursor becomes
+ * are all decided by this box. It is a pure calculation needing neither the DOM nor a mouse, so
+ * like `edgeSnap.ts` / `cropAspect.ts` it is placed where tests can call it directly.
  */
 
-/** 1 行の高さ。font-size の何倍か */
+/** Line height, as a multiple of font-size */
 export const LINE_HEIGHT_RATIO = 1.3;
 
-/** 1 文字の幅の見積もり。font-size の何倍か */
+/** Estimated width of one character, as a multiple of font-size */
 const CHAR_WIDTH_RATIO = 0.6;
 
-/** 箱に足す余白 (自然解像度ピクセル) */
+/** Padding added to the box (natural-resolution pixels) */
 const PADDING = 8;
 
 export interface TextBBox {
@@ -32,13 +32,13 @@ export interface TextBBox {
 }
 
 /**
- * 注釈を囲む箱。
+ * The box surrounding the annotation.
  *
- * 空文字でも `fontSize * 2` の幅を持つ。入力を始めたばかりの注釈が掴めない
- * (= 選べない、消せない) と、画面に何も無いのに何かがある状態になる。
+ * Even an empty string has a width of `fontSize * 2`. If an annotation you just started typing could not be grabbed
+ * (= could not be selected or deleted), there would be something there while nothing is on screen.
  *
- * `annotationScale` は描画時に文字へ掛ける倍率 (Retina の撮影なら 2)。`fontSize` は
- * ツールバーの値のまま持っているので、ここで掛けないと箱が字面の半分になる。
+ * `annotationScale` is the factor applied to text when drawing (2 for Retina captures). `fontSize` is
+ * kept as the toolbar value, so without multiplying here the box would be half the glyphs.
  */
 export function textBBox(
   t: Pick<TextAnnotation, "x" | "y" | "text" | "fontSize">,
@@ -71,10 +71,10 @@ export function hitsText(
 }
 
 /**
- * その点にある注釈のうち、いちばん手前のもの。
+ * The frontmost of the annotations at that point.
  *
- * 後ろに足したものが手前に描かれるので、末尾から探す。重なった 2 つのうち
- * 見えているほうを掴めないと、掴めないほうを消すまで直せない。
+ * Ones added later are drawn in front, so search from the end. If the visible one of two overlapping
+ * annotations could not be grabbed, it could not be fixed until the hidden one was deleted.
  */
 export function topmostTextAt<T extends Pick<TextAnnotation, "x" | "y" | "text" | "fontSize">>(
   texts: readonly T[],
@@ -89,19 +89,19 @@ export function topmostTextAt<T extends Pick<TextAnnotation, "x" | "y" | "text" 
 }
 
 /**
- * 押下の微小なブレとドラッグを分ける距離 (画面ピクセル)。
+ * Distance (screen pixels) separating tiny jitter on press from a drag.
  *
- * `CropOverlay` の `CLICK_SLOP` と同じ役目で、同じ値。ダブルクリックの 2 回目の
- * 押下も移動の開始なので、指が 1px 揺れただけで「動かした」と扱うと、編集を
- * 開くたびに文字がわずかにずれて undo が 1 段積まれる。
+ * Same role and same value as `CLICK_SLOP` in `CropOverlay`. The second press of a double-click
+ * is also the start of a move, so if a 1px jiggle counted as "moved", every time editing
+ * opened the text would shift slightly and an undo step would be pushed.
  */
 export const DRAG_SLOP_PX = 2;
 
 /**
- * その移動を、掴んで動かしたと見なしてよいか。
+ * Whether that movement may be treated as grabbing and moving.
  *
- * `scale` で割るのは、dx / dy が自然解像度の座標だから。画面上の見た目の距離で
- * 判断しないと、縮小表示のときだけ閾値が実質的に大きくなる。
+ * It divides by `scale` because dx / dy are natural-resolution coordinates. Without judging by the visual distance on screen,
+ * the threshold would effectively grow only when zoomed out.
  */
 export function exceedsDragSlop(dx: number, dy: number, scale: number): boolean {
   const slop = DRAG_SLOP_PX / (scale || 1);

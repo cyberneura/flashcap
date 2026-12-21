@@ -6,7 +6,7 @@
     onRun,
     onOpenLogs,
   }: {
-    /** 実行できるものだけ (runnableShellCommands 済み) */
+    /** Only the runnable ones (already passed through runnableShellCommands) */
     commands: ShellCommand[];
     onRun: (command: ShellCommand) => void;
     onOpenLogs: () => void;
@@ -20,16 +20,16 @@
     onRun(command);
   }
 
-  // 開いている間だけ、外側のクリックと Esc で閉じる
+  // Only while open, close on an outside click and on Esc
   $effect(() => {
     if (!open) return;
 
     function onPointerDown(e: PointerEvent) {
       if (rootEl && !rootEl.contains(e.target as Node)) open = false;
     }
-    // **キャプチャーフェーズで拾って伝播を止める。** +page.svelte は window の keydown で
-    // Esc を「ウインドウを閉じる」に割り当てているので、ここで止めないとメニューを
-    // 閉じるつもりの Esc でアプリごと終了する
+    // **Catch it in the capture phase and stop propagation.** +page.svelte assigns Esc to "close the window"
+    // via a window keydown, so without stopping it here an Esc meant to close the menu
+    // would quit the whole app
     function onKeydown(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -118,7 +118,7 @@
     @apply relative;
   }
 
-  /* 右端のボタンなので、中央揃えだとツールチップがウインドウの外へはみ出す */
+  /* This is the rightmost button, so a centered tooltip would overflow the window */
   [data-tooltip]::after {
     content: attr(data-tooltip);
     @apply absolute top-[calc(100%+6px)] right-0

@@ -1,12 +1,11 @@
-//! スクリーンショット作成時の自動コピー (CYBERNEURA-DEV-761)
+//! Auto-copy when taking a screenshot (CYBERNEURA-DEV-761)
 //!
-//! 「コピーしない / パスをコピー / 画像をコピー」の選択は、メインウインドウの
-//! ツールバーのボタン (`src/lib/Toolbar.svelte`) で行う。選んだ値はフロントが
-//! 設定ファイル (`config.rs`) の `auto_copy_on_capture` に書き、
-//! ここでは撮影のたびにそれを読むだけ。
+//! "Don't copy / Copy path / Copy image" is chosen with the main window's toolbar button
+//! (`src/lib/Toolbar.svelte`). The frontend writes the chosen value to `auto_copy_on_capture` in
+//! the config file (`config.rs`), and this module only reads it on each capture.
 //!
-//! 自動コピーの対象は「撮影」(take_screenshot_interactive / take_screenshot_timer)
-//! だけ。貼り付け・ファイルを開く・OCR・動画は撮影ではないのでコピーしない。
+//! Auto-copy only applies to "captures" (take_screenshot_interactive / take_screenshot_timer).
+//! Paste, opening a file, OCR and video are not captures, so they do not copy.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
@@ -17,25 +16,26 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 
 use crate::ScreenshotResult;
 
-/// 設定ファイルのキー。値は AutoCopyMode::as_setting() の文字列。
-/// フロント (`src/routes/+page.svelte` の AUTO_COPY_KEY) と揃えること
+/// Config file key. The value is the string from AutoCopyMode::as_setting().
+/// Keep it in sync with the frontend (AUTO_COPY_KEY in `src/routes/+page.svelte`)
 const STORE_KEY: &str = "auto_copy_on_capture";
 
-/// 最後に撮影した回の通し番号
+/// Sequence number of the latest capture
 ///
-/// コピーは撮影ごとに別スレッドで走るので、完了順は撮影順と一致しない (画像の
-/// デコードは大きい画像ほど遅い)。書き込む直前にこれと照合し、後の撮影に
-/// 追い越されたコピーは捨てる
+/// Copies run on a separate thread per capture, so they do not finish in capture order (decoding
+/// is slower for larger images). Check against this right before writing, and discard copies
+/// overtaken by a later capture
 static LATEST_CAPTURE: AtomicU64 = AtomicU64::new(0);
 
-/// 「最新の撮影か」の照合とクリップボードへの書き込みをまとめて直列にする
+/// Serializes the "is this the latest capture" check together with the clipboard write
 ///
-/// 照合だけでは足りない。照合を通った先の撮影の書き込みが遅いと、その間に後の撮影が
-/// 照合と書き込みを終え、先の撮影が最後にクリップボードを上書きしてしまう。
-/// デコードはこのロックの外で行うので、待たされるのは書き込みの間だけ
+/// The check alone is not enough. If an earlier capture that passed the check writes slowly, a
+/// later capture may finish its check and write in the meantime, and the earlier capture ends up
+/// overwriting the clipboard last. Decoding happens outside this lock, so the wait is only for
+/// the write
 static CLIPBOARD_WRITE: Mutex<()> = Mutex::new(());
 
-/// 撮影後に何をクリップボードへ入れるか
+/// What to put on the clipboard after a capture
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AutoCopyMode {
     None,
@@ -43,7 +43,7 @@ pub(crate) enum AutoCopyMode {
     Image,
 }
 
-// 値を書くのはフロントなので、文字列への変換はフロントとの突き合わせ (テスト) でしか使わない
+// The frontend writes the value, so converting to a string is only used to cross-check with the frontend (tests)
 impl AutoCopyMode {
     #[cfg(test)]
     const ALL: [AutoCopyMode; 3] = [AutoCopyMode::None, AutoCopyMode::Path, AutoCopyMode::Image];
@@ -57,9 +57,9 @@ impl AutoCopyMode {
         }
     }
 
-    /// 保存値から読む。**未設定や知らない値は None (コピーしない) に倒す。**
-    /// この機能より前から使っている人の撮影で、黙ってクリップボードを
-    /// 上書きし始めないため
+    /// Reads the saved value. **Unset or unknown values fall back to None (do not copy).**
+    /// So that captures by people who used the app before this feature do not silently start
+    /// overwriting the clipboard
     fn from_setting(value: Option<&str>) -> Self {
         match value {
             Some("path") => AutoCopyMode::Path,
@@ -75,14 +75,15 @@ fn current_mode() -> AutoCopyMode {
     AutoCopyMode::from_setting(value.as_deref())
 }
 
-/// 撮影が終わった画像を、設定に従ってクリップボードへ入れて通知する
+/// Puts the finished capture on the clipboard according to the setting, and notifies
 ///
-/// **撮影結果を返すのを待たせない。** 通知の osascript は起動に数百 ms かかり、
-/// 画像のコピーは PNG を RGBA に展開する (Retina の全画面で数十 MB)。撮影コマンドの
-/// 中で待つと、その分だけ撮影後にウインドウが出てくるのが遅れる。
+/// **Does not hold up returning the capture result.** The notification's osascript takes hundreds
+/// of ms to launch, and copying the image expands the PNG into RGBA (tens of MB for a full Retina
+/// screen). Waiting inside the capture command would delay the window appearing after the capture
+/// by that much.
 pub(crate) fn copy_after_capture(app: &tauri::AppHandle, result: &ScreenshotResult) {
-    // コピーしない設定の撮影でも番号は進める。先の撮影のコピーが後から終わって、
-    // 後の撮影の直後にクリップボードを書き換えるのを防ぐため
+    // Advance the number even for captures with copying off, so that an earlier capture's copy
+    // finishing later does not rewrite the clipboard right after a later capture
     let generation = next_capture_generation();
     let mode = current_mode();
     if mode == AutoCopyMode::None {
@@ -91,10 +92,10 @@ pub(crate) fn copy_after_capture(app: &tauri::AppHandle, result: &ScreenshotResu
 
     let app = app.clone();
     let file_path = result.file_path.clone();
-    // 画像をコピーしない時まで数 MB の base64 を複製しない
+    // Do not duplicate several MB of base64 unless copying the image
     let data = (mode == AutoCopyMode::Image).then(|| result.data.clone());
-    // 共有用の縮小 (share_scale_down) が ON ならモニター情報を控える (スレッドの外で取る)。
-    // コピー / ドラッグと同じ判定で、Retina の 2 倍の撮影だけ等倍に縮めてから入れる
+    // If share scale-down (share_scale_down) is on, note the monitor info (taken outside the thread).
+    // Same decision as copy / drag: only 2x Retina captures are scaled down to 1x before copying
     let screen = (mode == AutoCopyMode::Image)
         .then(|| crate::share_image::screen_info_if_enabled(&app))
         .flatten();
@@ -108,7 +109,7 @@ pub(crate) fn copy_after_capture(app: &tauri::AppHandle, result: &ScreenshotResu
             }
         };
 
-        // 中身は無いので、他のスレッドが書き込み中に panic していても続行してよい
+        // It guards no data, so it is fine to continue even if another thread panicked while writing
         let guard = CLIPBOARD_WRITE.lock().unwrap_or_else(|e| e.into_inner());
         let outcome = if !is_latest_capture(generation) {
             Ok(None)
@@ -123,19 +124,19 @@ pub(crate) fn copy_after_capture(app: &tauri::AppHandle, result: &ScreenshotResu
                 .map(|_| Some("Copied the image path to the clipboard"))
                 .map_err(|e| format!("Failed to copy the image path: {}", e))
         };
-        // 通知 (osascript の起動) の間まで次の撮影の書き込みを待たせない
+        // Do not make the next capture's write wait through the notification (launching osascript)
         drop(guard);
 
         match outcome {
             Ok(Some(message)) => crate::ocr::notify("Flashcap", message),
-            // 後の撮影に追い越された。クリップボードは後の撮影の分が入る
+            // Overtaken by a later capture. The clipboard gets the later capture's content
             Ok(None) => {}
             Err(e) => crate::ocr::notify("Flashcap", &e),
         }
     });
 }
 
-/// 撮影ごとの通し番号を 1 つ進め、今回の番号を返す
+/// Advances the per-capture sequence number by one and returns this capture's number
 fn next_capture_generation() -> u64 {
     LATEST_CAPTURE.fetch_add(1, Ordering::SeqCst) + 1
 }
@@ -144,8 +145,8 @@ fn is_latest_capture(generation: u64) -> bool {
     LATEST_CAPTURE.load(Ordering::SeqCst) == generation
 }
 
-/// base64 の PNG をクリップボード用の画像にする。`screen` があれば (縮小が有効なら) 判定して
-/// 1/2 に縮める。無ければ従来どおり PNG をそのまま渡す
+/// Turns a base64 PNG into an image for the clipboard. If `screen` is given (scaling down is on),
+/// decides and scales it to 1/2. Otherwise passes the PNG through as before
 fn decode_image(
     data_base64: &str,
     screen: Option<crate::share_scale::ScreenInfo>,
@@ -179,13 +180,13 @@ mod tests {
         let first = next_capture_generation();
         assert!(is_latest_capture(first));
         let second = next_capture_generation();
-        assert!(!is_latest_capture(first), "先の撮影のコピーは捨てる");
+        assert!(!is_latest_capture(first), "discard the earlier copy");
         assert!(is_latest_capture(second));
     }
 
     #[test]
     fn missing_or_unknown_settings_do_not_copy() {
-        // 既存ユーザーの撮影で、いきなりクリップボードを書き換え始めないこと
+        // Captures by existing users must not suddenly start overwriting the clipboard
         assert_eq!(AutoCopyMode::from_setting(None), AutoCopyMode::None);
         assert_eq!(
             AutoCopyMode::from_setting(Some("clipboard")),

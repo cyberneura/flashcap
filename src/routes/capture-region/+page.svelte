@@ -1,10 +1,10 @@
 <script lang="ts">
-  // Windows の撮影範囲を選ぶオーバーレイ (CYBERNEURA-DEV-882)。
+  // Overlay for choosing the capture area on Windows (CYBERNEURA-DEV-882).
   //
-  // Rust (src-tauri/src/region_capture.rs) が撮っておいたモニター全体の静止画を
-  // ウインドウいっぱいに映し、その上で矩形を引かせる。離した時点で撮影が確定する
-  // (macOS の screencapture -i と同じ)。Enter は選ばずにモニター全体、
-  // Esc と右クリックはやめる。
+  // Shows the still image of the whole monitor that Rust (src-tauri/src/region_capture.rs) captured
+  // across the whole window, and lets the user drag a rectangle on it. The capture is committed on release
+  // (same as macOS screencapture -i). Enter takes the whole monitor without selecting,
+  // Esc and right-click cancel.
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { dragRect, isDrag, toImageRect, type Rect } from "$lib/regionSelect";
@@ -13,10 +13,10 @@
   let imageEl = $state<HTMLImageElement | null>(null);
   let failed = $state<string | null>(null);
 
-  // ドラッグ中の始点と現在点 (CSS px)
+  // Start point and current point of the drag (CSS px)
   let anchor = $state<{ x: number; y: number } | null>(null);
   let pointer = $state<{ x: number; y: number } | null>(null);
-  // 一度確定したら、後から届いた操作は無視する (finish の二重送信を防ぐ)
+  // Once committed, ignore operations that arrive afterwards (prevents sending finish twice)
   let finished = false;
 
   let viewW = $state(0);
@@ -25,7 +25,7 @@
   let rect = $derived<Rect | null>(
     anchor && pointer ? dragRect(anchor.x, anchor.y, pointer.x, pointer.y, viewW, viewH) : null,
   );
-  // 表示する寸法は撮れる画像のピクセル数 (高 DPI では CSS px と違う)
+  // The displayed dimensions are the pixel count of the captured image (differs from CSS px on high DPI)
   let imageRect = $derived(
     rect && imageEl ? toImageRect(rect, viewW, viewH, imageEl.naturalWidth, imageEl.naturalHeight) : null,
   );
@@ -70,7 +70,7 @@
     const selected = imageRect;
     anchor = null;
     pointer = null;
-    // クリックしただけなら何もしない (引き直せるように選択前へ戻す)
+    // A mere click does nothing (go back to before selecting so the area can be drawn again)
     if (!moved || !selected || selected.width < 1 || selected.height < 1) return;
     finish(selected);
   }
@@ -80,8 +80,8 @@
       e.preventDefault();
       finish(null);
     } else if (e.key === "Enter") {
-      // ボタンにフォーカスがある時の Enter はそのボタンの操作 (Tab で Cancel を選んで
-      // Enter を押したのに、モニター全体を撮ってしまわないように)
+      // Enter while a button has focus is that button's action (so that selecting Cancel with Tab and
+      // pressing Enter does not capture the whole monitor)
       if (e.target instanceof Element && e.target.closest("button")) return;
       e.preventDefault();
       wholeScreen();
@@ -108,7 +108,7 @@
         imageUrl = url;
       })
       .catch((e) => {
-        // 画像が無いまま選ばせても撮れないので、やめたことにして戻す
+        // Without the image a selection cannot be captured, so treat it as cancelled and go back
         console.error("Failed to load the screenshot for the area selection:", e);
         failed = String(e);
         finish(null);
@@ -136,7 +136,7 @@
     />
   {/if}
 
-  <!-- 全体を薄暗くし、選択範囲だけ穴を開ける -->
+  <!-- Dim everything and cut a hole for just the selection -->
   <div
     class="absolute inset-0 bg-black/35 pointer-events-none"
     style={rect
@@ -163,8 +163,8 @@
       <div
         class="flex items-center gap-3 bg-black/75 text-white text-sm px-4 py-2 rounded-xl shadow-lg pointer-events-auto cursor-default"
         onpointerdown={(e) => {
-          // 左クリックはボタンの操作なので範囲の引き始めにしない。右クリックはどこで押しても
-          // やめる操作なので、外側のハンドラへ通す
+          // A left click is the button's action, so it does not start drawing an area. A right click cancels
+          // wherever it is pressed, so pass it through to the outer handler
           if (e.button !== 2) e.stopPropagation();
         }}
       >

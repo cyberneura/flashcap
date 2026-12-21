@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# VERSION をいまリリースしてよいかを判定し、stdout に true / false を 1 行で出す。
-# 判定できない時 (API 障害・想定外の形) は exit 1。理由は stderr に出す。
+# Decides whether VERSION may be released now and prints true / false on one line to stdout.
+# When it cannot decide (API outage, unexpected shape) it exits 1. The reason goes to stderr.
 #
-# release.yml の plan (ビルドするか) と publish (公開する直前) の両方から呼ぶ。
-# publish でもう一度訊くのは、Actions の「Re-run failed jobs」が成功済みの plan を
-# 再実行せず、その時の判定結果を使い回すため。plan から publish までの間に新しい
-# version が公開されていると、そのまま --latest で最新を巻き戻してしまう。
+# Called both from plan (whether to build) and from publish (right before publishing) in release.yml.
+# publish asks again because Actions' "Re-run failed jobs" does not rerun a successful plan
+# and reuses the decision from that time. If a newer version was published between plan and
+# publish, --latest would then roll the latest back.
 #
-# 必要な env: GH_TOKEN, GH_REPO (owner/repo), VERSION (X.Y.Z)
+# Required env: GH_TOKEN, GH_REPO (owner/repo), VERSION (X.Y.Z)
 set -euo pipefail
 
 : "${GH_REPO:?GH_REPO is required}"
 : "${VERSION:?VERSION is required}"
 
-# 新旧比較を X.Y.Z 同士の sort -V に頼るので、それ以外の形は判定しない。
+# The old/new comparison relies on sort -V between X.Y.Z values, so any other shape is not decided.
 semver='^[0-9]+\.[0-9]+\.[0-9]+$'
 if ! [[ "$VERSION" =~ $semver ]]; then
   echo "::error::version is not X.Y.Z: '${VERSION}'" >&2
@@ -24,19 +24,19 @@ http_status() {
   gh api "$1" --silent --include 2>/dev/null | head -n 1 | awk '{print $2}' || true
 }
 
-# 訊きたいのは「公開済みか」。draft は未リリースとして扱う: 失敗した run が残した
-# draft は同じ version で再実行して埋め直すし、publish はビルドが作った draft を
-# 前にしてこの判定を呼ぶ。このエンドポイントは draft に 404 を返す (ドキュメントは
-# "Get a published release"、実測でもそう) が、200 で draft が返ってきた場合に
-# 公開済みと読むと publish が永久に止まるので、200 の時は draft かどうかも見る。
+# What we want to know is "is it published?". A draft is treated as unreleased: a draft left by a
+# failed run is refilled by rerunning with the same version, and publish calls this decision with
+# the draft the build created in front of it. This endpoint returns 404 for a draft (the docs say
+# "Get a published release", and so does measurement), but if a draft came back with 200, reading it
+# as published would stop publish forever, so on 200 it also checks whether it is a draft.
 #
-# 404 だけを「見つからない」と読む。rate limit や障害をそう読むと、公開済みの
-# version をもう一度ビルドして二重に公開しにいく。
+# Only 404 is read as "not found". Reading a rate limit or an outage that way would build an already
+# published version again and publish it a second time.
 status=$(http_status "repos/${GH_REPO}/releases/tags/v${VERSION}")
 case "$status" in
   404) ;;
   200)
-    # 代入で受ける: `[ "$(gh ...)" ]` の中だと gh の失敗が空文字になり、set -e が効かない。
+    # Take it in an assignment: inside `[ "$(gh ...)" ]` a gh failure becomes an empty string and set -e does not fire.
     draft=$(gh api "repos/${GH_REPO}/releases/tags/v${VERSION}" --jq '.draft')
     if [ "$draft" != "true" ] && [ "$draft" != "false" ]; then
       echo "::error::could not read whether v${VERSION} is a draft (got '${draft}'). Not guessing." >&2
@@ -54,11 +54,11 @@ case "$status" in
     ;;
 esac
 
-# 未リリースでも、公開中の最新より古い version は出さない。publish は --latest を
-# 付けるので、出すと最新が巻き戻り、Homebrew tap もダウングレードする。
-# 起こり得るのは、version を上げた commit の revert (一度も出していない 0.2.0 等に
-# 戻る) と、pending の run が push 順と逆に消化された時。後者で飛ばされた version は
-# それより新しい version に含まれているので、改めて出す必要は無い。
+# Even if unreleased, a version older than the latest published one is not released. publish passes
+# --latest, so releasing it would roll the latest back and downgrade the Homebrew tap too.
+# This can happen with a revert of the version-bump commit (going back to a never-published 0.2.0
+# etc.) and when pending runs are processed in the reverse of push order. A version skipped in the
+# latter case is included in the newer version, so there is no need to release it again.
 status=$(http_status "repos/${GH_REPO}/releases/latest")
 case "$status" in
   404)

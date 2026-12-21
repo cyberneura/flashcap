@@ -1,10 +1,10 @@
-//! `ocr.swift --json` の出力 (認識した行と画像ピクセルの箱) の形 (CYBERNEURA-DEV-1210)。
-//! Tauri に依存しない純粋な部分で、形を固定するテストがここにある (Swift はこのホストでは
-//! 実行できないので、出力形式は両側のテストで合わせる)。
+//! The shape of the `ocr.swift --json` output (recognized lines and their boxes in image pixels)
+//! (CYBERNEURA-DEV-1210). This is the pure, Tauri-independent part, and the tests that pin the
+//! shape live here (Swift cannot run on this host, so both sides' tests keep the format in sync).
 
 use serde::{Deserialize, Serialize};
 
-/// OCR で認識した 1 行。`box` は画像の自然解像度ピクセル、左上原点の [x, y, w, h]
+/// One line recognized by OCR. `box` is [x, y, w, h] in the image's natural-resolution pixels, top-left origin
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OcrLine {
     pub text: String,
@@ -12,7 +12,7 @@ pub struct OcrLine {
     pub bbox: [f64; 4],
 }
 
-/// `ocr.swift --json` の stdout を読む。空 (結果なし) は空の配列
+/// Reads the stdout of `ocr.swift --json`. Empty (no results) is an empty array
 pub(crate) fn parse_ocr_lines(stdout: &str) -> Result<Vec<OcrLine>, String> {
     let trimmed = stdout.trim();
     if trimmed.is_empty() {
@@ -27,7 +27,7 @@ mod tests {
 
     #[test]
     fn parses_the_swift_json_output() {
-        // ocr.swift が --json で出す形そのもの (1 行の JSON 配列)
+        // Exactly what ocr.swift prints with --json (a one-line JSON array)
         let out = r#"[{"text":"user@example.com","box":[10,20.5,120,14]},{"text":"hello","box":[0,0,1,1]}]"#;
         let lines = parse_ocr_lines(out).unwrap();
         assert_eq!(lines.len(), 2);
@@ -44,7 +44,7 @@ mod tests {
 
     #[test]
     fn rejects_the_plain_text_output() {
-        // --json を付け忘れた (改行区切りの文字列) 時はエラーにする (黙って 0 件にしない)
+        // Missing --json (newline-separated strings) is an error (not silently zero lines)
         assert!(parse_ocr_lines("hello\nworld").is_err());
     }
 

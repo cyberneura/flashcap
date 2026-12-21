@@ -1,31 +1,34 @@
-//! 撮影範囲を矩形で選ばせるオーバーレイ (Windows の撮影で使う。CYBERNEURA-DEV-882)
+//! An overlay for selecting the capture region as a rectangle (used for capture on Windows,
+//! CYBERNEURA-DEV-882)
 //!
-//! macOS は `screencapture -i` が範囲選択まで面倒を見るが、Windows にはそれに当たる
-//! コマンドが無い。そこで「先にモニター全体を撮り、その静止画をモニターいっぱいの
-//! 枠なしウインドウに映して、その上で矩形を選ばせる」方式にしている (Greenshot /
-//! ShareX と同じ作り)。選ばれた範囲は撮ってあった画像から切り出すので、選んでいる
-//! 間に画面が動いても、写るのは撮影ボタンを押した瞬間の画面になる。
+//! On macOS `screencapture -i` takes care of the region selection too, but Windows has no
+//! equivalent command. So we "capture the whole monitor first, show that still image in a
+//! borderless window filling the monitor, and let the user select a rectangle on top of it"
+//! (the same design as Greenshot / ShareX). The selected region is cut out of the image already
+//! captured, so even if the screen changes during the selection, the result shows the screen at
+//! the moment the capture button was pressed.
 //!
-//! Windows の切り取りツール (`ms-screenclip:`) を呼ぶ方式は採らなかった。結果が
-//! クリップボード経由でしか返らず (ユーザーのクリップボードを上書きする)、Esc で
-//! やめたことをアプリから知る手段が無く (待ち続けるかタイムアウトしかない)、
-//! 切り取りツール自体がアンインストールできるうえ、Windows 10 / 11 やツールの版で
-//! 挙動が変わるため。
+//! We did not call the Windows Snipping Tool (`ms-screenclip:`). Its result only comes back via
+//! the clipboard (overwriting the user's clipboard), the app has no way to learn that the user
+//! quit with Esc (it can only keep waiting or time out), the Snipping Tool itself can be
+//! uninstalled, and its behavior varies between Windows 10 / 11 and tool versions.
 //!
-//! 流れ:
-//! 1. `select_region` が撮影済みの画像を PNG の data URL にして `RegionCaptureState` に
-//!    置き、非表示のオーバーレイ (`capture-region-<n>` ウインドウ) を開いて待つ
-//! 2. オーバーレイ (`src/routes/capture-region/+page.svelte`) が
-//!    `capture_region_preview` で画像を受け取り、描き終えたら `capture_region_ready`
-//!    で表示してもらう (先に出すと WebView の白い下地が一瞬モニター全体に出る)
-//! 3. 選び終えたら `capture_region_finish` に画像ピクセル単位の矩形 (やめたら null) を渡す
-//! 4. `select_region` が矩形を画像の内側に丸めて切り出す
+//! Flow:
+//! 1. `select_region` turns the captured image into a PNG data URL, puts it in
+//!    `RegionCaptureState`, opens a hidden overlay (the `capture-region-<n>` window) and waits
+//! 2. The overlay (`src/routes/capture-region/+page.svelte`) receives the image with
+//!    `capture_region_preview` and, once it has drawn it, asks to be shown with
+//!    `capture_region_ready` (showing it earlier flashes the WebView's white background over the
+//!    whole monitor)
+//! 3. When the selection is done, it passes the rectangle in image pixels (null if cancelled) to
+//!    `capture_region_finish`
+//! 4. `select_region` rounds the rectangle to fit inside the image and cuts it out
 //!
-//! ウインドウが Alt+F4 などで閉じられた時も、待っている側が取り残されないよう
-//! `Destroyed` で送信側を捨てて「やめた」扱いにする。
+//! When the window is closed with Alt+F4 or the like, `Destroyed` drops the sender and treats it
+//! as cancelled, so the waiting side is not left behind.
 //!
-//! このモジュール自体はどの OS でもコンパイルする (Linux の cargo check / test で
-//! 検査できるように)。呼んでいるのは Windows の `capture_screen_to` だけ。
+//! This module itself compiles on every OS (so the Linux cargo check / test can check it). Only
+//! the Windows `capture_screen_to` calls it.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -34,19 +37,20 @@ use std::sync::Mutex;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 
-/// オーバーレイのウインドウラベルの接頭辞。実際のラベルは撮影ごとに番号を付ける
-/// (`capture-region-<n>`)。閉じかけの前回のウインドウと取り違えないため
+/// The prefix of the overlay's window label. The actual label gets a number per capture
+/// (`capture-region-<n>`), so it is not mistaken for the previous window that is still closing
 const OVERLAY_LABEL_PREFIX: &str = "capture-region-";
 
 static NEXT_OVERLAY_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// オーバーレイが描画の完了を知らせてこない時に、自分で表示するまでの時間
+/// How long to wait before showing the overlay ourselves when it does not report that it has
+/// finished drawing
 ///
-/// 表示されないまま待ち続けると、メインウインドウも隠れているので画面に何も出ず、
-/// Esc で抜けることもできない。出してしまえば Esc / Alt+F4 でやめられる
+/// Waiting forever while it is hidden would show nothing on screen (the main window is hidden
+/// too), and Esc could not get out of it either. Once it is shown, Esc / Alt+F4 can cancel
 const READY_FALLBACK: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// オーバーレイから返る矩形 (撮影画像のピクセル単位。左上が原点)
+/// The rectangle returned from the overlay (in captured image pixels, origin at the top left)
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
 pub struct Selection {
     pub x: f64,
@@ -55,7 +59,8 @@ pub struct Selection {
     pub height: f64,
 }
 
-/// オーバーレイを置くモニターの位置と大きさ (物理ピクセル。仮想デスクトップ座標)
+/// The position and size of the monitor to put the overlay on (physical pixels, virtual desktop
+/// coordinates)
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct OverlayGeometry {
     pub x: i32,
@@ -65,22 +70,23 @@ pub(crate) struct OverlayGeometry {
 }
 
 struct Pending {
-    /// この選択に使っているオーバーレイのラベル。コマンドはこのウインドウからの
-    /// 呼び出しだけを受け付ける
+    /// The label of the overlay used for this selection. The commands accept calls only from this
+    /// window
     label: String,
-    /// オーバーレイに映す画像 (data:image/png;base64,...)
+    /// The image shown in the overlay (data:image/png;base64,...)
     preview: String,
     tx: oneshot::Sender<Option<Selection>>,
 }
 
-/// 進行中の範囲選択。同時に 1 つだけ
+/// The region selection in progress. Only one at a time
 #[derive(Default)]
 pub(crate) struct RegionCaptureState(Mutex<Option<Pending>>);
 
-/// 選ばれた矩形を、画像の内側に収まる整数の範囲 (x, y, width, height) に直す
+/// Converts the selected rectangle to an integer region (x, y, width, height) inside the image
 ///
-/// 端数は外側へ丸める (選んだ範囲が 1px でも欠けないように)。画像からはみ出した部分は
-/// 削る。幅か高さが 0 になる、または NaN / 無限大を含む矩形は None (撮らない)。
+/// Fractions are rounded outwards (so not even 1px of the selection is lost). Parts outside the
+/// image are cut off. A rectangle whose width or height becomes 0, or that contains NaN /
+/// infinity, gives None (no capture).
 pub(crate) fn crop_bounds(
     sel: Selection,
     image_width: u32,
@@ -107,10 +113,11 @@ pub(crate) fn crop_bounds(
     ))
 }
 
-/// 撮影済みの画像の上で範囲を選ばせ、選ばれた部分を切り出して返す
+/// Lets the user select a region on the captured image, and cuts out and returns the selection
 ///
-/// やめた場合 (Esc / 右クリック / ウインドウを閉じた) は "cancelled" を含むエラーを返す
-/// (フロントはこの文字列でキャンセルとエラーを見分ける。macOS の screencapture と同じ)。
+/// When cancelled (Esc / right click / the window was closed), returns an error containing
+/// "cancelled" (the frontend tells cancellation from errors by this string, the same as with
+/// macOS screencapture).
 pub(crate) async fn select_region(
     app: &tauri::AppHandle,
     image: image::RgbaImage,
@@ -158,7 +165,7 @@ pub(crate) async fn select_region(
         }
     };
 
-    // 描画の完了が届かなくても、一定時間で出す (READY_FALLBACK の説明)
+    // Show it after a while even if the drawing-finished report never arrives (see READY_FALLBACK)
     let fallback = window.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(READY_FALLBACK).await;
@@ -167,7 +174,7 @@ pub(crate) async fn select_region(
         }
     });
 
-    // 送信側が捨てられた (ウインドウが閉じられた) 時は Err になる。どちらも「やめた」
+    // When the sender was dropped (the window was closed) this is Err. Both mean "cancelled"
     let selection = rx.await.ok().flatten();
     take_pending(app, &label);
     let _ = window.close();
@@ -178,7 +185,8 @@ pub(crate) async fn select_region(
     Ok(image::imageops::crop_imm(&image, x, y, width, height).to_image())
 }
 
-/// label のオーバーレイの選択が進行中なら取り出す (別のオーバーレイの選択には触らない)
+/// Takes the selection if one is in progress for the overlay `label` (does not touch another
+/// overlay's selection)
 fn take_pending(app: &tauri::AppHandle, label: &str) -> Option<Pending> {
     let state = app.state::<RegionCaptureState>();
     let mut pending = state.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -205,8 +213,9 @@ fn open_overlay(
         .build()
         .map_err(|e| format!("Failed to open the area selection: {}", e))?;
 
-    // モニターの物理座標で重ねる (論理座標だと、倍率の違うモニターが並んだ時にずれる)。
-    // 大きさは位置の後に決める。別の倍率のモニターへ移ると Windows が大きさを直すため
+    // Overlay it in the monitor's physical coordinates (logical coordinates are off when monitors
+    // with different scale factors sit side by side). Set the size after the position, because
+    // Windows adjusts the size when the window moves to a monitor with another scale factor
     let _ = window.set_position(tauri::PhysicalPosition::new(geometry.x, geometry.y));
     let _ = window.set_size(tauri::PhysicalSize::new(geometry.width, geometry.height));
 
@@ -214,7 +223,7 @@ fn open_overlay(
     let label = label.to_string();
     window.on_window_event(move |event| {
         if let tauri::WindowEvent::Destroyed = event {
-            // 送信側を捨てると、待っている select_region が「やめた」として戻る
+            // Dropping the sender makes the waiting select_region return as cancelled
             take_pending(&handle, &label);
         }
     });
@@ -233,7 +242,7 @@ fn is_current_overlay(state: &RegionCaptureState, window: &tauri::WebviewWindow)
     pending.as_ref().is_some_and(|p| p.label == window.label())
 }
 
-/// オーバーレイに映す画像 (data URL) を返す
+/// Returns the image (data URL) to show in the overlay
 #[tauri::command]
 pub fn capture_region_preview(
     window: tauri::WebviewWindow,
@@ -247,7 +256,7 @@ pub fn capture_region_preview(
         .ok_or_else(|| NOT_THE_OVERLAY.to_string())
 }
 
-/// 画像を描き終えたオーバーレイを表示して前に出す
+/// Shows the overlay that has finished drawing the image and brings it to the front
 #[tauri::command]
 pub fn capture_region_ready(
     window: tauri::WebviewWindow,
@@ -260,7 +269,7 @@ pub fn capture_region_ready(
     Ok(())
 }
 
-/// 選んだ矩形 (画像ピクセル単位) を返す。null ならやめる
+/// Returns the selected rectangle (in image pixels). null cancels
 #[tauri::command]
 pub fn capture_region_finish(
     window: tauri::WebviewWindow,
@@ -275,7 +284,7 @@ pub fn capture_region_finish(
         pending.take()
     };
     if let Some(pending) = pending {
-        // 受信側が既に居ない (待つのをやめた) なら、何もしなくてよい
+        // If the receiver is already gone (stopped waiting), there is nothing to do
         let _ = pending.tx.send(selection);
     }
     Ok(())
@@ -304,7 +313,7 @@ mod tests {
 
     #[test]
     fn fractions_are_rounded_outwards() {
-        // 10.4..40.6 を選んだら 10..41 を撮る (選んだ範囲の端を欠かさない)
+        // Selecting 10.4..40.6 captures 10..41 (the edges of the selection are not lost)
         assert_eq!(
             crop_bounds(sel(10.4, 20.5, 30.2, 10.1), 100, 100),
             Some((10, 20, 31, 11))

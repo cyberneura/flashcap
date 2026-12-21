@@ -1,20 +1,20 @@
-// 注釈エディタの Undo / Redo の履歴 (CYBERNEURA-DEV-1263)
+// Undo / Redo history of the annotation editor (CYBERNEURA-DEV-1263)
 //
-// スナップショット方式: 編集の直前の状態を `undo` に積み、Undo で取り出した時は
-// 「今の状態」を `redo` に積む。Redo はその逆。新しい編集をしたら `redo` は捨てる
-// (Undo した先から別の編集を始めたら、元の続きには戻れない)。
+// Snapshot approach: push the state just before an edit onto `undo`; when Undo takes it out,
+// push "the current state" onto `redo`. Redo is the reverse. A new edit discards `redo`
+// (if you start a different edit after undoing, you cannot return to the original continuation).
 //
-// スナップショットの中身 (注釈の配列・土台画像) はここでは見ない。積み方と
-// 取り出し方だけを Svelte から切り離して、tests/edit-history.test.mts で検査する。
+// The snapshot contents (annotation arrays, base image) are not inspected here. Only how they are pushed and
+// taken out is separated from Svelte and tested in tests/edit-history.test.mts.
 
 export interface EditHistory<T> {
-  /** 古い順。末尾が直前の状態 */
+  /** Oldest first. The last one is the previous state */
   undo: T[];
-  /** Undo で通り過ぎた状態。末尾が次に Redo で戻る状態 */
+  /** States passed through by Undo. The last one is the state Redo returns to next */
   redo: T[];
   /**
-   * 最後の Undo / Redo で反映した直後の状態の署名 (`markApplied`)。`redo` が指す「続き」は
-   * この状態から先のものなので、今の状態の署名がこれと違えば `redo` は使えない。
+   * Signature of the state right after the last Undo / Redo was applied (`markApplied`). The "continuation" `redo` points to
+   * starts from this state, so if the current state's signature differs from it, `redo` cannot be used.
    */
   appliedSignature: string | null;
 }
@@ -23,22 +23,22 @@ export function createEditHistory<T>(): EditHistory<T> {
   return { undo: [], redo: [], appliedSignature: null };
 }
 
-/** 新しい編集の直前に呼ぶ。`before` は編集前の状態 */
+/** Call right before a new edit. `before` is the state before the edit */
 export function recordEdit<T>(history: EditHistory<T>, before: T): void {
   history.undo.push(before);
   history.redo.length = 0;
   history.appliedSignature = null;
 }
 
-/** Undo / Redo で取り出したスナップショットを反映した直後に、その状態の署名を控える */
+/** Right after applying a snapshot taken out by Undo / Redo, records that state's signature */
 export function markApplied<T>(history: EditHistory<T>, signature: string): void {
   history.appliedSignature = signature;
 }
 
 /**
- * Undo / Redo の前に呼ぶ。最後の Undo / Redo の後に、`recordEdit` を通らない編集
- * (選択中の注釈の色をツールバーから変える等。Undo には積まない) で状態が変わっていたら、
- * Redo の履歴を捨てる。捨てないと、Redo がその編集を黙って消して古い続きへ進む。
+ * Call before Undo / Redo. If the state has changed since the last Undo / Redo through an edit that does not go through `recordEdit`
+ * (such as changing the selected annotation's color from the toolbar, which is not pushed to Undo),
+ * discards the Redo history. Otherwise Redo would silently erase that edit and move on to the old continuation.
  */
 export function dropStaleRedo<T>(history: EditHistory<T>, signature: string): void {
   if (history.redo.length > 0 && history.appliedSignature !== signature) {
@@ -47,9 +47,9 @@ export function dropStaleRedo<T>(history: EditHistory<T>, signature: string): vo
 }
 
 /**
- * Undo。戻す先のスナップショットを返す (履歴が空なら null)。
- * `current` は呼び出し時点の状態で、Redo で戻れるように積む。
- * 履歴が空の時は `current` を呼ばない (スナップショットの複製を無駄に作らない)。
+ * Undo. Returns the snapshot to go back to (null if the history is empty).
+ * `current` is the state at call time and is pushed so Redo can come back to it.
+ * When the history is empty `current` is not called (so no snapshot copy is made needlessly).
  */
 export function stepUndo<T>(history: EditHistory<T>, current: () => T): T | null {
   const entry = history.undo.pop();
@@ -58,7 +58,7 @@ export function stepUndo<T>(history: EditHistory<T>, current: () => T): T | null
   return entry;
 }
 
-/** Redo。Undo の逆向き */
+/** Redo. The reverse of Undo */
 export function stepRedo<T>(history: EditHistory<T>, current: () => T): T | null {
   const entry = history.redo.pop();
   if (entry === undefined) return null;
@@ -66,7 +66,7 @@ export function stepRedo<T>(history: EditHistory<T>, current: () => T): T | null
   return entry;
 }
 
-/** 別の画像を開いた時など、履歴を持ち越せない時に呼ぶ */
+/** Call when the history cannot be carried over, such as when another image is opened */
 export function clearEditHistory<T>(history: EditHistory<T>): void {
   history.undo.length = 0;
   history.redo.length = 0;
@@ -77,19 +77,19 @@ export type HistoryAction = "undo" | "redo";
 
 export interface HistoryKeyEvent {
   key: string;
-  /** ショートカットの修飾キー (macOS は ⌘、Windows は Ctrl) */
+  /** Shortcut modifier key (⌘ on macOS, Ctrl on Windows) */
   mod: boolean;
   shift: boolean;
   alt: boolean;
 }
 
 /**
- * キー入力が Undo / Redo のどちらに当たるか。
+ * Whether a key press corresponds to Undo or Redo.
  *
- * - mod+Z = Undo、mod+Shift+Z = Redo。Shift を押すと Windows の `e.key` は大文字に
- *   なるので小文字に揃えて比べる
- * - Windows は Ctrl+Y も Redo (macOS の ⌘Y は別の意味で使われるので割り当てない)
- * - Alt 付きは別のショートカットとして素通しする
+ * - mod+Z = Undo, mod+Shift+Z = Redo. Holding Shift makes Windows' `e.key` uppercase,
+ *   so it is lowercased before comparing
+ * - On Windows Ctrl+Y is also Redo (macOS' ⌘Y is used for something else, so it is not assigned)
+ * - Anything with Alt is passed through as a different shortcut
  */
 export function historyActionForKey(e: HistoryKeyEvent, windows: boolean): HistoryAction | null {
   if (!e.mod || e.alt) return null;
@@ -99,7 +99,7 @@ export function historyActionForKey(e: HistoryKeyEvent, windows: boolean): Histo
   return null;
 }
 
-/** 文字を打ち込む `<input>` の type。range / color / checkbox などは含めない */
+/** `<input>` types used for typing text. range / color / checkbox etc. are not included */
 const TEXT_INPUT_TYPES = new Set([
   "", "text", "search", "url", "tel", "email", "password", "number",
 ]);
@@ -111,11 +111,11 @@ export interface EditableTarget {
 }
 
 /**
- * フォーカスが文字入力欄にあるか。入力欄にある間の ⌘Z / ⌘⇧Z は入力欄自身の
- * Undo / Redo (WebView / ネイティブの Edit メニュー) に任せ、注釈の履歴を動かさない。
+ * Whether focus is in a text input field. While it is, ⌘Z / ⌘⇧Z are left to the field's own
+ * Undo / Redo (the WebView's / native Edit menu) and the annotation history is not touched.
  *
- * スライダーや色選択の `<input>` は文字入力ではないので false を返す。これらは
- * 操作した後もフォーカスが残るため、true にすると太さを変えた直後の ⌘Z が効かなくなる。
+ * Slider and color-picker `<input>`s are not text input, so this returns false. They
+ * keep focus after being operated, so returning true would break ⌘Z right after changing the width.
  */
 export function isTextEntryTarget(target: EditableTarget | null | undefined): boolean {
   if (!target) return false;

@@ -1,43 +1,43 @@
 /**
- * OCR の結果から、隠すべき文字列 (メール / IP / API キーやトークン / クレジットカード番号) を含む行を
- * 選ぶ (CYBERNEURA-DEV-1210、「Redact sensitive text」)。純粋な関数で、判定は行のテキストだけを見る。
- * 検出した行の箱にマスクを置くのは `+page.svelte` (`redactSensitiveText`)。
+ * From OCR results, picks the lines containing strings that should be hidden (emails / IPs / API keys and tokens / credit card numbers)
+ * (CYBERNEURA-DEV-1210, "Redact sensitive text"). A pure function; the check looks only at the line's text.
+ * Placing masks on the boxes of detected lines is done by `+page.svelte` (`redactSensitiveText`).
  *
- * 誤検出は Delete で外せ、検出漏れは手でマスクを足せるので、ここは「見落としそうなものを拾う」
- * 側に寄せつつ、普通の単語や番号まで隠さない程度に絞る。
+ * False positives can be removed with Delete and misses can be masked by hand, so this leans toward "catching what might be overlooked"
+ * while staying narrow enough not to hide ordinary words and numbers.
  */
 
-/** `ocr.swift --json` の 1 行 (src-tauri/src/ocr_lines.rs の OcrLine と同じ形) */
+/** One line of `ocr.swift --json` (same shape as OcrLine in src-tauri/src/ocr_lines.rs) */
 export interface OcrLine {
   text: string;
-  /** 画像の自然解像度ピクセル、左上原点の [x, y, w, h] */
+  /** [x, y, w, h] in the image's natural-resolution pixels, origin at top-left */
   box: [number, number, number, number];
 }
 
 export type SensitiveKind = "email" | "ip" | "token" | "jwt" | "secret" | "card";
 
-// 1 行の判定に使う文字数の上限。OCR の 1 行は短いが、UI スレッドで動くので入力の長さで
-// 仕事量が伸びないようにする (超えた分は見ない)
+// Upper limit on the number of characters used to check one line. OCR lines are short, but this runs on the UI thread, so
+// the amount of work must not grow with the input length (anything beyond is ignored)
 const MAX_LINE_CHARS = 2000;
-// メールは空白区切りのトークン単位で、先頭固定の正規表現で判定する (行全体に `[^\s@]+@` を
-// 当てると、@ の無い長い行で開始位置ごとに末尾まで走査して二乗時間になる)
+// Emails are checked per whitespace-separated token with an anchored regex (applying `[^\s@]+@` to the whole line
+// would, on a long line without @, scan to the end from every start position and take quadratic time)
 const EMAIL_TOKEN = /^[^@]+@[^@.]+(?:\.[^@.]+)*\.[a-z]{2,}$/i;
-// 後ろは「数字」「. に続く数字」(= 5 つ目のオクテット) だけを拒む。文末のピリオドは許す
+// Afterwards, only "a digit" or "a . followed by a digit" (= a fifth octet) is rejected. A sentence-ending period is allowed
 const IPV4 = /(?<![\d.])(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}(?!\d|\.\d)/;
-// 代表的なキーの接頭辞 (OpenAI / GitHub / Slack / AWS)。接頭辞の後ろは英数字と _ - が続く
+// Common key prefixes (OpenAI / GitHub / Slack / AWS). The prefix is followed by alphanumerics, _ and -
 const TOKEN_PREFIX = /(?:^|[^A-Za-z0-9])(?:sk-|ghp_|gho_|xox[abp]-|AKIA)[A-Za-z0-9_-]{8,}/;
-// JWT 風: base64url の 3 つの部分を . で繋いだもの (各部 20 文字以上)
+// JWT-like: three base64url parts joined by . (each part 20 characters or more)
 const JWT = /(?:^|[^A-Za-z0-9_-])[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{20,}/;
-// 16 文字以上の英数字だけの連続 (空白なし)。普通の長い単語 (internationalization) や
-// 数字だけの ID を拾わないよう、数字と英字の両方を含むものに限る
+// A run of 16 or more alphanumerics only (no whitespace). Limited to runs containing both digits and letters so that
+// ordinary long words (internationalization) and digit-only IDs are not caught
 const LONG_ALNUM = /(?:^|[^A-Za-z0-9])(?=[A-Za-z0-9]{16,}(?![A-Za-z0-9]))(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{16,}/;
-// クレジットカード風: 13〜19 桁の数字 (空白 / ハイフン区切り可)。数字のかたまりを区切りごとに
-// 分け、連続するかたまりの組み合わせで 13〜19 桁になるものを Luhn で検査する
-// (`Order 1 4242 4242 4242 4242` の先頭の `1` に引きずられて 17 桁を 1 候補にしない)
+// Credit-card-like: 13–19 digits (space / hyphen separators allowed). The digit groups are split at each separator,
+// and combinations of consecutive groups totalling 13–19 digits are checked with Luhn
+// (so the leading `1` in `Order 1 4242 4242 4242 4242` does not drag 17 digits into one candidate)
 const CARD_MIN_DIGITS = 13;
 const CARD_MAX_DIGITS = 19;
 
-/** Luhn 検査 (カード番号の末尾のチェックディジット) */
+/** Luhn check (the check digit at the end of a card number) */
 export function luhnValid(digits: string): boolean {
   if (!/^\d{13,19}$/.test(digits)) return false;
   let sum = 0;
@@ -55,17 +55,17 @@ export function luhnValid(digits: string): boolean {
 }
 
 function hasEmail(text: string): boolean {
-  // 空白のほか、宛先一覧の区切り (`,` `;`) でも切る (`a@x.com,b@y.com` を 1 トークンにしない)
+  // Split not only on whitespace but also on address-list separators (`,` `;`) (so `a@x.com,b@y.com` is not one token)
   for (const token of text.split(/[\s,;]+/)) {
     if (!token.includes("@")) continue;
-    // 末尾の句読点・括弧は外して判定する ("mail: a@b.com)" のような行)
+    // Strip trailing punctuation and brackets before checking (lines like "mail: a@b.com)")
     const bare = token.replace(/^[(<["']+|[)>\]"',.;:]+$/g, "");
     if (EMAIL_TOKEN.test(bare)) return true;
   }
   return false;
 }
 
-/** 数字のかたまり (空白 / ハイフンで区切られた連続) の並びごとに、13〜19 桁の組み合わせを Luhn で検査 */
+/** For each sequence of digit groups (runs separated by spaces / hyphens), checks the 13–19 digit combinations with Luhn */
 function looksLikeCard(text: string): boolean {
   for (const run of text.matchAll(/\d(?:[ -]?\d)*/g)) {
     const groups = run[0].split(/[ -]/);
@@ -81,7 +81,7 @@ function looksLikeCard(text: string): boolean {
   return false;
 }
 
-/** その行がどの種類の秘密を含むか (含まなければ null)。種類は最初に当たったもの */
+/** Which kind of secret the line contains (null if none). The kind is the first one that matches */
 export function classifySensitive(line: string): SensitiveKind | null {
   const text = line.length > MAX_LINE_CHARS ? line.slice(0, MAX_LINE_CHARS) : line;
   if (hasEmail(text)) return "email";
@@ -93,12 +93,12 @@ export function classifySensitive(line: string): SensitiveKind | null {
   return null;
 }
 
-/** 隠すべき文字列を含む行だけを (元の順で) 返す */
+/** Returns only the lines containing strings that should be hidden (in the original order) */
 export function findSensitive(lines: readonly OcrLine[]): OcrLine[] {
   return lines.filter((line) => classifySensitive(line.text) !== null);
 }
 
-/** 行の箱を上下左右に `pad` 広げたマスクの矩形 (画像の外にはみ出さない) */
+/** The mask rectangle: the line's box widened by `pad` on all sides (does not stick out of the image) */
 export function maskRectFor(
   line: OcrLine,
   pad: number,
@@ -113,21 +113,21 @@ export function maskRectFor(
   return { x, y, width: Math.max(0, right - x), height: Math.max(0, bottom - y) };
 }
 
-// 自動マスクの既定の塗り色 (マスク設定の色が不透明な色として読めない時に使う)
+// Default fill color of automatic masks (used when the mask setting's color cannot be read as an opaque color)
 export const REDACT_FALLBACK_COLOR = "#000000";
-// 不透明と言い切れる色の書き方だけを通す (#rgb / #rrggbb)。ツールバーの <input type="color"> は
-// 常に #rrggbb だが、config.json を手で書き換えると `transparent` や `#00000000` も入りうる
+// Only accept color notations that are definitely opaque (#rgb / #rrggbb). The toolbar's <input type="color"> is
+// always #rrggbb, but editing config.json by hand can also put in `transparent` or `#00000000`
 const OPAQUE_HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 /**
- * 自動マスク (`redactSensitiveText`) に使う mode と色 (CYBERNEURA-DEV-1253)。
+ * The mode and color used for automatic masks (`redactSensitiveText`) (CYBERNEURA-DEV-1253).
  *
- * mode はマスク設定に関係なく常に `fill`。モザイクは Retina の撮影ではブロックが論理 3.5px まで
- * 細かくなり (マスクには annotationScale を掛けない)、等幅のトークンは Depix 系の手法で復元できる
- * 余地がある。ぼかしも半径次第で読める。「秘密を自動で隠す」機能が可逆なマスクを置くと、
- * 隠せたと思って共有した人を裏切るので、塗りつぶしに固定する。
- * 色はマスク設定の色を使うが、不透明な #rgb / #rrggbb でなければ黒にする (透明で塗ると隠れない)。
- * 置いた後に個々のマスクのモードを手で変えるのは利用者の判断に任せる。
+ * The mode is always `fill` regardless of the mask setting. With mosaic, blocks on Retina captures get as fine as 3.5 logical px
+ * (masks are not multiplied by annotationScale), and monospaced tokens leave room for recovery by Depix-style
+ * techniques. Blur can also be readable depending on the radius. If a "hide secrets automatically" feature placed a reversible mask,
+ * it would betray people who share thinking it was hidden, so it is fixed to fill.
+ * The color is the mask setting's color, but black unless it is an opaque #rgb / #rrggbb (a transparent fill hides nothing).
+ * Changing the mode of individual masks by hand after placing them is left to the user.
  */
 export function redactMaskStyle(color: string): { mode: "fill"; color: string } {
   return {

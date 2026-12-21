@@ -1,41 +1,41 @@
-// 蛍光ペン (半透明の塗りの矩形) の判定 (CYBERNEURA-DEV-1264)
+// Logic for the highlighter (a rectangle with a semi-transparent fill) (CYBERNEURA-DEV-1264)
 //
-// 蛍光ペンは ShapeType の 1 つ (`highlight`) で、置く・動かす・消す操作は矩形と共有する。
-// ここにあるのは、画面 (ShapeOverlay) と書き出し (renderComposite) が同じ答えを使うための
-// 純粋な判定だけ。DOM もキャンバスも要らない形にして tests/highlight.test.mts から直接呼ぶ。
+// The highlighter is one ShapeType (`highlight`), and placing / moving / deleting it is shared with rectangles.
+// This holds only the pure logic, so that the screen (ShapeOverlay) and the export (renderComposite) use the
+// same answer. Written to need neither the DOM nor a canvas, and called directly from tests/highlight.test.mts.
 
 import type { Shape, ShapeType } from "./types";
 
 export const SHAPE_TYPES: readonly ShapeType[] = ["rect", "ellipse", "highlight", "spotlight"];
 
-/** 蛍光ペンの既定色 (黄色) */
+/** Default highlighter color (yellow) */
 export const DEFAULT_HIGHLIGHT_COLOR = "#ffe600";
 
 /**
- * 設定ファイルから読んだ種別を検める。config.json は手で書き換えられうるので、
- * 知らない値は矩形に戻す (知らない種別のまま描画に渡すと何も描かれない図形ができる)。
+ * Validates the kind read from the config file. config.json may be edited by hand, so
+ * unknown values fall back to a rectangle (passing an unknown kind to rendering would produce a shape that draws nothing).
  */
 export function parseShapeType(value: unknown): ShapeType {
   return SHAPE_TYPES.includes(value as ShapeType) ? (value as ShapeType) : "rect";
 }
 
 /**
- * 画像の明るさの粗い地図。画像を `width` x `height` の升目に縮めたもので、
- * `luma` は升目ごとの輝度 (0 = 黒、1 = 白) を行優先で並べる。
+ * A coarse brightness map of the image: the image shrunk to a `width` x `height` grid, with
+ * `luma` holding each cell's luminance (0 = black, 1 = white) in row-major order.
  */
 export interface LumaMap {
   width: number;
   height: number;
-  /** 元の画像の幅・高さ (自然解像度 px)。注釈の座標を升目へ写すのに使う */
+  /** Width and height of the original image (natural-resolution px). Used to map annotation coordinates onto the grid */
   imageWidth: number;
   imageHeight: number;
   luma: Float32Array;
 }
 
-/** 地図の長辺の升目数。蛍光ペンの判定は「この辺りは明るいか暗いか」だけなので粗くてよい */
+/** Number of cells along the map's long side. The highlighter only needs "is this area bright or dark", so coarse is fine */
 export const LUMA_MAP_MAX_SIDE = 256;
 
-/** 画像の寸法から地図の升目数を決める (長辺を LUMA_MAP_MAX_SIDE に収める。拡大はしない) */
+/** Decides the map's cell counts from the image dimensions (fits the long side to LUMA_MAP_MAX_SIDE; never enlarges) */
 export function lumaMapSize(imageWidth: number, imageHeight: number): { width: number; height: number } {
   const ratio = Math.min(1, LUMA_MAP_MAX_SIDE / Math.max(imageWidth, imageHeight, 1));
   return {
@@ -44,7 +44,7 @@ export function lumaMapSize(imageWidth: number, imageHeight: number): { width: n
   };
 }
 
-/** RGBA のバイト列 (ImageData.data) から地図を作る */
+/** Builds the map from RGBA bytes (ImageData.data) */
 export function lumaMapFromRgba(
   rgba: ArrayLike<number>,
   width: number,
@@ -61,8 +61,8 @@ export function lumaMapFromRgba(
 }
 
 /**
- * 矩形 (自然解像度 px) の範囲の平均輝度。画像に掛からない範囲は null。
- * 画像からはみ出した分は画像の内側だけで平均する。
+ * Average luminance over a rectangle (natural-resolution px). null for an area that does not overlap the image.
+ * Any part sticking out of the image is averaged over the inside of the image only.
  */
 export function averageLuma(
   map: LumaMap,
@@ -84,27 +84,27 @@ export function averageLuma(
   return sum / ((right - left) * (bottom - top));
 }
 
-/** これより暗い範囲では乗算をやめる */
+/** Stop multiplying in areas darker than this */
 export const DARK_LUMA_THRESHOLD = 0.35;
-/** 暗い範囲に重ねる時の不透明度 */
+/** Opacity when laid over a dark area */
 export const DARK_HIGHLIGHT_OPACITY = 0.4;
 
 export interface HighlightPaint {
-  /** `multiply` = 乗算 (下の文字が黒いまま残る)。`normal` = 半透明の通常合成 */
+  /** `multiply` = multiply (the text below stays black). `normal` = normal semi-transparent compositing */
   blend: "multiply" | "normal";
   opacity: number;
 }
 
 /**
- * 蛍光ペンの重ね方。
+ * How the highlighter is blended.
  *
- * 明るい地 (白い画面に黒い文字) は乗算: 地が色付き、文字は黒いまま読める。
- * 暗い地 (ダークモードの画面) は乗算だと地がさらに暗くなるだけで色が出ないので、
- * 半透明の通常合成に切り替える。地図がまだ無い (画像のデコード待ち) 間と、
- * 画像に掛からない範囲は乗算。
+ * Bright backgrounds (black text on a white screen) use multiply: the background is tinted and the text stays black and readable.
+ * On dark backgrounds (dark-mode screens) multiply only darkens the background further and shows no color, so
+ * it switches to normal semi-transparent compositing. While there is no map yet (waiting for the image to decode) and
+ * for areas that do not overlap the image, multiply is used.
  *
- * **画面と書き出しの両方がこの関数を通る。** 片方だけ別の判定にすると、見た目と
- * 保存した画像が食い違う。
+ * **Both the screen and the export go through this function.** If only one used a different logic, what you see and
+ * the saved image would diverge.
  */
 export function highlightPaint(
   map: LumaMap | null,
@@ -118,8 +118,8 @@ export function highlightPaint(
 }
 
 /**
- * 蛍光ペンの当たり判定。枠線だけの矩形と違って塗りなので、内側のどこを押しても当たる。
- * `margin` は縁の外側に許す遊び (自然解像度 px)。
+ * Hit testing for the highlighter. Unlike a border-only rectangle it is a fill, so pressing anywhere inside hits it.
+ * `margin` is the slack allowed outside the edge (natural-resolution px).
  */
 export function hitsHighlight(
   shape: Pick<Shape, "x" | "y" | "width" | "height">,
@@ -143,8 +143,8 @@ export interface Rect {
 }
 
 /**
- * マスクの矩形を、書き出し (renderComposite) がマスクを描く時と同じ丸めで整数にする。
- * 潰れた (幅か高さが 0 以下の) マスクは null。
+ * Rounds a mask rectangle to integers with the same rounding the export (renderComposite) uses when drawing masks.
+ * A collapsed mask (width or height of 0 or less) is null.
  */
 export function roundedMaskRect(mask: Rect): Rect | null {
   const width = Math.round(mask.width);
@@ -154,8 +154,8 @@ export function roundedMaskRect(mask: Rect): Rect | null {
 }
 
 /**
- * `rect` から `holes` をくり抜いた残りを、互いに重ならない矩形の並びで返す。
- * 穴ごとに、掛かった矩形を上の帯・下の帯・左・右の最大 4 つに割る。
+ * Returns what remains of `rect` after cutting out `holes`, as a list of non-overlapping rectangles.
+ * For each hole, every rectangle it overlaps is split into at most 4: a top band, a bottom band, a left and a right part.
  */
 export function subtractRects(rect: Rect, holes: readonly Rect[]): Rect[] {
   let pieces: Rect[] = rect.width > 0 && rect.height > 0 ? [rect] : [];
@@ -185,18 +185,18 @@ export function subtractRects(rect: Rect, holes: readonly Rect[]): Rect[] {
 }
 
 /**
- * 蛍光ペンの div に当てる `clip-path` (マスクの範囲をくり抜く)。座標は蛍光ペンの左上が原点。
- * どのマスクにも掛かっていなければ null (clip-path を付けない)。全部隠れていれば面積の無い path。
+ * The `clip-path` applied to the highlighter's div (cuts out mask areas). Coordinates have the highlighter's top-left as origin.
+ * null if no mask overlaps it (no clip-path is set). A path with no area if it is entirely hidden.
  *
- * マスクは「隠す」ものなので蛍光ペンに勝つ。書き出しは同じ矩形を `clearRect` でくり抜くので、
- * 画面でもマスクの下に蛍光ペンを残さない (ぼかしのマスクは backdrop-filter で下の絵を
- * そのままぼかすので、残すと蛍光ペンの色がぼかしに混ざり、書き出しと食い違う)。
+ * Masks "hide" things, so they win over the highlighter. The export cuts out the same rectangles with `clearRect`, so
+ * the screen does not leave the highlighter under masks either (a blur mask blurs the picture below via backdrop-filter
+ * as-is, so leaving it would mix the highlighter's color into the blur and diverge from the export).
  */
 export function highlightClipPath(shape: Rect, masks: readonly Rect[]): string | null {
   const holes = masks.map(roundedMaskRect).filter((m): m is Rect => m !== null);
   const pieces = subtractRects(shape, holes);
   if (pieces.length === 1 && pieces[0] === shape) return null;
-  // 全部隠れた時。空の path は無効な値として無視され、くり抜かれずに全体が出てしまう
+  // When entirely hidden. An empty path is ignored as an invalid value, and the whole thing would show without being cut out
   if (pieces.length === 0) return `path("M0 0Z")`;
   const path = pieces
     .map((p) => `M${p.x - shape.x} ${p.y - shape.y}h${p.width}v${p.height}h${-p.width}Z`)

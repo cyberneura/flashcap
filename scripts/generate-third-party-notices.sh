@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# 配布物に含まれる依存ライブラリのライセンスを THIRD-PARTY-NOTICES.txt に書き出す。
-# `pnpm notices` から呼ばれる。依存を足したり上げたりしたら流し直してコミットする
-# (src-tauri/src/licenses.rs のテストが、直接依存がこのファイルに載っているかを見る)。
+# Writes the licenses of the dependencies included in the distributed app to THIRD-PARTY-NOTICES.txt.
+# Called from `pnpm notices`. Re-run and commit whenever you add or upgrade a dependency
+# (a test in src-tauri/src/licenses.rs checks that the direct dependencies are listed in this file).
 #
-# Rust 側は cargo-about (`cargo install cargo-about --locked --features cli`)、
-# 設定は src-tauri/about.toml、書式は src-tauri/about.hbs。
-# npm 側は package.json の dependencies と、下の BUNDLED_RUNTIME を node_modules から読む。
-# devDependencies は基本的に配布物に入らないが、BUNDLED_RUNTIME に挙げたものは
-# vite がフロントの bundle に取り込む (2026-09 に vite build の client bundle に入る
-# モジュールを調べて決めた):
-#   - svelte / @sveltejs/kit: ランタイム (devDependencies にあるが、client bundle に入る)
-#   - esm-env: svelte と @sveltejs/kit が import する推移依存
-#   - tailwindcss: 生成 CSS に preflight と "tailwindcss v4 | MIT License" のバナーが入る
-# git submodule の vendor/beckwell-ai-chat (AI チャットのエンジン) も bundle に入るので載せる (VENDORED)。
+# The Rust side uses cargo-about (`cargo install cargo-about --locked --features cli`);
+# its configuration is src-tauri/about.toml and its template is src-tauri/about.hbs.
+# The npm side reads the package.json dependencies and BUNDLED_RUNTIME below from node_modules.
+# devDependencies are normally not shipped, but the ones listed in BUNDLED_RUNTIME are
+# pulled into the frontend bundle by vite (decided in 2026-09 by checking which modules end up
+# in the client bundle of vite build):
+#   - svelte / @sveltejs/kit: runtime (in devDependencies, but included in the client bundle)
+#   - esm-env: a transitive dependency imported by svelte and @sveltejs/kit
+#   - tailwindcss: the generated CSS contains preflight and the "tailwindcss v4 | MIT License" banner
+# The git submodule vendor/beckwell-ai-chat (the AI chat engine) is also bundled, so it is listed too (VENDORED).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -28,8 +28,8 @@ if [ ! -d node_modules ]; then
   exit 1
 fi
 
-# 同じディレクトリに作る。別ファイルシステムの /tmp からの mv はコピーになり、途中で
-# 止まると壊れた出力が残る
+# Create it in the same directory. A mv from /tmp on another file system becomes a copy, and
+# stopping midway leaves a broken output behind
 TMP=$(mktemp "${OUT}.XXXXXX")
 trap 'rm -f "$TMP"' EXIT
 
@@ -51,8 +51,8 @@ HEADER
 const fs = require("fs");
 const path = require("path");
 
-// devDependencies / 推移依存のうち、vite が bundle に取り込むもの。[名前, 探し始める package]。
-// pnpm は推移依存を直下の node_modules に置かないので、依存元の隣から探す
+// devDependencies / transitive dependencies that vite pulls into the bundle. [name, package to start searching from].
+// pnpm does not put transitive dependencies directly under node_modules, so search next to the depending package
 const BUNDLED_RUNTIME = [
   ["svelte", null],
   ["@sveltejs/kit", null],
@@ -61,8 +61,8 @@ const BUNDLED_RUNTIME = [
   ["runed", "svelte-sonner"],
 ];
 
-// package.json に license も repository も書いていない package。表記は同じリポジトリの
-// Rust crate (tauri-plugin-drag、"Apache-2.0 OR MIT") に合わせる
+// Packages whose package.json has neither license nor repository. The notation follows the Rust crate
+// from the same repository (tauri-plugin-drag, "Apache-2.0 OR MIT")
 const MISSING_METADATA = {
   "@crabnebula/tauri-plugin-drag": {
     license: "Apache-2.0 OR MIT",
@@ -76,7 +76,7 @@ const MISSING_METADATA = {
 
 function packageDir(name, from) {
   if (!from) return path.join("node_modules", name);
-  // node_modules/.pnpm/<pkg>@<ver>/node_modules/<from> の隣に推移依存が並ぶ
+  // Transitive dependencies sit next to <from> in node_modules/.pnpm/<pkg>@<ver>/node_modules/<from>
   const parent = fs.realpathSync(path.join("node_modules", from));
   const scopeDepth = from.startsWith("@") ? 2 : 1;
   let root = parent;
@@ -84,8 +84,8 @@ function packageDir(name, from) {
   return path.join(root, name);
 }
 
-// git submodule で取り込み、vite が bundle に入れるもの。[名前, ディレクトリ, リポジトリ]。
-// node_modules には無いので、置いてある場所をそのまま読む
+// Brought in as git submodules and bundled by vite. [name, directory, repository].
+// Not in node_modules, so read them from where they are
 const VENDORED = [["beckwell-ai-chat", "vendor/beckwell-ai-chat", "https://github.com/cyberneura/beckwell-ai-chat"]];
 
 const deps = Object.keys(JSON.parse(fs.readFileSync("package.json", "utf8")).dependencies);
@@ -104,7 +104,7 @@ for (const [name, dir, vendoredRepo] of entries) {
   if (!license) {
     throw new Error(`${name} declares no license; add it to MISSING_METADATA after checking by hand`);
   }
-  // LICENSE.spdx のような SPDX のメタデータは本文ではないので除く
+  // SPDX metadata such as LICENSE.spdx is not the license text, so exclude it
   const files = fs
     .readdirSync(dir)
     .filter((f) => /^(LICEN[CS]E|COPYING|NOTICE)/i.test(f) && !/\.spdx$/i.test(f))
@@ -116,7 +116,7 @@ for (const [name, dir, vendoredRepo] of entries) {
   console.log(`  ${name} ${pkg.version}${repo ? ` (${repo})` : ""}`);
   console.log("");
   if (files.length === 0) {
-    // 本文が同梱されていない package。表記と配布元だけ残す
+    // Packages that do not ship the license text. Keep only the notation and the source
     console.log(fallback.note || "The package does not ship its license text; see the repository above.");
     console.log("");
     continue;
@@ -136,7 +136,7 @@ NODE
 
 HEADER
 
-  # --fail: ライセンスを特定できない crate があれば警告で省略せず失敗させる
+  # --fail: fail instead of warning and omitting when a crate's license cannot be identified
   cargo about generate --manifest-path src-tauri/Cargo.toml --locked --fail src-tauri/about.hbs
 } > "$TMP"
 

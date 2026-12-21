@@ -1,15 +1,15 @@
 <script lang="ts">
-  // About の 2 行 (Version N.N.N / (ビルド日時 略称))。About ウインドウと Preferences の
-  // About 節で共有する。情報は about_info (src-tauri/src/about.rs) から受け取る
+  // The two About lines (Version N.N.N / (build date-time zone abbreviation)). Shared by the About window and the
+  // About section of Preferences. The information comes from about_info (src-tauri/src/about.rs)
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { builtLine, versionLine } from "$lib/built";
 
   interface AboutInfo {
     version: string;
-    /** ビルド日時 (Unix 秒、UTC) */
+    /** Build date-time (Unix seconds, UTC) */
     built_at: number;
-    /** その日時でのタイムゾーン略称 (tzdata の tm_zone)。Windows では null */
+    /** Time zone abbreviation at that date-time (tzdata's tm_zone). null on Windows */
     zone: string | null;
   }
 
@@ -22,7 +22,7 @@
     invoke<AboutInfo>("about_info")
       .then((info) => {
         version = versionLine(info.version);
-        // 日時を出せなくても (Intl が投げても) バージョンは出す
+        // Show the version even if the date-time cannot be shown (even if Intl throws)
         try {
           built = builtLine(new Date(info.built_at * 1000), info.zone);
         } catch (e) {

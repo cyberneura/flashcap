@@ -81,7 +81,7 @@ check("topmostStepAt prefers the later (drawn on top) step", () => {
 });
 
 check("annotationScale widens the hit circle with the drawn badge", () => {
-  // 直径 32 x 2 = 半径 32 で描かれるので、中心から 30 の点は当たる (倍率 1 なら外れる)
+  // Drawn at diameter 32 x 2 = radius 32, so a point 30 from the center hits (it would miss at scale 1)
   assert.equal(hitsStep(step(), 130, 100), false);
   assert.equal(hitsStep(step(), 130, 100, 0, 2), true);
   assert.equal(topmostStepAt([step()], 130, 100, 0, 2)?.id, "a");

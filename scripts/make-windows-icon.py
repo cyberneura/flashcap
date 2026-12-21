@@ -3,21 +3,21 @@
 # requires-python = ">=3.10"
 # dependencies = ["pillow>=10"]
 # ///
-"""Windows 用のアプリアイコン (`src-tauri/icons/icon.ico`) を作る。
+"""Builds the Windows app icon (`src-tauri/icons/icon.ico`).
 
     uv run scripts/make-windows-icon.py
 
-マスター (`src-tauri/icons/icon.png`) は macOS 用で、角丸の板の周囲に約 10% の
-透明な余白がある。macOS の Dock はその余白込みで他のアプリと大きさが揃うが、
-Windows のタスクバーは画像いっぱいに描く前提なので、そのまま使うと一回り
-小さく見える (CYBERNEURA-DEV-885)。
+The master (`src-tauri/icons/icon.png`) is for macOS and has a transparent margin of about 10%
+around the rounded plate. The macOS Dock matches other apps' sizes including that margin, but
+the Windows taskbar expects the image to fill the whole area, so using it as is makes it look a size
+smaller (CYBERNEURA-DEV-885).
 
-そこで、マスターの不透明な範囲 (= 角丸の板) だけを切り出し、余白の無い
-favicon と同じ作りで 16 / 24 / 32 / 48 / 64 / 256 の ico を書き出す。
-icns (macOS) には触らない。
+So this crops just the opaque area of the master (= the rounded plate) and writes an ico of
+16 / 24 / 32 / 48 / 64 / 256 with no margin, built the same way as a favicon.
+It does not touch the icns (macOS).
 
-**`pnpm exec tauri icon src-tauri/icons/icon.png` で ico を作り直さないこと。**
-余白付きのマスターから作るので、小さいアイコンに戻る。
+**Do not regenerate the ico with `pnpm exec tauri icon src-tauri/icons/icon.png`.**
+It builds from the master with the margin, so the icon goes back to being small.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ ICONS = Path(__file__).resolve().parent.parent / "src-tauri" / "icons"
 MASTER = ICONS / "icon.png"
 OUT = ICONS / "icon.ico"
 
-# tauri icon が作っていた ico と同じ組み合わせ
+# The same set of sizes as the ico tauri icon used to make
 SIZES = [16, 24, 32, 48, 64, 256]
 
 
@@ -45,8 +45,8 @@ def main() -> None:
 
     plate = master.crop(bbox)
     frames = [plate.resize((s, s), Image.Resampling.LANCZOS) for s in SIZES]
-    # 最大のフレームを基準に保存し、残りは append_images で渡す
-    # (Pillow は sizes に合う提供済みフレームをそのまま使う)
+    # Save with the largest frame as the base and pass the rest via append_images
+    # (Pillow uses the provided frames that match sizes as they are)
     frames[-1].save(
         OUT,
         format="ICO",

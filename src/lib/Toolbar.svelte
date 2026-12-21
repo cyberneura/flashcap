@@ -135,7 +135,7 @@
     onToggleArrowTool: () => void;
     onTogglePenTool: () => void;
     onToggleMaskTool: () => void;
-    /** OCR でメール / IP / トークン等を見つけて自動でマスクを置く (macOS のみ) */
+    /** Finds emails / IPs / tokens etc. with OCR and places masks automatically (macOS only) */
     onRedactSensitiveText: () => void;
     redactBusy: boolean;
     onToggleShapeTool: (type: ShapeType) => void;
@@ -154,39 +154,39 @@
     onCaptureVideo: () => void;
     videoMode: boolean;
     onDragFile: () => void;
-    // 設定の変更。選択中の注釈があればその注釈だけを書き換え、無ければ次に描く注釈の設定を変える
-    // (+page.svelte)。`continuous` は色ピッカーのドラッグのような連続した入力で、Undo の 1 手にまとめる
+    // Setting changes. If an annotation is selected only that annotation is rewritten; otherwise the settings for the next annotation drawn change
+    // (+page.svelte). `continuous` is continuous input such as a color picker drag, merged into one Undo step
     onUpdateArrowSetting: <K extends keyof ArrowSettings>(key: K, value: ArrowSettings[K], continuous?: boolean) => void;
     onUpdateShapeSetting: <K extends keyof ShapeSettings>(key: K, value: ShapeSettings[K], continuous?: boolean) => void;
     onUpdateMaskSetting: <K extends keyof MaskSettings>(key: K, value: MaskSettings[K], continuous?: boolean) => void;
     onUpdateTextSetting: <K extends keyof TextSettings>(key: K, value: TextSettings[K], continuous?: boolean) => void;
     onUpdateStepSetting: <K extends keyof StepSettings>(key: K, value: StepSettings[K], continuous?: boolean) => void;
-    /** 連続した入力 (色ピッカー) が終わった。次の変更は Undo の別の手になる */
+    /** Continuous input (color picker) has ended. The next change becomes a separate Undo step */
     onEndStyleEdit: () => void;
     /**
-     * 選択中の注釈の種類。あればツールが有効でなくてもその種類の設定を出し、値は選択中の注釈のもの
-     * (`arrowSettings` などは +page.svelte が選択中の注釈の値に差し替えて渡す)
+     * Type of the selected annotation. If present, that type's settings are shown even if its tool is not active, with the selected annotation's values
+     * (+page.svelte replaces `arrowSettings` etc. with the selected annotation's values before passing them)
      */
     selectionKind: "arrow" | "stroke" | "shape" | "mask" | "text" | "step" | "magnifier" | null;
-    /** 選択中の図形の種別 (矩形・楕円・蛍光ペン・スポットライトで出す設定が違う) */
+    /** Kind of the selected shape (rectangle, ellipse, highlighter and spotlight show different settings) */
     selectedShapeType: ShapeType | null;
     highlightCapture: boolean;
     onHighlightEnd: () => void;
-    /** null = 設定をまだ読めていない (ボタンを押せない) */
+    /** null = settings not loaded yet (the button cannot be pressed) */
     autoCopyMode: AutoCopyMode | null;
     onChangeAutoCopyMode: (mode: AutoCopyMode) => void;
-    /** 実行できるものだけ。空ならボタンを出さない */
+    /** Only the runnable ones. If empty, the button is not shown */
     shellCommands: ShellCommand[];
     onRunShellCommand: (command: ShellCommand) => void;
     onOpenShellLogs: () => void;
-    /** 左のサムネイルブラウザを出しているか */
+    /** Whether the thumbnail browser on the left is shown */
     sidebarVisible: boolean;
     /** The current view scale, e.g. "50%" (CYBERNEURA-DEV-1542). */
     viewZoomLabel: string;
     /** Whether the view is fitted to the window (no view zoom set). */
     viewZoomFitted: boolean;
     onZoomView: (action: ZoomAction) => void;
-    /** 設定ファイルを読み終えたか (読む前は押せない) */
+    /** Whether the config file has been loaded (cannot be pressed before then) */
     sidebarToggleReady: boolean;
     onToggleSidebar: () => void;
     /** AI chat is turned on in Preferences (the button is not shown otherwise) */
@@ -197,7 +197,7 @@
     onToggleChat: () => void;
   } = $props();
 
-  // 図形の設定を出す種別。選択中の図形があればその種別 (ツールが別の種別でも)、無ければ有効なツールの種別
+  // The kind whose shape settings are shown. The selected shape's kind if one is selected (even if the tool is a different kind), otherwise the active tool's kind
   let shapePanelType = $derived<ShapeType | null>(
     selectedShapeType ?? (shapeToolActive ? shapeSettings.type : null),
   );
@@ -213,9 +213,9 @@
 
   let autoCopyOpen = $state(false);
   let autoCopyEl = $state<HTMLDivElement | null>(null);
-  // ポップオーバーをボタンの右端に揃えるか左端に揃えるか。普段はツールバーの右寄りに
-  // あるので右端に揃えるが、動画モードではパス欄 (flex-1) が無くなってボタンが左端へ
-  // 寄るので、右端揃えだとウインドウの左にはみ出す
+  // Whether to align the popover to the button's right edge or left edge. Normally the button sits toward the right of the toolbar,
+  // so it is right-aligned, but in video mode the path field (flex-1) is gone and the button moves to the left edge,
+  // so right alignment would overflow the left of the window
   let autoCopyAlignLeft = $state(false);
   const AUTO_COPY_POPOVER_WIDTH = 240;
 
@@ -235,16 +235,16 @@
     autoCopyOpen = false;
   }
 
-  // 開いている間だけ、外側のクリックと Esc で閉じる
+  // Only while open, close on an outside click and on Esc
   $effect(() => {
     if (!autoCopyOpen) return;
 
     function onPointerDown(e: PointerEvent) {
       if (autoCopyEl && !autoCopyEl.contains(e.target as Node)) autoCopyOpen = false;
     }
-    // **キャプチャーフェーズで拾って伝播を止める。** +page.svelte は window の keydown で
-    // Esc を「ウインドウを閉じる」に割り当てているので、ここで止めないとポップオーバーを
-    // 閉じるつもりの Esc でアプリごと終了する
+    // **Catch it in the capture phase and stop propagation.** +page.svelte assigns Esc to "close the window"
+    // via a window keydown, so without stopping it here an Esc meant to close the popover
+    // would quit the whole app
     function onKeydown(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -261,7 +261,7 @@
 </script>
 
 <div class="flex items-center gap-2 px-3 py-2 bg-neutral-800 border-b border-neutral-700 min-h-[40px]">
-  <!-- サムネイルブラウザの表示切り替えは一番左 (CYBERNEURA-DEV-995)。動画モードでも出す -->
+  <!-- The thumbnail browser toggle is leftmost (CYBERNEURA-DEV-995). Shown in video mode too -->
   <button
     class="tool-btn tooltip-start"
     class:active={sidebarVisible}
@@ -301,7 +301,7 @@
     {@const isPen = selectionKind === "stroke" || (penToolActive && selectionKind !== "arrow")}
     <div class="tool-settings">
       {#if !isPen}
-        <!-- 形: 矢印 (頭あり) / 両端 / 直線 (頭なし)。選択中の矢印なら形だけ変わる (CYBERNEURA-DEV-1402) -->
+        <!-- Shape: arrow (with head) / double-headed / straight line (no head). For a selected arrow only its shape changes (CYBERNEURA-DEV-1402) -->
         <button
           class="tool-btn"
           class:active={arrowSettings.head !== "none" && arrowSettings.head !== "both"}
@@ -460,7 +460,7 @@
   </button>
 
   {#if shapePanelType === "highlight"}
-    <!-- 蛍光ペンは塗りだけなので、太さ・白縁・影は出さない -->
+    <!-- The highlighter is fill only, so width, white edge and shadow are not shown -->
     <div class="tool-settings">
       <input
         type="color"
@@ -484,7 +484,7 @@
   </button>
 
   {#if shapePanelType === "spotlight"}
-    <!-- 暗さは 1 つの値で、置いてある全部のスポットライトに効く -->
+    <!-- The darkness is a single value that applies to all placed spotlights -->
     <div class="tool-settings">
       <i class="bi bi-moon text-neutral-400 text-xs"></i>
       <select
@@ -497,7 +497,7 @@
           <option value={option}>{Math.round(option * 100)}%</option>
         {/each}
         {#if !SPOTLIGHT_DARKNESS_OPTIONS.includes(shapeSettings.spotlightDarkness)}
-          <!-- config.json に手で書いた値。選択肢に無くても今の値を出す -->
+          <!-- A value written into config.json by hand. Show the current value even if it is not among the options -->
           <option value={shapeSettings.spotlightDarkness}>{Math.round(shapeSettings.spotlightDarkness * 100)}%</option>
         {/if}
       </select>
@@ -797,7 +797,7 @@
         />
       {/if}
 
-  <!-- OCR で見つけた秘密 (メール / IP / トークン等) にマスクを置く。OCR と同じく macOS だけ -->
+  <!-- Places masks on secrets found by OCR (emails / IPs / tokens etc.). macOS only, like OCR -->
   {#if !isWindows && !videoMode && filePath}
     <button
       class="tool-btn"
@@ -975,7 +975,7 @@
 
   <div class="toolbar-divider"></div>
 
-  <!-- OCR は macOS の Vision Framework に頼っていて、Windows には無い -->
+  <!-- OCR relies on macOS' Vision Framework, which Windows does not have -->
   {#if !videoMode && !isWindows}
   {#if filePath}
     <button
@@ -1018,12 +1018,12 @@
   </button>
   {/if}
 
-  <!-- Windows は OCR ボタンを出さないので、直前の区切り線と二重になる -->
+  <!-- Windows does not show the OCR button, so this would double up with the preceding divider -->
   {#if !isWindows}
   <div class="toolbar-divider"></div>
   {/if}
 
-  <!-- 撮影後の自動コピー。図柄は「範囲選択の四隅 + コピーするもの」で、選択に合わせて変わる -->
+  <!-- Auto copy after capture. The icon is "the four corners of a region selection + what is copied" and changes with the selection -->
   <div class="relative" bind:this={autoCopyEl}>
     <button
       class="tool-btn"
@@ -1108,7 +1108,7 @@
   >
     <i class="bi bi-camera"></i>
   </button>
-  <!-- 録画は screencapture -v に頼っていて、Windows には無い -->
+  <!-- Recording relies on screencapture -v, which Windows does not have -->
   {#if !isWindows}
   <button
     class="tool-btn"
@@ -1121,7 +1121,7 @@
   </button>
   {/if}
 
-  <!-- シェル実行は macOS のみ (src-tauri/src/shell_command.rs) -->
+  <!-- Running shell commands is macOS only (src-tauri/src/shell_command.rs) -->
   {#if !isWindows && !videoMode && filePath && shellCommands.length > 0}
     <div class="toolbar-divider"></div>
     <ShellCommandMenu commands={shellCommands} onRun={onRunShellCommand} onOpenLogs={onOpenShellLogs} />
@@ -1282,7 +1282,7 @@
     @apply opacity-100;
   }
 
-  /* ウインドウの左端にあるボタンは、中央揃えだと吹き出しが左にはみ出すので左端に揃える */
+  /* Buttons at the window's left edge are left-aligned, since a centered tooltip would overflow to the left */
   [data-tooltip].tooltip-start::after {
     @apply left-0 translate-x-0;
   }

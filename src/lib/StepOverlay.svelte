@@ -5,10 +5,10 @@
   import { stepsWithDuplicate } from "./duplicate";
 
   /**
-   * 番号付きステップ (カウンター) のオーバーレイ (CYBERNEURA-DEV-1209)。
-   * ツールが有効な時のクリックで 1, 2, 3… のバッジを末尾に足し、選択中のバッジは
-   * ドラッグで動かし、Delete / Backspace で消す (消したら後続の番号を詰め直す)。
-   * 押しただけでは undo を積まない (TextOverlay と同じく、動いた最初の 1 回で積む)。
+   * Overlay for numbered steps (counters) (CYBERNEURA-DEV-1209).
+   * While the tool is active, a click appends a 1, 2, 3… badge; the selected badge is
+   * moved by dragging and deleted with Delete / Backspace (deleting renumbers the following ones).
+   * Just pressing does not push an undo entry (like TextOverlay, it is pushed on the first actual movement).
    */
   interface Props {
     steps: Step[];
@@ -16,29 +16,29 @@
     toolActive: boolean;
     interactive: boolean;
     scale: number;
-    /** 線の太さ・文字の大きさに掛ける倍率。Retina の撮影なら 2 (AGENTS.md の「Annotations on Retina captures」) */
+    /** Factor applied to line width and text size. 2 for Retina captures ("Annotations on Retina captures" in AGENTS.md) */
     annotationScale?: number;
     onStepsChange: (steps: Step[]) => void;
     onBeforeMutate?: () => void;
-    /** バッジを選んだ時 (親が他のオーバーレイの選択を外す。Delete が両方に効かないように) */
+    /** When a badge is selected (the parent clears the other overlays' selection, so Delete does not affect both) */
     onSelect?: () => void;
-    /** 選択中の注釈の id。+page.svelte が bind して、ツールバーに選択中の注釈の設定を出す */
+    /** id of the selected annotation. +page.svelte binds it and shows the selected annotation's settings in the toolbar */
     selectedId?: string | null;
   }
 
   let { steps, settings, toolActive, interactive, scale, annotationScale = 1, onStepsChange, onBeforeMutate, onSelect, selectedId = $bindable(null) }: Props = $props();
 
   let dragging = $state(false);
-  /** その移動で undo を積んだか。押しただけの空振りで積まないための印 */
+  /** Whether this move has pushed an undo entry. A flag so that a press without movement does not push one */
   let dragMutated = $state(false);
-  /** Option / Alt+ドラッグで複製する元 (動き始めるまでは複製しない) */
+  /** The source to duplicate on Option / Alt+drag (not duplicated until it starts moving) */
   let duplicateSource: Step | null = null;
   let dragStart = $state<{ x: number; y: number } | null>(null);
   let dragOrigPos = $state<{ x: number; y: number } | null>(null);
   let svgEl = $state<SVGSVGElement | null>(null);
 
-  // 座標は svg 要素の矩形から取る。ツールが無効の間は svg 自体がポインタを受けず (下の
-  // ArrowOverlay に通すため)、バッジだけが受けるので、currentTarget に頼らない
+  // Coordinates are taken from the svg element's rect. While the tool is inactive the svg itself does not receive pointer events (to pass them
+  // to the ArrowOverlay below) and only the badges receive them, so we do not rely on currentTarget
   function getSvgCoords(e: MouseEvent): { x: number; y: number } | null {
     const svg = svgEl ?? (e.target as Element).closest("svg");
     if (!svg) return null;
@@ -46,7 +46,7 @@
     return { x: (e.clientX - rect.left) / scale, y: (e.clientY - rect.top) / scale };
   }
 
-  // 画面上で 4px の余裕を付けて掴みやすくする (縮小表示でも見た目の距離で揃える)
+  // Add a 4px on-screen tolerance to make it easier to grab (consistent in visual distance even when zoomed out)
   const hitSlack = () => 4 / (scale || 1);
 
   function handleMouseDown(e: MouseEvent) {
@@ -55,9 +55,9 @@
 
     const hit = topmostStepAt(steps, pt.x, pt.y, hitSlack(), annotationScale);
     if (hit) {
-      // 選ぶと同時に移動を始められる (undo は動いた時に積む)。
-      // Option / Alt を押していたら、動き始めた時に複製して複製の方を動かす (CYBERNEURA-DEV-1321。
-      // 複製は末尾に足すので次の番号になる)
+      // Selecting also lets you start moving right away (undo is pushed when it moves).
+      // If Option / Alt is held, duplicate when it starts moving and move the duplicate (CYBERNEURA-DEV-1321.
+      // The duplicate is appended at the end, so it gets the next number)
       duplicateSource = e.altKey ? hit : null;
       selectedId = hit.id;
       onSelect?.();
@@ -80,8 +80,8 @@
     onSelect?.();
   }
 
-  // ドラッグ中の mousemove は window で受ける。ツールが無効の間は svg がポインタを受けないので、
-  // バッジから指が外れた瞬間に移動が止まってしまう
+  // mousemove during a drag is received on window. While the tool is inactive the svg does not receive pointer events, so
+  // the move would stop the moment the pointer left the badge
   function handleMouseMove(e: MouseEvent) {
     if (!dragging) return;
     const pt = getSvgCoords(e);
@@ -119,11 +119,11 @@
     dragOrigPos = null;
   }
 
-  // 画像の上で自分の svg の外 (他のオーバーレイの注釈、空いた所) を押したら選択を外す。外さないと、
-  // バッジを選んだ後に矢印を選んで Delete を押した時、両方の window keydown が走って
-  // (stopPropagation は同じ window の別のリスナーを止めない) バッジまで消える。
-  // 画像の外 (ツールバーの設定・サイドバー) のクリックでは外さない — 設定を押した瞬間に選択が
-  // 消えると、選択中のバッジへ色や大きさを効かせられなくなる (+page.svelte の updateStepSetting)
+  // Clear the selection when pressing on the image outside our own svg (another overlay's annotation, an empty spot). Otherwise,
+  // after selecting a badge, then selecting an arrow and pressing Delete, both window keydown handlers run
+  // (stopPropagation does not stop other listeners on the same window) and the badge gets deleted too.
+  // Clicks outside the image (toolbar settings, sidebar) do not clear it — if the selection vanished the moment a setting
+  // was pressed, color and size could not be applied to the selected badge (updateStepSetting in +page.svelte)
   function handleWindowMouseDown(e: MouseEvent) {
     if (!selectedId || !svgEl || !(e.target instanceof Node)) return;
     if (svgEl.contains(e.target)) return;
@@ -149,8 +149,8 @@
   }
 </script>
 
-<!-- mousemove / mouseup は window で受ける: 画像の外でボタンを離しても移動を終え (戻ってきた時に
-     動かさない)、ツールが無効で svg がポインタを受けない間もドラッグが続く -->
+<!-- mousemove / mouseup are received on window: releasing the button outside the image still ends the move (so it does not
+     move when the pointer comes back), and the drag continues while the tool is inactive and the svg does not receive pointer events -->
 <svelte:window
   onkeydown={handleKeyDown}
   onmousedown={handleWindowMouseDown}
@@ -158,8 +158,8 @@
   onmouseup={handleMouseUp}
 />
 
-<!-- ツールが有効な間だけ svg 全体でクリックを受ける (空いた所へのクリック = 追加)。それ以外の間は
-     svg はポインタを通し (下の ArrowOverlay が矢印の選択を受け取れる)、バッジだけがポインタを受ける -->
+<!-- Only while the tool is active does the whole svg receive clicks (a click on an empty spot = add). Otherwise
+     the svg lets pointer events through (so the ArrowOverlay below can receive arrow selection) and only the badges receive them -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <svg
   bind:this={svgEl}
@@ -180,8 +180,8 @@
     {@const r = size / 2}
     {@const rim = 2 * annotationScale}
     {@const fontSize = stepFontSize(size, s.number)}
-    <!-- 白縁は円の外側に 2px (太さ 4 の線の外半分)。影は白縁があればそちらに、無ければ本体に付ける。
-         バッジの群だけがポインタを受ける (interactive の間)。当たり判定の円は hitSlack ぶん広い -->
+    <!-- The white edge is 2px outside the circle (the outer half of a width-4 line). The shadow goes on the white edge if present, otherwise on the body.
+         Only the group of badges receives pointer events (while interactive). The hit circle is wider by hitSlack -->
     <g
       class="step-badge"
       style:pointer-events={interactive ? "auto" : "none"}
@@ -200,7 +200,7 @@
       fill={s.color}
       filter={s.dropShadow && !s.whiteStroke ? "url(#step-shadow)" : undefined}
     />
-    <!-- 数字は alphabetic baseline + 固定の下げ幅で中央に置く (canvas 側と同じ幾何。steps.ts 参照) -->
+    <!-- The digits are centered with the alphabetic baseline + a fixed offset (same geometry as the canvas side; see steps.ts) -->
     <text
       x={s.x} y={stepLabelBaseline(s.y, fontSize)}
       fill="white"

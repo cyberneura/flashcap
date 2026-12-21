@@ -1,13 +1,14 @@
-//! 共有に回す画像だけ Retina の 2 倍を等倍に縮める判定と縮小 (CYBERNEURA-DEV-1211)。
+//! Deciding on and doing the 2x Retina → 1x scale-down applied only to images sent to sharing
+//! (CYBERNEURA-DEV-1211).
 //!
-//! Tauri に依存しない純粋な部分。縮小するかの判定 (`should_scale_down`) と 1/2 への縮小
-//! (`maybe_scale_down`) だけを持ち、設定の読み込み・モニターの取得・ファイルの書き出しは
-//! `share_image.rs`。このホスト (Linux) では Tauri 全体を cargo check できないので、
-//! ここだけを抜き出して単体テストできる形にしてある。
+//! The pure, Tauri-independent part. It only holds the decision (`should_scale_down`) and the 1/2
+//! scale-down (`maybe_scale_down`); reading the setting, getting the monitor and writing the file
+//! are in `share_image.rs`. Tauri as a whole cannot be cargo-checked on this host (Linux), so this
+//! part is kept in a form that can be extracted and unit-tested on its own.
 
 use image::DynamicImage;
 
-/// 縮小の判定に要る、撮影したモニターの論理サイズと倍率
+/// The captured monitor's logical size and scale, needed to decide on scaling down
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScreenInfo {
     pub logical_w: u32,
@@ -15,10 +16,10 @@ pub(crate) struct ScreenInfo {
     pub scale_factor: f64,
 }
 
-/// 画像を 1/2 に縮めるか。「Retina (倍率 2 以上) のモニターで撮った、論理サイズより大きい
-/// 画像」だけが対象。等倍のモニターで撮った画像や、論理サイズに収まる (= 既に等倍相当の)
-/// 画像は縮めない。貼り付け / ファイルから開いた画像は撮影倍率が分からないので、呼び出し側が
-/// ここへ来る前に除く (`captured`)。
+/// Whether to scale the image to 1/2. Only "images captured on a Retina (scale 2 or more) monitor
+/// that are larger than the logical size" qualify. Images captured on a 1x monitor, or that fit in
+/// the logical size (= already equivalent to 1x), are not scaled down. Pasted images / images opened
+/// from a file have an unknown capture scale, so the caller excludes them before getting here (`captured`).
 pub(crate) fn should_scale_down(
     width: u32,
     height: u32,
@@ -29,14 +30,14 @@ pub(crate) fn should_scale_down(
     scale_factor >= 2.0 && (width > logical_w || height > logical_h)
 }
 
-/// 1/2 に縮める (端数は切り捨て、最小 1px)。共有用なので速さ優先の Triangle (bilinear)
+/// Scales to 1/2 (rounding down, minimum 1px). Being for sharing, speed wins: Triangle (bilinear)
 pub(crate) fn scale_down_half(img: &DynamicImage) -> DynamicImage {
     let w = (img.width() / 2).max(1);
     let h = (img.height() / 2).max(1);
     img.resize_exact(w, h, image::imageops::FilterType::Triangle)
 }
 
-/// 条件を満たす時だけ 1/2 に縮めた画像を返す (満たさなければそのまま返す)
+/// Returns the image scaled to 1/2 only when the condition holds (otherwise returns it unchanged)
 pub(crate) fn maybe_scale_down(img: DynamicImage, screen: Option<ScreenInfo>) -> DynamicImage {
     match screen {
         Some(s)
@@ -54,12 +55,12 @@ pub(crate) fn maybe_scale_down(img: DynamicImage, screen: Option<ScreenInfo>) ->
     }
 }
 
-/// PNG の pHYs チャンクから、標準解像度 (72 dpi) の何倍の密度で撮られたかを読む
-/// (CYBERNEURA-DEV-1237)。macOS の screencapture は Retina なら 144 dpi、等倍なら 72 dpi を書く。
-/// PNG でない・pHYs が無い・単位がメートルでない・値が 0 なら None。pHYs は IDAT より前に
-/// 置かれる決まりなので、IDAT に達したらそこで打ち切る
+/// Reads from the PNG's pHYs chunk how many times the standard resolution (72 dpi) the density was
+/// (CYBERNEURA-DEV-1237). macOS's screencapture writes 144 dpi on Retina and 72 dpi at 1x.
+/// None if not a PNG, no pHYs, the unit is not meters, or the value is 0. pHYs must come before
+/// IDAT, so stop once IDAT is reached
 pub(crate) fn png_density_scale(png: &[u8]) -> Option<f64> {
-    /// 72 dpi を 1 メートルあたりのピクセル数にした値
+    /// 72 dpi expressed in pixels per meter
     const PIXELS_PER_METER_AT_72_DPI: f64 = 72.0 / 0.0254;
     const SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
@@ -78,16 +79,16 @@ pub(crate) fn png_density_scale(png: &[u8]) -> Option<f64> {
             let per_meter = u32::from_be_bytes(body[..4].try_into().ok()?);
             return (per_meter > 0).then(|| per_meter as f64 / PIXELS_PER_METER_AT_72_DPI);
         }
-        // 長さ + 種類 + 本体 + CRC
+        // length + type + body + CRC
         rest = rest.get(8usize.checked_add(len)?.checked_add(4)?..)?;
     }
     None
 }
 
-/// 注釈の線の太さ・文字の大きさに掛ける倍率。Retina (2 倍前後) の撮影なら 2、それ以外は 1。
-/// 記録された密度があればそれだけで決め、無ければモニターの倍率で決める。144 dpi は
-/// pHYs の整数丸めで 2.0 をわずかに割るので閾値は 1.9 にしている。
-/// 1.5x (Windows の 150%) は `should_scale_down` と同じく対象外
+/// Multiplier for annotation line widths and text sizes. 2 for Retina (around 2x) captures, 1
+/// otherwise. A recorded density alone decides it if present; otherwise the monitor's scale does.
+/// 144 dpi falls slightly below 2.0 after pHYs's integer rounding, so the threshold is 1.9.
+/// 1.5x (Windows' 150%) is not covered, same as `should_scale_down`
 pub(crate) fn annotation_scale(png_density: Option<f64>, monitor_scale: Option<f64>) -> u32 {
     match png_density.or(monitor_scale) {
         Some(scale) if scale >= 1.9 => 2,
@@ -99,7 +100,7 @@ pub(crate) fn annotation_scale(png_density: Option<f64>, monitor_scale: Option<f
 mod tests {
     use super::*;
 
-    /// 指定のチャンクを並べた PNG のバイト列 (CRC は読まないので 0 埋め)
+    /// PNG bytes with the given chunks in order (CRCs are not read, so they are zero-filled)
     fn png_with_chunks(chunks: &[(&[u8; 4], Vec<u8>)]) -> Vec<u8> {
         let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
         for (kind, body) in chunks {
@@ -121,7 +122,7 @@ mod tests {
     #[test]
     fn density_is_read_from_phys_before_idat() {
         let ihdr: (&[u8; 4], Vec<u8>) = (b"IHDR", vec![0; 13]);
-        // 144 dpi / 72 dpi を整数に丸めた値 (macOS の screencapture が書く値)
+        // 144 dpi / 72 dpi rounded to an integer (the value macOS's screencapture writes)
         let retina = png_with_chunks(&[
             ihdr.clone(),
             (b"pHYs", phys(5669, 1)),
@@ -134,7 +135,7 @@ mod tests {
             (b"IDAT", vec![0; 4]),
         ]);
         assert_eq!(annotation_scale(png_density_scale(&standard), None), 1);
-        // IDAT より後の pHYs、単位なし、0、壊れた長さは読まない
+        // A pHYs after IDAT, no unit, 0, and a broken length are not read
         let late = png_with_chunks(&[
             ihdr.clone(),
             (b"IDAT", vec![0; 4]),
@@ -153,10 +154,10 @@ mod tests {
 
     #[test]
     fn annotation_scale_prefers_the_recorded_density() {
-        // 等倍の外部モニターで撮った画像は、ウインドウが Retina にあっても 1
+        // An image captured on a 1x external monitor is 1 even if the window is on a Retina screen
         assert_eq!(annotation_scale(Some(1.0), Some(2.0)), 1);
         assert_eq!(annotation_scale(Some(2.0), Some(1.0)), 2);
-        // 記録が無ければモニターで決める (Windows)
+        // Without a recorded density, the monitor decides (Windows)
         assert_eq!(annotation_scale(None, Some(2.0)), 2);
         assert_eq!(annotation_scale(None, Some(1.5)), 1);
         assert_eq!(annotation_scale(None, Some(1.0)), 1);
@@ -165,22 +166,22 @@ mod tests {
 
     #[test]
     fn retina_full_screen_capture_is_scaled_down() {
-        // 2x のモニター (論理 1440x900 = 物理 2880x1800) の全画面
+        // Full screen on a 2x monitor (logical 1440x900 = physical 2880x1800)
         assert!(should_scale_down(2880, 1800, 1440, 900, 2.0));
-        // 一部分でも論理サイズを超えていれば対象
+        // Covered if even one dimension exceeds the logical size
         assert!(should_scale_down(1500, 100, 1440, 900, 2.0));
         assert!(should_scale_down(100, 901, 1440, 900, 2.0));
     }
 
     #[test]
     fn small_or_non_retina_captures_are_left_alone() {
-        // 論理サイズに収まる = 等倍相当
+        // Fits within the logical size = equivalent to 1x
         assert!(!should_scale_down(1440, 900, 1440, 900, 2.0));
         assert!(!should_scale_down(800, 600, 1440, 900, 2.0));
-        // 等倍のモニターでは大きくても縮めない
+        // On a 1x monitor, do not scale down even if large
         assert!(!should_scale_down(2880, 1800, 2880, 1800, 1.0));
         assert!(!should_scale_down(3000, 100, 2880, 1800, 1.0));
-        // 1.5x (Windows の 150%) も対象外
+        // 1.5x (Windows' 150%) is not covered either
         assert!(!should_scale_down(2880, 1800, 1920, 1200, 1.5));
     }
 
@@ -194,10 +195,10 @@ mod tests {
         });
         let small = maybe_scale_down(img.clone(), screen);
         assert_eq!((small.width(), small.height()), (1440, 900));
-        // モニターが分からなければ縮めない
+        // Without a known monitor, do not scale down
         let same = maybe_scale_down(img.clone(), None);
         assert_eq!((same.width(), same.height()), (2880, 1800));
-        // 奇数は切り捨て、1px を割らない
+        // Odd sizes are rounded down, never below 1px
         let odd = maybe_scale_down(DynamicImage::new_rgba8(2001, 1), screen);
         assert_eq!((odd.width(), odd.height()), (1000, 1));
     }

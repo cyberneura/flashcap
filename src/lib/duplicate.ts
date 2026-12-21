@@ -1,13 +1,13 @@
-// 選択中の注釈の複製 (CYBERNEURA-DEV-1321)
+// Duplicating the selected annotation (CYBERNEURA-DEV-1321)
 //
-// ⌘D / Ctrl+D (+page.svelte) と Option / Alt+ドラッグ (各オーバーレイ) が使う、DOM に触らない部分。
-// tests/duplicate.test.mts から直接呼ぶ。
+// The DOM-free part used by ⌘D / Ctrl+D (+page.svelte) and Option / Alt+drag (each overlay).
+// Called directly from tests/duplicate.test.mts.
 
 import type { Arrow, Step } from "./types";
 import { renumber } from "./steps.ts";
 import { isFormControlTarget, type ToolKeyTarget } from "./toolShortcuts.ts";
 
-/** ⌘D で複製した注釈をずらす量 (右下へ。画像 px。Retina の撮影では annotationScale 倍する) */
+/** How far an annotation duplicated with ⌘D is offset (down-right, in image px; multiplied by annotationScale for Retina captures) */
 export const DUPLICATE_OFFSET = 16;
 
 export interface DuplicateKeyEvent {
@@ -16,16 +16,16 @@ export interface DuplicateKeyEvent {
   ctrlKey: boolean;
   altKey: boolean;
   shiftKey: boolean;
-  /** IME の変換中 */
+  /** IME composition in progress */
   isComposing: boolean;
-  /** 押しっぱなしの自動リピート */
+  /** Auto-repeat from holding the key down */
   repeat: boolean;
 }
 
 /**
- * ⌘D (Windows は Ctrl+D) か。修飾キーは OS の主キー 1 つだけ (⌘⇧D や Ctrl+Alt+D は別のキー)。
- * 文字入力中・フォーム部品にフォーカスがある時・IME の変換中・自動リピートは反応しない
- * (ツールの 1 文字キーと同じ判定。押しっぱなしで複製が量産されないように)。
+ * Whether this is ⌘D (Ctrl+D on Windows). The only modifier is the OS's primary key (⌘⇧D and Ctrl+Alt+D are different keys).
+ * Does not react while typing text, while a form control has focus, during IME composition, or on auto-repeat
+ * (the same check as the single-letter tool keys, so holding the key down does not mass-produce duplicates).
  */
 export function isDuplicateKey(
   e: DuplicateKeyEvent,
@@ -36,11 +36,11 @@ export function isDuplicateKey(
   if (!mod || e.altKey || e.shiftKey) return false;
   if (e.isComposing || e.key === "Process" || e.repeat) return false;
   if (isFormControlTarget(target)) return false;
-  // CapsLock 中は大文字で届く
+  // With CapsLock on it arrives in uppercase
   return e.key.toLowerCase() === "d";
 }
 
-/** 位置を (x, y) で持つ注釈 (矩形・楕円・蛍光ペン・スポットライト・マスク・テキスト・ステップ) の複製 */
+/** Duplicates an annotation positioned by (x, y) (rectangle, ellipse, highlighter, spotlight, mask, text, step) */
 export function offsetCopy<T extends { id: string; x: number; y: number }>(
   source: T,
   dx: number,
@@ -50,7 +50,7 @@ export function offsetCopy<T extends { id: string; x: number; y: number }>(
   return { ...source, id, x: source.x + dx, y: source.y + dy };
 }
 
-/** 矢印の複製 (始点と終点、曲げていれば曲がりの点も同じだけずらす)。トリミング後の位置ずらしにも使う */
+/** Duplicates an arrow (shifts the start and end points, and the bend point if bent, by the same amount). Also used to shift positions after a crop */
 export function offsetArrowCopy(source: Arrow, dx: number, dy: number, id: string): Arrow {
   return {
     ...source,
@@ -65,8 +65,8 @@ export function offsetArrowCopy(source: Arrow, dx: number, dy: number, id: strin
 }
 
 /**
- * ステップを複製した後の配列。複製は末尾に足し、番号を振り直す (= 次の番号になる)。
- * 元のバッジの番号は変わらない。
+ * The array after duplicating a step. The duplicate is appended at the end and the numbers are reassigned (= it gets the next number).
+ * The original badge's number does not change.
  */
 export function stepsWithDuplicate(steps: readonly Step[], source: Step, dx: number, dy: number, id: string): Step[] {
   return renumber([...steps, offsetCopy(source, dx, dy, id)]);

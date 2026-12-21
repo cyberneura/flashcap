@@ -7,14 +7,14 @@ const DAY = 24 * HOUR;
 const now = Date.UTC(2026, 9, 10, 12, 0, 0);
 
 {
-  // 1 分未満は "just now"。時計のずれで少し未来になっても同じ
+  // Under 1 minute is "just now". The same if clock skew puts it slightly in the future
   assert.equal(formatRelativeTime(now, now), "just now");
   assert.equal(formatRelativeTime(now - 59 * 1000, now), "just now");
   assert.equal(formatRelativeTime(now + 30 * 1000, now), "just now");
 }
 
 {
-  // 単位は切り捨てで一番大きいもの
+  // The largest unit, truncated
   assert.equal(formatRelativeTime(now - MIN, now), "1 minute ago");
   assert.equal(formatRelativeTime(now - 59 * MIN, now), "59 minutes ago");
   assert.equal(formatRelativeTime(now - 2 * HOUR - 5 * MIN, now), "2 hours ago");
@@ -35,12 +35,12 @@ const now = Date.UTC(2026, 9, 10, 12, 0, 0);
 }
 
 {
-  // 書き戻しで更新日時か容量が変わったら別のキーになる (サムネイルを作り直す)
+  // If a write-back changes the modification time or the size, the key changes (the thumbnail is rebuilt)
   const base = { path: "/a/b.png", name: "b.png", created_ms: 1, modified_ms: 2, size: 3 };
   assert.equal(thumbnailCacheKey(base), thumbnailCacheKey({ ...base }));
   assert.notEqual(thumbnailCacheKey(base), thumbnailCacheKey({ ...base, modified_ms: 4 }));
   assert.notEqual(thumbnailCacheKey(base), thumbnailCacheKey({ ...base, size: 4 }));
-  // 作成日時だけ変わっても中身は同じ
+  // If only the creation time changes, the contents are the same
   assert.equal(thumbnailCacheKey(base), thumbnailCacheKey({ ...base, created_ms: 9 }));
 }
 

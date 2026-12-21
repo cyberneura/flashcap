@@ -1,12 +1,13 @@
-//! 設定ファイル `~/.config/flashcap/config.json`
+//! Config file `~/.config/flashcap/config.json`
 //!
-//! 中身はキーと値のフラットな JSON オブジェクト。フロントは `config_get_all` /
-//! `config_set` で読み書きし (`src/lib/config.ts`)、Rust の読み手は撮影のたびに
-//! `get` でファイルから読み直す。キャッシュしないのは、手で書き換えた内容や、
-//! 別のマシンから同期されてきた内容をそのまま拾うため。
+//! The contents are a flat JSON object of keys and values. The frontend reads and writes it with
+//! `config_get_all` / `config_set` (`src/lib/config.ts`), and Rust readers re-read it from the file
+//! with `get` on every capture. It is not cached so that hand edits and content synced from another
+//! machine are picked up as is.
 //!
-//! **ホームフォルダの実パスを値に書かない。** マシン間で共有する前提なので、
-//! パスはフロントが `~` に畳んでから保存し、使う側 (`expand_home`) で展開する。
+//! **Never write the real path of the home folder into a value.** The file is meant to be shared
+//! between machines, so the frontend folds paths to `~` before saving, and the user of the value
+//! (`expand_home`) expands it.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -15,8 +16,8 @@ use std::sync::Mutex;
 use serde_json::{Map, Value};
 use tauri::Emitter;
 
-/// 書き込みの直列化。読む → 1 キー差し替える → 書く、の間に別の書き込みが
-/// 割り込むと、片方の変更が消える (Preferences とメインウインドウが同時に書く)
+/// Serializes writes. If another write cuts in between read → replace one key → write, one of the
+/// changes is lost (Preferences and the main window write at the same time)
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 pub(crate) fn config_path() -> Option<PathBuf> {
@@ -39,10 +40,10 @@ fn read_from(path: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
-/// 1 キーを書き換えて保存する
+/// Rewrites one key and saves
 ///
-/// **読めないファイルには書かない。** 手で編集して JSON を壊した状態で上書きすると、
-/// 他の設定がすべて消える。
+/// **Never writes to an unreadable file.** Overwriting a file whose JSON was broken by hand editing
+/// would erase all the other settings.
 fn set_in(path: &Path, key: &str, value: Value) -> Result<(), String> {
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut map = read_from(path)?;
@@ -50,11 +51,11 @@ fn set_in(path: &Path, key: &str, value: Value) -> Result<(), String> {
     write_atomically(path, &map)
 }
 
-/// 一時ファイルに書いてから rename する (書きかけのファイルを読ませない)
+/// Writes to a temp file and then renames it (never lets a half-written file be read)
 ///
-/// config.json が dotfiles の管理下への symlink であっても、rename で symlink 自体を
-/// 普通のファイルに置き換えないよう、リンク先の実体の隣で差し替える。
-/// リンク先がまだ無い (dotfiles 側にファイルを作っていない) 時もリンク先に作る。
+/// Even if config.json is a symlink into dotfiles management, the swap happens next to the link
+/// target's real file so that rename does not replace the symlink itself with a plain file.
+/// When the link target does not exist yet (no file created on the dotfiles side), it is created there.
 fn write_atomically(path: &Path, map: &Map<String, Value>) -> Result<(), String> {
     let target = resolve_write_target(path)?;
     let dir = target.parent().ok_or("The config path has no parent directory")?;
@@ -66,7 +67,7 @@ fn write_atomically(path: &Path, map: &Map<String, Value>) -> Result<(), String>
     let result = (|| -> std::io::Result<()> {
         let mut options = std::fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
-        // シェルコマンドを持つファイルなので、他のアカウントから読ませない
+        // The file holds shell commands, so do not let other accounts read it
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -98,7 +99,7 @@ fn resolve_write_target(path: &Path) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// 設定値を 1 つ読む。ファイルが無い・壊れている時は None (各読み手の既定値に倒れる)
+/// Reads one setting. None when the file is missing or broken (falls back to each reader's default)
 pub(crate) fn get(key: &str) -> Option<Value> {
     let path = config_path()?;
     match read_from(&path) {
@@ -110,7 +111,7 @@ pub(crate) fn get(key: &str) -> Option<Value> {
     }
 }
 
-/// 先頭の `~` をホームフォルダに展開する (`~/foo`、Windows の `~\foo`、`~` 単体)
+/// Expands a leading `~` to the home folder (`~/foo`, Windows' `~\foo`, a bare `~`)
 pub(crate) fn expand_home(path: &str) -> PathBuf {
     expand_home_with(path, dirs::home_dir().as_deref())
 }
@@ -134,8 +135,8 @@ pub(crate) fn config_get_all() -> Result<Map<String, Value>, String> {
     read_from(&path)
 }
 
-/// 書いた後、全ウインドウに `config-changed` (payload はキー) を送る。
-/// Preferences での変更をメインウインドウに即時反映するため
+/// After writing, sends `config-changed` (payload is the key) to all windows,
+/// so that changes in Preferences are reflected in the main window immediately
 #[tauri::command]
 pub(crate) fn config_set(app: tauri::AppHandle, key: String, value: Value) -> Result<(), String> {
     let path = config_path().ok_or("Could not find the home directory")?;

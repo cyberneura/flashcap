@@ -31,7 +31,7 @@
   let currentTime = $state(0);
   let playing = $state(false);
 
-  // 書き出し設定
+  // Export settings
   let format = $state<VideoExportFormat>("mp4");
   let sizePreset = $state<VideoSizePreset>("original");
   let resizeMode = $state<VideoResizeMode>("fill");
@@ -43,12 +43,12 @@
   let exportError = $state<string | null>(null);
   let exportedPath = $state<string | null>(null);
 
-  // 固定サイズ (リサイズモードの選択が必要なプリセット)
+  // Fixed sizes (presets that need a resize mode to be chosen)
   const FIXED_SIZES: VideoSizePreset[] = ["hd", "720p", "square512"];
   let isFixedSize = $derived(FIXED_SIZES.includes(sizePreset));
 
-  // 書き出しは偶数寸法を強制する (Rust の build_scale_filter と一致させる)
-  // 等倍: crop=trunc(iw/2)*2 → 切り下げて偶数化
+  // The export forces even dimensions (must match build_scale_filter in Rust)
+  // Original size: crop=trunc(iw/2)*2 → round down to an even number
   const evenDown = (v: number) => v - (v % 2);
   // 1/2: scale=trunc(iw/4)*2
   const halfEven = (v: number) => Math.floor(v / 4) * 2;
@@ -68,7 +68,7 @@
   function onTimeUpdate() {
     if (!videoEl) return;
     currentTime = videoEl.currentTime;
-    // トリム範囲内でループ再生
+    // Loop playback within the trim range
     if (playing && currentTime >= trimEnd) {
       videoEl.currentTime = trimStart;
     }
@@ -176,7 +176,7 @@
 </script>
 
 <div class="flex flex-col gap-3 w-full h-full items-center justify-start p-2">
-  <!-- プレビュー -->
+  <!-- Preview -->
   <div class="flex-1 min-h-0 w-full flex items-center justify-center">
     <!-- svelte-ignore a11y_media_has_caption -->
     <video
@@ -190,7 +190,7 @@
     ></video>
   </div>
 
-  <!-- トリムタイムライン -->
+  <!-- Trim timeline -->
   <div class="w-full max-w-3xl flex items-center gap-3">
     <button
       class="trim-btn shrink-0"
@@ -212,17 +212,17 @@
         class="relative h-8 rounded bg-neutral-700 cursor-pointer select-none"
         onpointerdown={(e) => startDrag("seek", e)}
       >
-        <!-- 選択範囲 -->
+        <!-- Selected range -->
         <div
           class="absolute top-0 bottom-0 bg-blue-600/40 border-x-2 border-blue-500"
           style="left:{pct(trimStart)}%;width:{Math.max(0, pct(trimEnd) - pct(trimStart))}%;"
         ></div>
-        <!-- 再生ヘッド -->
+        <!-- Playhead -->
         <div
           class="absolute top-0 bottom-0 w-0.5 bg-white pointer-events-none"
           style="left:{pct(currentTime)}%;"
         ></div>
-        <!-- 開始ハンドル -->
+        <!-- Start handle -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="trim-handle"
@@ -230,7 +230,7 @@
           onpointerdown={(e) => startDrag("start", e)}
           title="Trim start"
         ></div>
-        <!-- 終了ハンドル -->
+        <!-- End handle -->
         <!-- svelte-ignore a11y_no_static_element_interactions -->
         <div
           class="trim-handle"
@@ -247,7 +247,7 @@
     </div>
   </div>
 
-  <!-- 書き出しオプション -->
+  <!-- Export options -->
   <div class="w-full max-w-3xl flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-neutral-300">
     <label class="flex items-center gap-1.5">
       <span class="text-neutral-400">Format</span>

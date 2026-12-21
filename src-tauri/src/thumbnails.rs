@@ -1,20 +1,21 @@
-//! 左サイドバーのサムネイルブラウザ (CYBERNEURA-DEV-995)
+//! Thumbnail browser in the left sidebar (CYBERNEURA-DEV-995)
 //!
-//! 保存先フォルダ (Preferences の保存先) の直下にある画像を新しい順に並べ、
-//! サムネイルを作って返す。表示・クリック・ドラッグはフロント
-//! (`src/lib/ThumbnailSidebar.svelte`) の仕事で、ここは読むだけ。
+//! Lists the images directly inside the save folder (the save folder in Preferences), newest
+//! first, and builds and returns thumbnails. Showing, clicking and dragging are the frontend's job
+//! (`src/lib/ThumbnailSidebar.svelte`); this module only reads.
 //!
-//! - **サムネイルは保存先フォルダの直下のファイルにしか作らない。** フロントから任意の
-//!   パスを渡されても、他の場所の画像を読んで返す口にしない (一覧と同じ範囲に揃える)。
-//! - **symlink は一覧にも載せず、サムネイルも作らない。** 保存先に置かれたリンク越しに
-//!   フォルダの外のファイルを読ませないため。
+//! - **Thumbnails are only made for files directly inside the save folder.** Even if the frontend
+//!   passes an arbitrary path, this is not a way to read and return images from elsewhere (it is
+//!   kept to the same scope as the list).
+//! - **Symlinks are neither listed nor thumbnailed.** So that a link placed in the save folder
+//!   cannot be used to read files outside the folder.
 //! - **Move to Trash (CYBERNEURA-DEV-1590)** is the only thing here that changes files: the
 //!   same "directly inside the save folder, not a symlink" check (`resolve_within`) runs before
 //!   anything is moved, the file goes to the OS Trash (never deleted outright, so it can be put
 //!   back from there), and its editable project (`flashcap-projects/<name>/`) is removed with it.
-//! - asset プロトコルで原寸の画像を直接見せる形にはしていない。scope を保存先 (任意の
-//!   フォルダになりうる) へ広げることになり、Retina のスクリーンショットを原寸のまま
-//!   何十枚も WebView に読ませることにもなるため。
+//! - The full-size image is not shown directly through the asset protocol. That would widen the
+//!   scope to the save folder (which can be any folder), and would also make the WebView load dozens
+//!   of Retina screenshots at full size.
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,20 +23,20 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 
-/// 一覧に載せる最大件数。保存先がスクリーンショットを何千枚も溜めた
-/// フォルダ (macOS の既定の保存先 = デスクトップ等) でも、一覧を作る手間を抑える
+/// Maximum number of entries in the list. Keeps the cost of building the list down even for a
+/// folder where thousands of screenshots have piled up (macOS's default save location = Desktop, etc.)
 const LIST_LIMIT: usize = 300;
 
-/// サムネイルの長辺 (px)。サイドバーの幅 (論理 224px) を Retina で等倍に近く描ける大きさ
+/// Long side of a thumbnail (px). Large enough to draw the sidebar width (224 logical px) at close to 1x on Retina
 const THUMBNAIL_MAX: u32 = 400;
 
 #[derive(Debug, Serialize, PartialEq)]
 pub(crate) struct SavedImage {
     pub path: String,
     pub name: String,
-    /// 作成日時 (UNIX ミリ秒)。作成日時を取れないファイルシステムでは更新日時
+    /// Creation time (UNIX ms). The modification time on file systems where the creation time is unavailable
     pub created_ms: u64,
-    /// 更新日時 (UNIX ミリ秒)。注釈を書き戻すと変わるので、フロントはサムネイルの作り直しに使う
+    /// Modification time (UNIX ms). Changes when annotations are written back, so the frontend uses it to regenerate thumbnails
     pub modified_ms: u64,
     pub size: u64,
 }
@@ -46,9 +47,9 @@ fn to_millis(time: SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-/// dir の直下にある画像ファイルを、作成日時の新しい順に最大 limit 件返す
+/// Returns up to limit image files directly inside dir, newest creation time first
 ///
-/// 読めないエントリは飛ばす (1 件のために一覧全体を失敗させない)。
+/// Unreadable entries are skipped (one entry does not fail the whole list).
 fn list_images_in(dir: &Path, limit: usize) -> Result<Vec<SavedImage>, String> {
     let entries =
         std::fs::read_dir(dir).map_err(|e| format!("Failed to read '{}': {}", dir.display(), e))?;
@@ -57,7 +58,7 @@ fn list_images_in(dir: &Path, limit: usize) -> Result<Vec<SavedImage>, String> {
         .filter_map(|entry| entry.ok())
         .filter_map(|entry| {
             let path = entry.path();
-            // DirEntry::metadata は symlink を辿らない。リンクはここで落ちる
+            // DirEntry::metadata does not follow symlinks. Links are dropped here
             let meta = entry.metadata().ok()?;
             if !meta.is_file() || !crate::is_supported_image_path(&path) {
                 return None;
@@ -74,8 +75,8 @@ fn list_images_in(dir: &Path, limit: usize) -> Result<Vec<SavedImage>, String> {
         })
         .collect();
 
-    // 同じ秒に撮ったもの同士でも順序がぶれないよう、名前の逆順を第 2 キーにする
-    // (flashcap-<日時>.png は名前の順 = 撮った順)
+    // Use reverse name order as the secondary key so captures taken in the same second keep a
+    // stable order (flashcap-<datetime>.png sorts by name = capture order)
     images.sort_by(|a, b| {
         b.created_ms
             .cmp(&a.created_ms)
@@ -85,9 +86,9 @@ fn list_images_in(dir: &Path, limit: usize) -> Result<Vec<SavedImage>, String> {
     Ok(images)
 }
 
-/// path が save_dir の直下にある通常ファイル (symlink でない) なら、その実体のパスを返す
+/// If path is a regular file (not a symlink) directly inside save_dir, returns its real path
 ///
-/// save_dir は canonicalize 済みであること。
+/// save_dir must already be canonicalized.
 fn resolve_within(save_dir: &Path, path: &str) -> Result<PathBuf, String> {
     let given = Path::new(path);
     let meta = std::fs::symlink_metadata(given)
@@ -107,7 +108,7 @@ fn resolve_within(save_dir: &Path, path: &str) -> Result<PathBuf, String> {
     Ok(target)
 }
 
-/// 画像を長辺 THUMBNAIL_MAX 以内に縮めた PNG を、data URL で返す
+/// Returns, as a data URL, a PNG of the image shrunk to fit within THUMBNAIL_MAX on its long side
 fn make_thumbnail(path: &Path) -> Result<String, String> {
     let ext = path
         .extension()
@@ -127,7 +128,7 @@ fn make_thumbnail(path: &Path) -> Result<String, String> {
     }
     .map_err(|e| format!("Failed to decode image: {}", e))?;
 
-    // 元から小さい画像は拡大しない
+    // Do not enlarge images that are already small
     let thumb = if img.width() > THUMBNAIL_MAX || img.height() > THUMBNAIL_MAX {
         img.thumbnail(THUMBNAIL_MAX, THUMBNAIL_MAX)
     } else {
@@ -144,13 +145,13 @@ fn make_thumbnail(path: &Path) -> Result<String, String> {
     ))
 }
 
-/// 保存先フォルダの画像を新しい順に返す
+/// Returns the images in the save folder, newest first
 #[tauri::command]
 pub(crate) async fn list_saved_images(app: tauri::AppHandle) -> Result<Vec<SavedImage>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        // 実体のパスで返す。load_image_file が開いた画像のパスを canonicalize するので、
-        // 保存先が symlink や .. を含んでいると字句のままのパスでは「今開いている画像」と
-        // 突き合わなくなる (ドラッグ前の書き戻しが飛ばされ、注釈前のファイルが渡る)
+        // Return the real path. load_image_file canonicalizes the path of the image it opens, so if
+        // the save folder contains a symlink or .., the lexical path would not match "the image open
+        // now" (the write back before a drag is skipped, and the file without annotations is handed over)
         let dir = dunce::canonicalize(crate::prepare_save_directory(&app)?)
             .map_err(|e| format!("Failed to resolve save directory: {}", e))?;
         list_images_in(&dir, LIST_LIMIT)
@@ -159,7 +160,7 @@ pub(crate) async fn list_saved_images(app: tauri::AppHandle) -> Result<Vec<Saved
     .map_err(|e| format!("Failed to list saved images: {}", e))?
 }
 
-/// 保存先フォルダの直下にある画像のサムネイルを data URL で返す
+/// Returns a thumbnail, as a data URL, of an image directly inside the save folder
 #[tauri::command]
 pub(crate) async fn saved_image_thumbnail(
     app: tauri::AppHandle,
@@ -431,7 +432,7 @@ mod tests {
         assert_eq!(names.len(), 2, "{:?}", names);
         assert!(names.contains(&"a.png") && names.contains(&"b.PNG"));
         assert!(images.iter().all(|i| i.size > 0));
-        // 新しい順
+        // Newest first
         assert!(images[0].created_ms >= images[1].created_ms);
     }
 
@@ -456,8 +457,8 @@ mod tests {
 
     #[test]
     fn falls_back_to_name_order_for_the_same_timestamp_and_respects_the_limit() {
-        // 作成日時 (birth time) を取れない環境では更新日時で並ぶ。どちらでも
-        // 同じ時刻のものは名前の逆順になることだけを確かめる
+        // Where the creation time (birth time) is unavailable, the order uses the modification
+        // time. Either way, only check that entries with the same time come in reverse name order
         let dir = TempDir::new("order");
         for name in ["flashcap-1.png", "flashcap-2.png", "flashcap-3.png"] {
             let path = dir.0.join(name);

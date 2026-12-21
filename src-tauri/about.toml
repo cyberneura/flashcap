@@ -1,7 +1,7 @@
-# cargo-about の設定。scripts/generate-third-party-notices.sh が読む。
-# 配布物に入る crate だけを対象にする: ビルド時・テスト時だけの依存と、配布しない
-# ターゲット (Linux) にしか入らない crate は除く。配布しているのは macOS の universal
-# (aarch64 + x86_64) と Windows x64 (release.yml)。
+# cargo-about configuration, read by scripts/generate-third-party-notices.sh.
+# Covers only the crates that ship in the distributed builds: build-time / test-time-only
+# dependencies and crates that only go into an undistributed target (Linux) are excluded. The
+# distributed builds are the macOS universal (aarch64 + x86_64) and Windows x64 (release.yml).
 accepted = [
     "MIT",
     "Apache-2.0",
@@ -17,7 +17,7 @@ accepted = [
     "CC0-1.0",
     "BSL-1.0",
     "MPL-2.0",
-    # webpki-roots (Mozilla の CA 証明書データ。reqwest の rustls-tls が引く)。帰属表示だけを求める寛容なデータライセンス
+    # webpki-roots (Mozilla's CA certificate data, pulled in by reqwest's rustls-tls). A permissive data license that only requires attribution
     "CDLA-Permissive-2.0",
 ]
 ignore-build-dependencies = true
@@ -25,15 +25,15 @@ ignore-dev-dependencies = true
 targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc"]
 workarounds = ["rustls"]
 
-# flashcap 自身 (publish = false) を一覧に載せない
+# Do not list flashcap itself (publish = false)
 [private]
 ignore = true
 
-# ring は cargo-about の組み込みの "ring" workaround を使わない (0.17 の構成に合わず、
-# ライセンス表記で始まるソースファイルをライセンス本文とみなして丸ごと埋め込む)。
-# 本文に使うファイルを明示する。checksum はファイルの sha256 で、crate の更新で変わると
-# cargo-about が警告してこの指定を使わなくなる (その時は新しい版のファイルから取り直す)。
-# queryfolio の about.toml と同じ指定。
+# ring does not use cargo-about's built-in "ring" workaround (it does not fit the 0.17 layout and
+# embeds whole source files that start with a license notice as if they were license texts).
+# Name the files to use as the license texts explicitly. checksum is the file's sha256; if a crate
+# update changes it, cargo-about warns and stops using this entry (then take it again from the new
+# version's files). Same entry as queryfolio's about.toml.
 [ring.clarify]
 license = "Apache-2.0 AND ISC"
 

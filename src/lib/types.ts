@@ -1,4 +1,4 @@
-/** 矢印の形。`start` = 始点側に頭 (Skitch 式)、`none` = 頭なしの直線 (CYBERNEURA-DEV-1402) */
+/** Arrow shape. `start` = head at the start point (Skitch style), `none` = straight line without a head (CYBERNEURA-DEV-1402) */
 /** start = head at the start point (Skitch style), none = a line, both = heads at both ends (CYBERNEURA-DEV-1591) */
 export type ArrowHead = "start" | "none" | "both";
 
@@ -67,8 +67,8 @@ export interface MaskSettings {
   mosaicBlockSize: number;
 }
 
-// `highlight` は蛍光ペン (枠線なし・半透明の塗りの矩形。src/lib/highlight.ts)、
-// `spotlight` はスポットライト (範囲の外側を暗くする。src/lib/spotlight.ts)
+// `highlight` is the highlighter (a rectangle with no border and a semi-transparent fill. src/lib/highlight.ts),
+// `spotlight` is the spotlight (darkens the outside of the area. src/lib/spotlight.ts)
 export type ShapeType = "rect" | "ellipse" | "highlight" | "spotlight";
 
 export interface Shape {
@@ -87,9 +87,9 @@ export interface Shape {
 export interface ShapeSettings {
   type: ShapeType;
   color: string;
-  /** 蛍光ペンの色。枠線の色 (`color`) とは別に持つ (赤い枠の設定のまま蛍光ペンが赤くならないように) */
+  /** Highlighter color. Kept separately from the border color (`color`) (so the highlighter does not turn red while set up for red frames) */
   highlightColor: string;
-  /** スポットライトの外側に重ねる黒の不透明度 (0〜1)。全部のスポットライトで 1 つの値 */
+  /** Opacity (0–1) of the black laid over the outside of spotlights. One value for all spotlights */
   spotlightDarkness: number;
   thickness: number;
   whiteStroke: boolean;
@@ -123,7 +123,7 @@ export interface TextSettings {
   backgroundColor: string;
 }
 
-/** トリミング範囲。座標・寸法は画像の自然解像度ピクセル */
+/** Crop region. Coordinates and dimensions are in the image's natural-resolution pixels */
 export interface CropRect {
   x: number;
   y: number;
@@ -135,10 +135,10 @@ export interface CropRect {
 
 export type VideoExportFormat = "mp4" | "gif";
 
-// 等倍 / 1/2 / HD(1920x1080) / 720p(1280x720) / 512x512
+// Original size / 1/2 / HD(1920x1080) / 720p(1280x720) / 512x512
 export type VideoSizePreset = "original" | "half" | "hd" | "720p" | "square512";
 
-// fill: はみ出しを切り落とす (crop) / fit: 収まるようにリサイズ (pad)
+// fill: cut off what sticks out (crop) / fit: resize to fit (pad)
 export type VideoResizeMode = "fill" | "fit";
 
 export interface VideoExportSettings {
@@ -151,15 +151,15 @@ export interface VideoExportSettings {
 }
 
 /**
- * 撮影後にクリップボードへ自動で入れるもの。設定ファイル (`~/.config/flashcap/config.json`) の `auto_copy_on_capture`。
- * 読むのは Rust (`src-tauri/src/auto_copy.rs`) で、値の綴りはそちらと揃えること
+ * What is put on the clipboard automatically after a capture. `auto_copy_on_capture` in the config file (`~/.config/flashcap/config.json`).
+ * It is read by Rust (`src-tauri/src/auto_copy.rs`); keep the value spellings in sync with it
  */
 export type AutoCopyMode = "none" | "path" | "image";
 
 /**
- * 番号付きステップ (カウンター) の注釈 (CYBERNEURA-DEV-1209)。クリックした位置に 1, 2, 3… の
- * 丸いバッジを置く。座標は他の注釈と同じ画像の自然解像度ピクセルで、(x, y) はバッジの中心。
- * `number` は配列の並び順から `renumber()` (src/lib/steps.ts) が振り直す
+ * Numbered step (counter) annotation (CYBERNEURA-DEV-1209). Places round badges numbered 1, 2, 3… where you click.
+ * Coordinates are in the image's natural-resolution pixels like other annotations, and (x, y) is the badge's center.
+ * `number` is reassigned from the array order by `renumber()` (src/lib/steps.ts)
  */
 export interface Step {
   id: string;
@@ -167,7 +167,7 @@ export interface Step {
   y: number;
   number: number;
   color: string;
-  /** バッジの直径 (px) */
+  /** Badge diameter (px) */
   size: number;
   whiteStroke: boolean;
   dropShadow: boolean;

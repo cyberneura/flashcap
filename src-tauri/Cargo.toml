@@ -4,7 +4,7 @@ version = "0.9.0"
 description = "A Tauri App"
 authors = ["you"]
 license = "MIT"
-# crates.io には出さない。cargo-about が自分自身を一覧に載せないための印でもある (about.toml の private)
+# Not published to crates.io. Also the marker that keeps cargo-about from listing this crate itself (private in about.toml)
 publish = false
 edition = "2021"
 
@@ -35,31 +35,31 @@ tauri-plugin-dialog = "2"
 dirs = "6"
 tokio = { version = "1", features = ["process", "time", "sync"] }
 tauri-plugin-deep-link = "2.4.7"
-# Windows で canonicalize が \\?\ 付きのパスを返さないようにする (lib.rs の load_image_result)
+# Keeps canonicalize from returning \\?\-prefixed paths on Windows (load_image_result in lib.rs)
 dunce = "1"
-# Check for Updates… の releases API 呼び出し (update_check.rs)。queryfolio と同じく
-# rustls にして openssl / native-tls を持ち込まない
+# Releases API calls for Check for Updates… (update_check.rs). Like queryfolio, uses
+# rustls so that openssl / native-tls are not pulled in
 reqwest = { version = "0.12", default-features = false, features = [
   "json",
   "rustls-tls",
 ] }
 
-# AI チャットで Codex を起動する時に、~/.codex/config.toml の MCP サーバーの名前を読む (agent_process.rs)
+# Reads the MCP server names in ~/.codex/config.toml when launching Codex for the AI chat (agent_process.rs)
 toml = "0.9"
 
 [target.'cfg(unix)'.dependencies]
-# 一時ディレクトリの祖先の所有者検査 (getuid)。std には現在の uid を取る API が無い
+# Owner check of the temp directory's ancestors (getuid). std has no API for the current uid
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-# Windows には screencapture が無いので、モニターの画面を直接撮る (take_screenshot_*)
+# Windows has no screencapture, so capture the monitor's screen directly (take_screenshot_*)
 xcap = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# 範囲選択オーバーレイをフルスクリーンアプリの Space 上にも出すため、
-# NSWindow の collectionBehavior / level を直接設定する
+# Sets NSWindow's collectionBehavior / level directly so the region selector overlay also
+# appears on a full-screen app's Space
 objc = "0.2"
-# CGWindowList (ウィンドウスナップ用のウィンドウ境界列挙) の CF 型ラッパー
+# CF type wrappers for CGWindowList (enumerating window bounds for window snapping)
 core-foundation = "0.10"
 
 

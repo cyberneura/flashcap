@@ -1,18 +1,18 @@
 <script lang="ts">
-  // 蛍光ペンの塗り (CYBERNEURA-DEV-1264)。表示だけを受け持ち、操作は ShapeOverlay が受ける。
+  // Highlighter fill (CYBERNEURA-DEV-1264). Only renders; ShapeOverlay handles the interaction.
   //
-  // +page.svelte で <img> のすぐ上・MaskOverlay より下に置く。マスクは「隠す」ものなので
-  // 蛍光ペンより上に来る。さらにマスクの範囲は clip-path でくり抜く — ぼかしのマスクは
-  // backdrop-filter で下の絵をそのままぼかすので、下に蛍光ペンが残っていると色が混ざる。
-  // 書き出し (renderComposite) も同じ矩形をくり抜くので、マスクの中に蛍光ペンは出ない。
+  // Placed in +page.svelte right above the <img> and below MaskOverlay. Masks "hide" things, so they
+  // sit above the highlighter. In addition, mask areas are cut out with clip-path — a blur mask
+  // blurs the picture below it as-is via backdrop-filter, so a highlighter left underneath would mix in its color.
+  // The export (renderComposite) cuts out the same rectangles, so no highlighter shows inside a mask.
   import type { MaskRect, Shape } from "./types";
   import { highlightClipPath, highlightPaint, type LumaMap } from "./highlight";
 
   interface Props {
     shapes: Shape[];
-    /** マスクの範囲は蛍光ペンをくり抜く (highlightClipPath) */
+    /** Mask areas cut out the highlighter (highlightClipPath) */
     masks: MaskRect[];
-    /** 画像の明るさの地図。乗算で重ねるか半透明で重ねるかの判定に使う (highlight.ts) */
+    /** Brightness map of the image. Used to decide between multiply and semi-transparent blending (highlight.ts) */
     lumaMap: LumaMap | null;
   }
 
@@ -22,9 +22,9 @@
 </script>
 
 <!--
-  svg ではなく div に mix-blend-mode を当て、下の <img> と混ぜる。svg の中の要素に当てた
-  mix-blend-mode が svg の外の要素と混ざるかは描画エンジン次第なので頼らない
-  (HTML の兄弟要素どうしなら素直に混ざる)。
+  Apply mix-blend-mode to a div, not an svg, so it blends with the <img> below. Whether a mix-blend-mode applied
+  to elements inside an svg blends with elements outside the svg depends on the rendering engine, so we do not rely on it
+  (sibling HTML elements blend straightforwardly).
 -->
 {#each highlights as shape (shape.id)}
   {@const paint = highlightPaint(lumaMap, shape)}

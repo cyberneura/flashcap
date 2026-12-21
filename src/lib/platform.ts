@@ -1,22 +1,22 @@
-// 実行中の OS に応じた振る舞いの切り替え
+// Switching behavior depending on the running OS
 //
-// Flashcap は macOS と Windows で配布している。録画 (screencapture -v) と OCR
-// (Vision Framework) は macOS にしか無く、ショートカットの修飾キーも違う。
+// Flashcap is distributed for macOS and Windows. Recording (screencapture -v) and OCR
+// (Vision Framework) exist only on macOS, and the shortcut modifier keys differ too.
 //
-// 判定は WebView の UA で行う。Windows の WebView2 は UA に "Windows" を含み、
-// macOS の WKWebView は含まない。バックエンドに問い合わせないのは、描画の最初から
-// (onMount の await を待たずに) 同期で使いたいため。
+// Detection uses the WebView's UA. Windows' WebView2 includes "Windows" in its UA,
+// macOS' WKWebView does not. We do not ask the backend because we want to use this synchronously
+// from the very first render (without waiting for the await in onMount).
 
-/** Windows の WebView2 の中で動いているか */
+/** Whether we are running inside Windows' WebView2 */
 export const isWindows =
   typeof navigator !== "undefined" && /\bWindows\b/.test(navigator.userAgent);
 
-/** ショートカットの修飾キー (macOS は ⌘、Windows は Ctrl) が押されているか */
+/** Whether the shortcut modifier key (⌘ on macOS, Ctrl on Windows) is pressed */
 export function isModKey(e: KeyboardEvent): boolean {
   return isWindows ? e.ctrlKey : e.metaKey;
 }
 
-/** ツールチップに出すショートカットの表記 (例: ⌘⇧C / Ctrl+Shift+C) */
+/** How a shortcut is written in a tooltip (e.g. ⌘⇧C / Ctrl+Shift+C) */
 export function shortcutLabel(key: string, { shift = false } = {}): string {
   if (isWindows) {
     return `Ctrl+${shift ? "Shift+" : ""}${key}`;
