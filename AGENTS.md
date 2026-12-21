@@ -21,7 +21,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
   folder, which the kernel drops when the script and the pnpm / notarization it waits for have ended.
   `DEST_DIR` installs somewhere else. Not a distribution build: one architecture, no dmg
 
-`j-menu.yaml` (pick with `j`) has the dev server, `pnpm local-deploy`, the checks and tests, and opening the save folder.
+`.j-menu.yaml` (pick with `j`) has the dev server, `pnpm local-deploy`, the checks and tests, and opening the save folder.
 
 ## Architecture
 
@@ -873,7 +873,7 @@ It is in the macOS app menu under File > New Image from Clipboard (⌘N) and in 
   runs the capture twice. Events are routed from `app.on_menu_event` in lib.rs to `menu_bar::handle_menu_event`.
 - **While resident, closing the main window hides it instead of quitting** (CloseRequested in `on_window_event`).
   Closing would destroy the frontend's WebView along with it, leaving nobody to receive `do-capture` from the menu.
-  Esc / ⌘W / the close button all go through here. Quit with ⌘Q or the menu's Quit.
+  Esc / ⌘W / the close button all go through here. Quit with ⌘Q (asks first, see Quitting with ⌘Q) or the menu's Quit.
 - Captures are delegated to the frontend's `captureScreen()` via `request_capture(app, CaptureKind)`
   (hiding / showing the window is its job too). **The handshake reservation also keeps the kind**
   (`capture_pending: Option<CaptureKind>`). With a bool, a timer capture pressed right after a cold start
@@ -975,6 +975,20 @@ Places that rely on macOS external commands (screencapture / sips / osascript / 
   a resource compiler (`llvm-rc`) and stops, so put an `llvm-rc` on PATH that just creates an empty output file
   (check does not link, so the contents are not needed).
   Windows-only tests (`mod windows_tests`) only run on the CI Windows runner.
+
+## Quitting with ⌘Q (src-tauri/src/quit.rs, macOS only)
+
+⌘Q does not quit at once: it shows a "Quit Flashcap?" sheet on the main window, and Quit or a second ⌘Q quits
+(ported from cyberneura/dagscape). Clicking `Quit Flashcap` in the app menu or the menu bar icon's menu quits without asking.
+
+- An `NSEvent` local monitor registered in `setup` sees ⌘Q before the menu does and swallows it. The app menu's Quit is our own
+  `MenuItem` (`quit::MENU_ID`) **without a shortcut** instead of `PredefinedMenuItem::quit` (that one sends `terminate:` and cannot tell a
+  click from ⌘Q). A ⌘Q the monitor does not see (a menu being tracked) then does nothing rather than quitting without asking.
+- Judged by the character ⌘ produces (the menu's layer), by position for layouts whose ⌘ layer is not ASCII; Shift / Option / Control
+  pass through; key repeat is ignored. Nothing is shown while the main window already has a sheet (a save panel).
+- The main window is shown first if it is hidden (resident in the menu bar). A second ⌘Q quits only while the sheet is still up:
+  after Cancel the answer reaches the callback on another thread, and a ⌘Q in that gap must not count as agreement.
+- The Dock's Quit, logging out and shutting down go through `terminate:` and are not affected. Not verified on a real Mac.
 
 ## About: version and build time (src-tauri/src/about.rs + src/lib/built.ts, CYBERNEURA-DEV-1463)
 
