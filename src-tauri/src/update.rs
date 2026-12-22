@@ -203,8 +203,6 @@ async fn run(app: &AppHandle) -> Result<(), String> {
     update
         .install(bytes)
         .map_err(|e| format!("Could not install Flashcap {}: {e}", update.version))?;
-    #[cfg(target_os = "macos")]
-    open_bundle_to_everyone();
 
     // The new version is in place and runs from the next launch, so the restart can wait or be
     // skipped
@@ -252,24 +250,9 @@ async fn confirm_when_quiet(
     }
 }
 
-/// tauri-plugin-updater 2.12 moves its temp directory (created 0700) into place as the bundle,
-/// which leaves the app unlaunchable for the other accounts on the Mac
-#[cfg(target_os = "macos")]
-fn open_bundle_to_everyone() {
-    use std::os::unix::fs::PermissionsExt;
-    let Some(bundle) = crate::cli_install::running_app_bundle() else {
-        return;
-    };
-    if let Ok(metadata) = std::fs::symlink_metadata(&bundle) {
-        if metadata.is_dir() && metadata.permissions().mode() & 0o777 == 0o700 {
-            let _ = std::fs::set_permissions(&bundle, std::fs::Permissions::from_mode(0o755));
-        }
-    }
-}
-
 /// restart() relaunches with the launch arguments: after a cold start with `--capture` the new
-/// version would open with a capture. The new process is started without arguments instead, once
-/// this one is past `RunEvent::Exit` (`relaunch_if_requested`)
+/// version would open with a capture. The new process is started without arguments instead, from
+/// `RunEvent::Exit` (`relaunch_if_requested`)
 #[cfg(target_os = "macos")]
 fn restart(app: &AppHandle) {
     RELAUNCH.store(true, Ordering::Release);
@@ -281,12 +264,14 @@ fn restart(app: &AppHandle) {
     app.restart();
 }
 
-/// Called from `RunEvent::Exit`. Starting the new process any earlier would race the
-/// single-instance plugin: before its socket is removed the new process hands itself over to this
-/// one and exits, and after the new one has bound the socket this one's exit would delete it
+/// Called from `RunEvent::Exit`, once the chat agents are stopped. The single-instance lock is
+/// released first: while its socket exists the new process hands itself over to this one and
+/// exits, and released later (the plugin does it in `cleanup_before_exit`) it would delete the
+/// socket the new process has just bound
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub fn relaunch_if_requested() {
+pub fn relaunch_if_requested(app: &AppHandle) {
     if RELAUNCH.load(Ordering::Acquire) {
+        tauri_plugin_single_instance::destroy(app);
         if let Err(e) = crate::cli_install::relaunch() {
             eprintln!("[update] could not start the new version: {e}");
         }

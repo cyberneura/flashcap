@@ -1921,7 +1921,7 @@ pub fn run() {
                     // behind would keep running the user's CLI with nobody attached
                     agent_process::stop_all_and_wait(app);
                     #[cfg(target_os = "macos")]
-                    update::relaunch_if_requested();
+                    update::relaunch_if_requested(app);
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {

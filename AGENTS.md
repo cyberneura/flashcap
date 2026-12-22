@@ -1071,10 +1071,11 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
   open on another display; that is what happens when neither window is on screen.
 - **Restart on macOS starts the new version without arguments** (`cli_install::relaunch`, `open -n <bundle>`), not with
   `AppHandle::restart()`, which reuses the launch arguments: after a cold start with `--capture` the new version would open with a
-  capture. It is started from `RunEvent::Exit` (`update::relaunch_if_requested`), after the single-instance plugin has removed its
-  socket: earlier, the new process would hand itself over to this one and exit; and if the new one bound the socket first, this
-  one's exit would delete it. The open image is not reopened: annotations that were not saved are lost, as with ⌘Q, and the
-  question says so.
+  capture. It is started from `RunEvent::Exit` (`update::relaunch_if_requested`, after the chat agents have stopped), right
+  after `tauri_plugin_single_instance::destroy` removes the socket. While the socket exists the new process hands itself over to
+  this one and exits; and the plugin itself releases it only in `cleanup_before_exit`, which would then delete the socket the new
+  process has just bound. The open image is not reopened: anything not saved from the open image or recording is lost, as with
+  ⌘Q, and the question says so.
 - **On Windows** the plugin runs the NSIS installer and exits the process (`install` does not return). The installer relaunches
   Flashcap with the original launch arguments; the plugin does not let them be replaced.
 - Only release builds make the signed update files: `src-tauri/tauri.release.conf.json` (passed with `--config` in CI) turns on
@@ -1084,10 +1085,8 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
 - **The pubkey and its private key must never be swapped after a release.** Installed apps verify with the pubkey built into them,
   so a new key pair means they can no longer update. Losing the private key (kept in 1Password and in the repository secrets) has
   the same effect.
-- `tauri-plugin-updater` is held at `~2.12.0`: 2.13 and later require tauri 2.12. Its macOS install moves its temp directory
-  (mode 0700) into place as the bundle, so `open_bundle_to_everyone` sets 0755 afterwards (other accounts could not launch
-  the app). Later versions also swap the bundles atomically and keep the old app when the move fails; 2.12 deletes its backup
-  with its temp directory if the second rename fails. Moving to tauri 2.12 + updater 2.14 removes both.
+- Keep `tauri-plugin-updater` at 2.14 or later on macOS: earlier versions could delete the installed app when the final move
+  failed, and installed the bundle with mode 0700 (unlaunchable for the other accounts on the Mac).
 - To try it locally: make a throwaway key (`pnpm tauri signer generate --ci -p <pw> -w <file>`), build the new version with
   `TAURI_SIGNING_PRIVATE_KEY=<file>` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<pw>`, `--bundles app --config src-tauri/tauri.release.conf.json`
   and a `--config` file that sets that key's `pubkey`; build the old one with a lower `version`, an `http://127.0.0.1:<port>/latest.json`
