@@ -19,7 +19,7 @@ mod share_image;
 mod share_scale;
 mod shell_command;
 mod thumbnails;
-mod update_check;
+mod update;
 mod video;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -702,8 +702,21 @@ pub(crate) struct CaptureInProgress;
 impl CaptureInProgress {
     pub(crate) fn start() -> Self {
         CAPTURES_IN_PROGRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        note_activity();
         CaptureInProgress
     }
+}
+
+/// Counts captures, screen OCRs and recordings ever started. Check for Updates… compares it to
+/// see one that started and ended while it was not looking (update.rs)
+static ACTIVITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn note_activity() {
+    ACTIVITY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(crate) fn activity_generation() -> u64 {
+    ACTIVITY.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 impl Drop for CaptureInProgress {
@@ -714,6 +727,12 @@ impl Drop for CaptureInProgress {
 
 pub(crate) fn is_capture_in_progress() -> bool {
     CAPTURES_IN_PROGRESS.load(std::sync::atomic::Ordering::SeqCst) > 0
+}
+
+/// A capture, screen OCR or recording (including choosing its area, the countdown and exporting)
+/// is going on. Nothing may appear on screen then (⌘Q in quit.rs, Check for Updates… in update.rs)
+pub(crate) fn is_capturing_or_recording(app: &tauri::AppHandle) -> bool {
+    is_capture_in_progress() || video::is_recording(app) || video::is_selecting_region(app)
 }
 
 #[tauri::command]
@@ -1547,14 +1566,7 @@ fn set_app_menu(handle: &tauri::AppHandle) -> tauri::Result<()> {
         None::<&str>,
     )?;
 
-    // Manual update check (update_check.rs)
-    let check_for_updates = MenuItem::with_id(
-        handle,
-        update_check::MENU_ID,
-        "Check for Updates…",
-        true,
-        None::<&str>,
-    )?;
+    let check_for_updates = update::menu_item(handle)?;
 
     let install_cli = MenuItem::with_id(
         handle,
@@ -1665,11 +1677,13 @@ pub fn run() {
         .manage(pin::PinStore::default())
         .manage(agent_process::AgentState::default())
         .manage(region_capture::RegionCaptureState::default())
+        .manage(update::UpdateState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_drag::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
             // --capture-screen-text: run headless OCR in the existing instance
             if args.iter().any(|a| a == "--capture-screen-text") {
@@ -1747,8 +1761,8 @@ pub fn run() {
                     let _ = about::open_window(app);
                 } else if event.id() == licenses::MENU_ID {
                     let _ = licenses::open_window(app);
-                } else if event.id() == update_check::MENU_ID {
-                    update_check::start(app);
+                } else if event.id() == update::MENU_ID {
+                    update::check(app);
                 } else if event.id() == MENU_INSTALL_CLI {
                     // Only in the macOS app menu (set_app_menu)
                     #[cfg(target_os = "macos")]
@@ -1893,7 +1907,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update_check::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop])
+        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -1906,6 +1920,8 @@ pub fn run() {
                     // Wait until the chat agents are gone (SIGTERM, then SIGKILL): a process left
                     // behind would keep running the user's CLI with nobody attached
                     agent_process::stop_all_and_wait(app);
+                    #[cfg(target_os = "macos")]
+                    update::relaunch_if_requested(app);
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {

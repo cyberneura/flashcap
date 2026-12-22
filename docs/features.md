@@ -16,6 +16,7 @@ must not be shared, and drag the result into Slack or another app. This page sho
 - [Copy the text on the screen](#copy-the-text-on-the-screen)
 - [Drag the result straight into Slack](#drag-the-result-straight-into-slack)
 - [Record part of the screen as MP4 or GIF](#record-part-of-the-screen-as-mp4-or-gif)
+- [Update from inside the app](#update-from-inside-the-app)
 
 ## Point at things with boxes, text and arrows that bend
 
@@ -119,3 +120,9 @@ Retina display are made half size only for the copies that leave the app; the sa
 On macOS, Flashcap records an area, a window or the whole screen. Afterwards you can cut the start and the end,
 and save it as MP4 or as an animated GIF (with the frame rate and half size options). Saving a video needs
 `ffmpeg`.
+
+## Update from inside the app
+
+**Check for Updates…** (the Flashcap menu on macOS, or the About section of Preferences) looks for a newer release
+on GitHub only when you choose it. If there is one, **Install and Restart** downloads it, checks its signature,
+installs it and opens the new version.

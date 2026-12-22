@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
   import { homeDir } from "@tauri-apps/api/path";
   import { open, confirm } from "@tauri-apps/plugin-dialog";
   import { Toaster, toast } from "svelte-sonner";
@@ -38,11 +39,22 @@
   let shellCommands = $state<ShellCommand[]>([]);
   // Do not write until the config file has been read (writing when it cannot be read would overwrite the existing settings)
   let loaded = $state(false);
+  // Follows the progress of Check for Updates… (src-tauri/src/update.rs). On Windows this button
+  // is the only place it shows
+  let updateLabel = $state("Check for Updates…");
+  let updateBusy = $state(false);
 
   onMount(() => {
     init();
     window.addEventListener("beforeunload", flushConfig);
-    return () => window.removeEventListener("beforeunload", flushConfig);
+    const unlistenUpdate = listen<{ label: string; busy: boolean }>("update-status", (event) => {
+      updateLabel = event.payload.label;
+      updateBusy = event.payload.busy;
+    });
+    return () => {
+      window.removeEventListener("beforeunload", flushConfig);
+      unlistenUpdate.then((unlisten) => unlisten());
+    };
   });
 
   async function init() {
@@ -234,8 +246,8 @@
     }
   }
 
-  // Manual update check. The result is shown in a native dialog (src-tauri/src/update_check.rs).
-  // Windows has no app menu, so this is the only entry point
+  // The dialogs are native (src-tauri/src/update.rs). Windows has no app menu, so this is the only
+  // entry point there
   async function checkForUpdates() {
     try {
       await invoke("check_for_updates");
@@ -607,13 +619,14 @@
     <div class="flex items-center gap-3 px-3 py-2.5">
       <div class="flex-1">
         <div class="text-sm font-medium">Updates</div>
-        <div class="text-xs text-gray-500 mt-0.5">Checks GitHub for a newer release only when you click</div>
+        <div class="text-xs text-gray-500 mt-0.5">Checks GitHub for a newer release only when you click, and installs it if you agree</div>
       </div>
       <button
-        class="px-3.5 py-1.5 bg-[#2d2d2d] hover:bg-[#3d3d3d] text-white text-[13px] rounded-md cursor-pointer whitespace-nowrap border border-[#3d3d3d]"
+        class="px-3.5 py-1.5 bg-[#2d2d2d] hover:bg-[#3d3d3d] disabled:opacity-60 disabled:cursor-default disabled:hover:bg-[#2d2d2d] text-white text-[13px] rounded-md cursor-pointer whitespace-nowrap border border-[#3d3d3d]"
         onclick={checkForUpdates}
+        disabled={updateBusy}
       >
-        Check for Updates…
+        {updateLabel}
       </button>
     </div>
   </section>

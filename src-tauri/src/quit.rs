@@ -50,7 +50,7 @@ pub fn watch_command_q(app: &AppHandle) {
         // is going on, ⌘Q does nothing: showing the main window and a sheet would land in the
         // picture, and the area overlays sit above the main window and would hide the sheet.
         // Stop the operation first (or use the menu's Quit)
-        if busy(&app) {
+        if crate::is_capturing_or_recording(&app) {
             return null_mut();
         }
         if asking.load(Ordering::Acquire) {
@@ -108,12 +108,6 @@ fn main_window_sheet(app: &AppHandle) -> Option<bool> {
     // SAFETY: ns_window() returns the window's live NSWindow, and the monitor runs on the main thread
     let window = unsafe { &*(pointer as *const NSWindow) };
     Some(window.attachedSheet().is_some())
-}
-
-fn busy(app: &AppHandle) -> bool {
-    crate::is_capture_in_progress()
-        || crate::video::is_recording(app)
-        || crate::video::is_selecting_region(app)
 }
 
 fn ask(app: &AppHandle, asking: Arc<AtomicBool>) {
