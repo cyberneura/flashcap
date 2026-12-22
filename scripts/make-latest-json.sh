@@ -90,14 +90,18 @@ const entry = (file, suffix) => {
   if (!crypto.verify(null, Buffer.concat([sig.subarray(10), trusted]), publicKey, global)) {
     throw new Error(`${name}.sig: the trusted comment signature does not verify`);
   }
-  // The plugin refuses the update if the trusted comment has a version: that differs from
-  // latest.json's version (it accepts signatures without one; tauri-cli's bundler adds it)
+  // The plugin refuses the update if the trusted comment's version: differs from latest.json's
+  // version, and with requireSignedVersion also when there is none (tauri-cli's bundler adds it
+  // from 2.11.5 on)
   const signedVersion = trusted
     .toString("utf8")
     .split("\t")
     .find((field) => field.startsWith("version:"))
     ?.slice("version:".length);
-  if (signedVersion !== undefined && signedVersion.replace(/^v+/, "") !== version.replace(/^v+/, "")) {
+  if (signedVersion === undefined) {
+    throw new Error(`${name} has no version in its trusted comment`);
+  }
+  if (signedVersion.replace(/^v+/, "") !== version.replace(/^v+/, "")) {
     throw new Error(`${name} was signed for version ${signedVersion}, not ${version}`);
   }
   return { signature, url: `${base.replace(/\/+$/, "")}/${encodeURIComponent(name)}` };

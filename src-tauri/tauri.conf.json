@@ -37,7 +37,8 @@
     },
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5RkRDMDU0RUY5RkEyQTEKUldTaG9wL3ZWTUQ5K1JnanFnVUVPMUd2NW9lTEdTTHZaSC9BNktiMmg4WFhDN3BETjNiZTIvcEYK",
-      "endpoints": ["https://github.com/cyberneura/flashcap/releases/latest/download/latest.json"]
+      "endpoints": ["https://github.com/cyberneura/flashcap/releases/latest/download/latest.json"],
+      "requireSignedVersion": true
     }
   },
   "bundle": {

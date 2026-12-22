@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::menu::MenuItem;
@@ -25,8 +25,6 @@ const STATUS_EVENT: &str = "update-status";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const IDLE_POLL: Duration = Duration::from_millis(500);
-/// How often the download looks for a capture or recording started meanwhile
-const BUSY_SAMPLE: Duration = Duration::from_millis(200);
 const LOST_NOTE: &str = "Anything not saved from the open image or recording is lost.";
 
 /// Set right before exiting for the new version; `relaunch_if_requested` acts on it in
@@ -105,17 +103,17 @@ pub fn check(app: &AppHandle) {
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let outcome = run(&app).await;
+        // The run stays busy until its error is dismissed, so it cannot pop up over a later run
+        if let Err(text) = run(&app).await {
+            wait_until_idle(&app).await;
+            let dialog = message(&app, text)
+                .title("Could not update Flashcap")
+                .kind(MessageDialogKind::Error);
+            let _ = tauri::async_runtime::spawn_blocking(move || dialog.blocking_show()).await;
+        }
         let state = app.state::<UpdateState>();
         state.show(&app, IDLE_LABEL, true);
         state.busy.store(false, Ordering::Release);
-        if let Err(text) = outcome {
-            wait_until_idle(&app).await;
-            message(&app, text)
-                .title("Could not update Flashcap")
-                .kind(MessageDialogKind::Error)
-                .show(|_| {});
-        }
     });
 }
 
@@ -152,6 +150,10 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         "Flashcap {} is available. You have {}.\n\nDownload it, install it and restart Flashcap now? {LOST_NOTE}",
         update.version, update.current_version
     );
+    // Restarting ends a recording and drops a finished one that has not been exported yet. The
+    // user agrees with what is on screen now; anything started after this has to be asked about
+    // again before installing and before restarting
+    let mut since = crate::activity_generation();
     if !ask(app, "A new version of Flashcap is available", question, "Install and Restart").await {
         return Ok(());
     }
@@ -160,18 +162,10 @@ async fn run(app: &AppHandle) -> Result<(), String> {
     state.show(app, "Downloading Update…", false);
     let mut received: u64 = 0;
     let mut shown_percent = None;
-    // A recording made and stopped during the download is no longer "in progress" afterwards, but
-    // its unexported result would be lost on restart, so it is noticed while it happens
-    let mut disturbed = false;
-    let mut sampled = Instant::now();
     let bytes = update
         .download(
             |chunk, total| {
                 received += chunk as u64;
-                if sampled.elapsed() >= BUSY_SAMPLE {
-                    sampled = Instant::now();
-                    disturbed |= crate::is_capturing_or_recording(app);
-                }
                 let Some(total) = total.filter(|t| *t > 0) else {
                     return;
                 };
@@ -186,20 +180,21 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         .await
         .map_err(|e| format!("Could not download Flashcap {}: {e}", update.version))?;
 
-    // Restarting would end a recording, or drop a finished one that has not been exported yet.
-    // Whatever started during the download comes first, and the user is asked again afterwards
-    disturbed |= crate::is_capturing_or_recording(app);
-    while disturbed {
-        state.show(app, "Waiting to Install Update…", false);
-        wait_until_idle(app).await;
-        let question = format!(
-            "Flashcap {} has been downloaded.\n\nInstall it and restart Flashcap now? {LOST_NOTE}",
-            update.version
-        );
-        if !ask(app, "The update is ready", question, "Install and Restart").await {
-            return Ok(());
-        }
-        disturbed = crate::is_capturing_or_recording(app);
+    let question = format!(
+        "Flashcap {} has been downloaded.\n\nInstall it and restart Flashcap now? {LOST_NOTE}",
+        update.version
+    );
+    if !confirm_when_quiet(
+        app,
+        &mut since,
+        "Waiting to Install Update…",
+        "The update is ready",
+        &question,
+        "Install and Restart",
+    )
+    .await
+    {
+        return Ok(());
     }
 
     state.show(app, "Installing Update…", false);
@@ -211,22 +206,50 @@ async fn run(app: &AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     open_bundle_to_everyone();
 
-    // Something started while installing: the new version is in place and runs from the next
-    // launch, so the restart can wait or be skipped
-    if crate::is_capturing_or_recording(app) {
-        state.show(app, "Waiting to Restart…", false);
-        wait_until_idle(app).await;
-        let question = format!(
-            "Flashcap {} has been installed and runs from the next launch.\n\nRestart Flashcap now? {LOST_NOTE}",
-            update.version
-        );
-        if !ask(app, "Restart Flashcap?", question, "Restart Now").await {
-            return Ok(());
-        }
+    // The new version is in place and runs from the next launch, so the restart can wait or be
+    // skipped
+    let question = format!(
+        "Flashcap {} has been installed and runs from the next launch.\n\nRestart Flashcap now? {LOST_NOTE}",
+        update.version
+    );
+    if !confirm_when_quiet(
+        app,
+        &mut since,
+        "Waiting to Restart…",
+        "Restart Flashcap?",
+        &question,
+        "Restart Now",
+    )
+    .await
+    {
+        return Ok(());
     }
 
     restart(app);
     Ok(())
+}
+
+/// True at once when nothing runs and nothing has started since `since`. Otherwise waits until
+/// nothing runs and asks, again for whatever starts while the question is open; false for Later
+async fn confirm_when_quiet(
+    app: &AppHandle,
+    since: &mut u64,
+    waiting_label: &str,
+    title: &str,
+    question: &str,
+    yes: &str,
+) -> bool {
+    loop {
+        if !crate::is_capturing_or_recording(app) && crate::activity_generation() == *since {
+            return true;
+        }
+        app.state::<UpdateState>().show(app, waiting_label, false);
+        wait_until_idle(app).await;
+        *since = crate::activity_generation();
+        if !ask(app, title, question.to_string(), yes).await {
+            return false;
+        }
+    }
 }
 
 /// tauri-plugin-updater 2.12 moves its temp directory (created 0700) into place as the bundle,

@@ -342,6 +342,7 @@ pub fn open_region_selector(
     if crate::is_capture_in_progress() {
         return Err("A capture is in progress".to_string());
     }
+    crate::note_activity();
     let result = open_region_selector_impl(&app, delay_seconds);
     if result.is_err() {
         // On failure: close the overlays already created and reliably restore the main window and
@@ -531,6 +532,7 @@ pub fn start_video_recording(
     if !cfg!(target_os = "macos") {
         return Err("Screen recording is only available on macOS".to_string());
     }
+    crate::note_activity();
     // The upper bound is a defensive value that even the largest display setups do not reach
     if !(1..=16384).contains(&width) || !(1..=16384).contains(&height) {
         return Err("Invalid recording region".to_string());

@@ -1045,6 +1045,9 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
 - **Only when chosen.** No check at startup or on a schedule. It reads `plugins.updater.endpoints` in `tauri.conf.json`
   (`releases/latest/download/latest.json`), asks "Install and Restart / Later", downloads, verifies against
   `plugins.updater.pubkey`, installs and restarts. Nothing is downloaded without the user's yes.
+- **`plugins.updater.requireSignedVersion` is on**: an update whose signature carries no `version:` matching latest.json is
+  refused (a versionless signature would skip that check and allow a rollback), so releases need `@tauri-apps/cli` 2.11.5 or
+  later, and `scripts/make-latest-json.sh` stops a release whose signature has no version.
 - **Progress is the menu item's own label** (`Checking for Updates…`, `Downloading Update… NN%`, `Installing Update…`), disabled
   while it runs. The same text goes to Preferences as the `update-status` event (`{ label, busy }`), so the button there shows it
   too (the only progress display on Windows). Preferences opened mid-run starts with the idle label; clicking it makes Rust send
@@ -1055,10 +1058,12 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
 - **Never on top of a capture or recording** (`is_capturing_or_recording` in lib.rs, shared with ⌘Q): a click then does nothing,
   like the menu bar icon's items; a result dialog waits until it is over (a dialog would land in the picture). Restarting would
   end a recording or drop a finished one that has not been exported yet, so:
-  - the download samples the state every 200 ms; if a capture or recording happened during it (even one already stopped), it
-    waits until nothing runs (label `Waiting to Install Update…`) and asks again before installing;
-  - if one started while installing, the new version is already in place: it waits (`Waiting to Restart…`) and asks
-    "Restart Now / Later" (Later keeps the old version running until the next launch).
+  - `activity_generation()` in lib.rs counts every capture, screen OCR and recording started (`CaptureInProgress::start`,
+    `open_region_selector`, `start_video_recording`). It is noted when the first question is shown; if it moved or something
+    runs before installing, it waits until nothing runs (label `Waiting to Install Update…`) and asks again, and the same
+    before restarting (`Waiting to Restart…`, "Restart Now / Later"; Later keeps the old version running until the next
+    launch). Whatever starts while such a question is open makes it ask once more.
+- A failed run keeps the item disabled until its error dialog is closed.
 - **A development build refuses** (macOS, not inside a `.app`, `cli_install::running_app_bundle`): the plugin would replace the
   executable's folder (`target/debug`) with the downloaded bundle.
 - **Dialogs get a parent**: the focused one of main / Preferences, else whichever is on screen (not hidden or minimized; the main

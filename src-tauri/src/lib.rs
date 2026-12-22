@@ -702,8 +702,21 @@ pub(crate) struct CaptureInProgress;
 impl CaptureInProgress {
     pub(crate) fn start() -> Self {
         CAPTURES_IN_PROGRESS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        note_activity();
         CaptureInProgress
     }
+}
+
+/// Counts captures, screen OCRs and recordings ever started. Check for Updates… compares it to
+/// see one that started and ended while it was not looking (update.rs)
+static ACTIVITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn note_activity() {
+    ACTIVITY.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub(crate) fn activity_generation() -> u64 {
+    ACTIVITY.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 impl Drop for CaptureInProgress {
