@@ -198,11 +198,24 @@ async fn run(app: &AppHandle) -> Result<(), String> {
     }
 
     state.show(app, "Installing Update…", false);
-    // On Windows this does not return: the plugin starts the NSIS installer (which relaunches
-    // Flashcap with the launch arguments when it is done) and exits the process
-    update
-        .install(bytes)
-        .map_err(|e| format!("Could not install Flashcap {}: {e}", update.version))?;
+    // On Windows this does not return when it works: the plugin starts the NSIS installer (which
+    // relaunches Flashcap with the launch arguments when it is done) and exits the process
+    if let Err(e) = update.install(bytes) {
+        let text = format!("Could not install Flashcap {}: {e}", update.version);
+        // The plugin runs cleanup_before_exit before it starts the installer, so the tray icon and
+        // the single-instance lock are already gone and this process cannot go on as before
+        #[cfg(windows)]
+        {
+            let dialog = message(app, format!("{text}\n\nFlashcap closes now. Open it again."))
+                .title("Could not update Flashcap")
+                .kind(MessageDialogKind::Error);
+            let _ = tauri::async_runtime::spawn_blocking(move || dialog.blocking_show()).await;
+            app.exit(0);
+            return Ok(());
+        }
+        #[cfg(not(windows))]
+        return Err(text);
+    }
 
     // The new version is in place and runs from the next launch, so the restart can wait or be
     // skipped

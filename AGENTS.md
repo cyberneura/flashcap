@@ -1077,7 +1077,9 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
   process has just bound. The open image is not reopened: anything not saved from the open image or recording is lost, as with
   ⌘Q, and the question says so.
 - **On Windows** the plugin runs the NSIS installer and exits the process (`install` does not return). The installer relaunches
-  Flashcap with the original launch arguments; the plugin does not let them be replaced.
+  Flashcap with the original launch arguments; the plugin does not let them be replaced. The plugin runs `cleanup_before_exit`
+  (tray icon, single-instance lock) before it starts the installer, so when the installer cannot start, Flashcap shows the error
+  and exits instead of going on without them.
 - Only release builds make the signed update files: `src-tauri/tauri.release.conf.json` (passed with `--config` in CI) turns on
   `bundle.createUpdaterArtifacts`. It stays out of `tauri.conf.json` because the bundler then requires `TAURI_SIGNING_PRIVATE_KEY`,
   and local builds (`pnpm tauri build`, `pnpm local-deploy`) would fail. On macOS the update file is `Flashcap.app.tar.gz`, made
