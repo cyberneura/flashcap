@@ -37,12 +37,8 @@ tokio = { version = "1", features = ["process", "time", "sync"] }
 tauri-plugin-deep-link = "2.4.7"
 # Keeps canonicalize from returning \\?\-prefixed paths on Windows (load_image_result in lib.rs)
 dunce = "1"
-# Releases API calls for Check for Updates… (update_check.rs). Like queryfolio, uses
-# rustls so that openssl / native-tls are not pulled in
-reqwest = { version = "0.12", default-features = false, features = [
-  "json",
-  "rustls-tls",
-] }
+# 2.13 and later require tauri 2.12
+tauri-plugin-updater = "~2.12.0"
 
 # Reads the MCP server names in ~/.codex/config.toml when launching Codex for the AI chat (agent_process.rs)
 toml = "0.9"

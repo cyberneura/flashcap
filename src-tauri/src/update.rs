@@ -1,0 +1,312 @@
+//! Check for Updates… (tauri-plugin-updater; everything runs in Rust, the webview has no updater
+//! permission).
+//!
+//! Entry points: the macOS app menu (below Third-Party Licenses) and the button in the About section
+//! of Preferences (`check_for_updates`; the only one on Windows, which has no app menu). Nothing is
+//! checked unless one of them is chosen.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::menu::MenuItem;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
+use tauri_plugin_dialog::{DialogExt, MessageDialogBuilder, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_updater::UpdaterExt;
+
+pub const MENU_ID: &str = "check-for-updates";
+const IDLE_LABEL: &str = "Check for Updates…";
+/// Received by Preferences, whose button is the progress display on Windows
+const STATUS_EVENT: &str = "update-status";
+// The plugin has no timeout by default, so a stalled connection leaves the menu disabled for good.
+// reqwest's timeout covers the whole request until the body is read, so the download one is long
+// enough to finish on a slow line
+const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+const IDLE_POLL: Duration = Duration::from_millis(500);
+/// How often the download looks for a capture or recording started meanwhile
+const BUSY_SAMPLE: Duration = Duration::from_millis(200);
+const LOST_NOTE: &str = "Anything not saved from the open image or recording is lost.";
+
+/// Set right before exiting for the new version; `relaunch_if_requested` acts on it in
+/// `RunEvent::Exit`
+static RELAUNCH: AtomicBool = AtomicBool::new(false);
+
+#[derive(Clone, Serialize)]
+struct Status {
+    label: String,
+    busy: bool,
+}
+
+/// The menu item and the Preferences button double as the progress display: nothing else is on
+/// screen during the download, and keeping them disabled stops a second run from starting
+#[derive(Default)]
+pub struct UpdateState {
+    item: Mutex<Option<MenuItem<Wry>>>,
+    status: Mutex<Option<Status>>,
+    busy: AtomicBool,
+}
+
+impl UpdateState {
+    fn show(&self, app: &AppHandle, text: &str, enabled: bool) {
+        if let Some(item) = self.item.lock().ok().and_then(|item| item.clone()) {
+            let _ = item.set_text(text);
+            let _ = item.set_enabled(enabled);
+        }
+        let status = Status {
+            label: text.to_string(),
+            busy: !enabled,
+        };
+        // Emitted under the lock, so a `resend` cannot deliver an older status after this one
+        if let Ok(mut current) = self.status.lock() {
+            let _ = app.emit_to("preferences", STATUS_EVENT, status.clone());
+            *current = Some(status);
+        }
+    }
+
+    /// Preferences opened during a run starts with the idle label; a click there sends it the
+    /// current one
+    fn resend(&self, app: &AppHandle) {
+        if let Ok(current) = self.status.lock() {
+            if let Some(status) = current.as_ref() {
+                let _ = app.emit_to("preferences", STATUS_EVENT, status.clone());
+            }
+        }
+    }
+}
+
+pub fn menu_item(app: &AppHandle) -> tauri::Result<MenuItem<Wry>> {
+    let item = MenuItem::with_id(app, MENU_ID, IDLE_LABEL, true, None::<&str>)?;
+    if let Ok(mut slot) = app.state::<UpdateState>().item.lock() {
+        *slot = Some(item.clone());
+    }
+    Ok(item)
+}
+
+/// The Check for Updates… button in Preferences
+#[tauri::command]
+pub fn check_for_updates(app: AppHandle) {
+    check(&app);
+}
+
+pub fn check(app: &AppHandle) {
+    let state = app.state::<UpdateState>();
+    // Clicks queued before the item was disabled must not start a second run
+    if state.busy.swap(true, Ordering::AcqRel) {
+        state.resend(app);
+        return;
+    }
+    // A dialog now would land in the capture or recording, the same reason ⌘Q and the menu bar
+    // icon's menu do nothing then
+    if crate::is_capturing_or_recording(app) {
+        state.busy.store(false, Ordering::Release);
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let outcome = run(&app).await;
+        let state = app.state::<UpdateState>();
+        state.show(&app, IDLE_LABEL, true);
+        state.busy.store(false, Ordering::Release);
+        if let Err(text) = outcome {
+            wait_until_idle(&app).await;
+            message(&app, text)
+                .title("Could not update Flashcap")
+                .kind(MessageDialogKind::Error)
+                .show(|_| {});
+        }
+    });
+}
+
+async fn run(app: &AppHandle) -> Result<(), String> {
+    // Outside a .app the plugin would replace the executable's folder (target/debug) with the
+    // new bundle
+    #[cfg(target_os = "macos")]
+    if crate::cli_install::running_app_bundle().is_none() {
+        return Err("Check for Updates… works only in Flashcap installed as an app.".to_string());
+    }
+    let state = app.state::<UpdateState>();
+    state.show(app, "Checking for Updates…", false);
+
+    let update = app
+        .updater_builder()
+        .timeout(CHECK_TIMEOUT)
+        .build()
+        .map_err(|e| format!("Could not check for updates: {e}"))?
+        .check()
+        .await
+        .map_err(|e| format!("Could not check for updates: {e}"))?;
+    // A capture may have started from the menu bar icon or a launcher while checking
+    wait_until_idle(app).await;
+    let Some(mut update) = update else {
+        let current = app.package_info().version.to_string();
+        message(app, format!("Flashcap {current} is the newest version."))
+            .title("You're up to date")
+            .kind(MessageDialogKind::Info)
+            .show(|_| {});
+        return Ok(());
+    };
+
+    let question = format!(
+        "Flashcap {} is available. You have {}.\n\nDownload it, install it and restart Flashcap now? {LOST_NOTE}",
+        update.version, update.current_version
+    );
+    if !ask(app, "A new version of Flashcap is available", question, "Install and Restart").await {
+        return Ok(());
+    }
+
+    update.timeout = Some(DOWNLOAD_TIMEOUT);
+    state.show(app, "Downloading Update…", false);
+    let mut received: u64 = 0;
+    let mut shown_percent = None;
+    // A recording made and stopped during the download is no longer "in progress" afterwards, but
+    // its unexported result would be lost on restart, so it is noticed while it happens
+    let mut disturbed = false;
+    let mut sampled = Instant::now();
+    let bytes = update
+        .download(
+            |chunk, total| {
+                received += chunk as u64;
+                if sampled.elapsed() >= BUSY_SAMPLE {
+                    sampled = Instant::now();
+                    disturbed |= crate::is_capturing_or_recording(app);
+                }
+                let Some(total) = total.filter(|t| *t > 0) else {
+                    return;
+                };
+                let percent = (received * 100 / total).min(100);
+                if shown_percent != Some(percent) {
+                    shown_percent = Some(percent);
+                    state.show(app, &format!("Downloading Update… {percent}%"), false);
+                }
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("Could not download Flashcap {}: {e}", update.version))?;
+
+    // Restarting would end a recording, or drop a finished one that has not been exported yet.
+    // Whatever started during the download comes first, and the user is asked again afterwards
+    disturbed |= crate::is_capturing_or_recording(app);
+    while disturbed {
+        state.show(app, "Waiting to Install Update…", false);
+        wait_until_idle(app).await;
+        let question = format!(
+            "Flashcap {} has been downloaded.\n\nInstall it and restart Flashcap now? {LOST_NOTE}",
+            update.version
+        );
+        if !ask(app, "The update is ready", question, "Install and Restart").await {
+            return Ok(());
+        }
+        disturbed = crate::is_capturing_or_recording(app);
+    }
+
+    state.show(app, "Installing Update…", false);
+    // On Windows this does not return: the plugin starts the NSIS installer (which relaunches
+    // Flashcap with the launch arguments when it is done) and exits the process
+    update
+        .install(bytes)
+        .map_err(|e| format!("Could not install Flashcap {}: {e}", update.version))?;
+    #[cfg(target_os = "macos")]
+    open_bundle_to_everyone();
+
+    // Something started while installing: the new version is in place and runs from the next
+    // launch, so the restart can wait or be skipped
+    if crate::is_capturing_or_recording(app) {
+        state.show(app, "Waiting to Restart…", false);
+        wait_until_idle(app).await;
+        let question = format!(
+            "Flashcap {} has been installed and runs from the next launch.\n\nRestart Flashcap now? {LOST_NOTE}",
+            update.version
+        );
+        if !ask(app, "Restart Flashcap?", question, "Restart Now").await {
+            return Ok(());
+        }
+    }
+
+    restart(app);
+    Ok(())
+}
+
+/// tauri-plugin-updater 2.12 moves its temp directory (created 0700) into place as the bundle,
+/// which leaves the app unlaunchable for the other accounts on the Mac
+#[cfg(target_os = "macos")]
+fn open_bundle_to_everyone() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(bundle) = crate::cli_install::running_app_bundle() else {
+        return;
+    };
+    if let Ok(metadata) = std::fs::symlink_metadata(&bundle) {
+        if metadata.is_dir() && metadata.permissions().mode() & 0o777 == 0o700 {
+            let _ = std::fs::set_permissions(&bundle, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+}
+
+/// restart() relaunches with the launch arguments: after a cold start with `--capture` the new
+/// version would open with a capture. The new process is started without arguments instead, once
+/// this one is past `RunEvent::Exit` (`relaunch_if_requested`)
+#[cfg(target_os = "macos")]
+fn restart(app: &AppHandle) {
+    RELAUNCH.store(true, Ordering::Release);
+    app.exit(0);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn restart(app: &AppHandle) {
+    app.restart();
+}
+
+/// Called from `RunEvent::Exit`. Starting the new process any earlier would race the
+/// single-instance plugin: before its socket is removed the new process hands itself over to this
+/// one and exits, and after the new one has bound the socket this one's exit would delete it
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn relaunch_if_requested() {
+    if RELAUNCH.load(Ordering::Acquire) {
+        if let Err(e) = crate::cli_install::relaunch() {
+            eprintln!("[update] could not start the new version: {e}");
+        }
+    }
+}
+
+async fn wait_until_idle(app: &AppHandle) {
+    while crate::is_capturing_or_recording(app) {
+        tokio::time::sleep(IDLE_POLL).await;
+    }
+}
+
+async fn ask(app: &AppHandle, title: &str, text: String, yes: &str) -> bool {
+    let dialog = message(app, text)
+        .title(title)
+        .buttons(MessageDialogButtons::OkCancelCustom(yes.into(), "Later".into()));
+    tauri::async_runtime::spawn_blocking(move || dialog.blocking_show())
+        .await
+        .unwrap_or(false)
+}
+
+/// Without a parent, macOS shows a CFUserNotification system alert at a place unrelated to the
+/// Flashcap windows (sometimes on another display). A sheet makes clear which app it is about
+fn message(app: &AppHandle, text: String) -> MessageDialogBuilder<Wry> {
+    let builder = app.dialog().message(text);
+    match parent_window(app) {
+        Some(window) => builder.parent(&window),
+        None => builder,
+    }
+}
+
+/// The main window or Preferences, whichever is focused, else whichever is on screen. The main
+/// window is hidden while Flashcap stays in the menu bar, and a sheet on a hidden or minimized
+/// window would never be seen
+fn parent_window(app: &AppHandle) -> Option<WebviewWindow> {
+    let shown: Vec<WebviewWindow> = ["main", "preferences"]
+        .into_iter()
+        .filter_map(|label| app.get_webview_window(label))
+        .filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false))
+        .collect();
+    shown
+        .iter()
+        .find(|w| w.is_focused().unwrap_or(false))
+        .or_else(|| shown.first())
+        .cloned()
+}

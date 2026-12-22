@@ -1035,26 +1035,59 @@ About section of Preferences (since Windows has no app menu). **Do not edit it b
 - The `@crabnebula/tauri-plugin-drag` npm package declares neither a license nor a repository in its package.json,
   so the script's `MISSING_METADATA` matches it to the Rust crate from the same repository.
 
-## Manual update check (src-tauri/src/update_check.rs)
+## Check for Updates (src-tauri/src/update.rs)
 
-"Check for Updates…" (CYBERNEURA-DEV-1127). A port of queryfolio's `update_check.rs` (CYBERNEURA-DEV-1079);
-the code is not shared (when fixing it, look at both). The entry points are the macOS app menu (directly below
-Third-Party Licenses) and a button in the About section of Preferences (the `check_for_updates` command; on Windows only the latter).
+`tauri-plugin-updater`, all in Rust: the webview has no updater permission and there is no npm package. The entry points are the
+macOS app menu (directly below Third-Party Licenses) and a button in the About section of Preferences (the `check_for_updates`
+command; on Windows, which has no app menu, the only one). The menu bar icon's menu does not have it: it has no About either,
+and on macOS the app menu is there while Flashcap stays in the menu bar.
 
-- It looks at `api.github.com/repos/cyberneura/flashcap/releases/latest` **only when chosen**. Do not add network access at startup or on a schedule.
-- It offers `brew upgrade --cask flashcap` only when running from a `.app` installed by the cask. The check is not whether a Caskroom exists, but
-  whether the place the cask installed to (the `target` of the app artifact in `brew info --cask --json=v2`; for older brew,
-  the appdir + name in `Caskroom/flashcap/.metadata/config.json`) matches the running bundle (canonicalized)
-  **including letter case**. In 0.8.3 the `.app` name changed from `flashcap.app` → `Flashcap.app`, so loosening this could
-  run brew for old versions too. **Do not use the output of `brew list --cask flashcap`** — the artifact list
-  (`/Applications/Flashcap.app (...)`) is only printed when stdout is a terminal; through a pipe you get the Caskroom find listing instead
-  (Homebrew's `cmd/list.rb`). queryfolio's update_check.rs relies on it, so for the same reason it may not be entering the brew path.
-- If the appdir was determined only by `HOMEBREW_CASK_OPTS` (present only in config.json's `env`), do not recommend brew. upgrade takes `env`
-  afresh from the runtime environment, so when invoked from the GUI it would reinstall into `/Applications` and the new version would not land where the app is running.
-- brew is run with `HOMEBREW_NO_ASK` / `HOMEBREW_NO_UPGRADE_QUIT_CASKS` / `HOMEBREW_AUTO_UPDATE_SECS=0`, and
-  once done it checks the installed version with `brew list --cask --versions` before recommending a restart.
-- HTTP uses reqwest (`default-features = false` + rustls). webpki-roots' CDLA-Permissive-2.0 is in `accepted` in `about.toml`.
-
+- **Only when chosen.** No check at startup or on a schedule. It reads `plugins.updater.endpoints` in `tauri.conf.json`
+  (`releases/latest/download/latest.json`), asks "Install and Restart / Later", downloads, verifies against
+  `plugins.updater.pubkey`, installs and restarts. Nothing is downloaded without the user's yes.
+- **Progress is the menu item's own label** (`Checking for Updates…`, `Downloading Update… NN%`, `Installing Update…`), disabled
+  while it runs. The same text goes to Preferences as the `update-status` event (`{ label, busy }`), so the button there shows it
+  too (the only progress display on Windows). Preferences opened mid-run starts with the idle label; clicking it makes Rust send
+  the current one again.
+- An `AtomicBool` (`UpdateState.busy`) stops a second run: clicks queued before the item was disabled still arrive.
+- **Timeouts**: 30 s for the check, 15 min for the download. The plugin has none by default, and a stalled connection would leave
+  the item disabled for good (reqwest's timeout covers the whole body, so the download one allows for a slow line).
+- **Never on top of a capture or recording** (`is_capturing_or_recording` in lib.rs, shared with ⌘Q): a click then does nothing,
+  like the menu bar icon's items; a result dialog waits until it is over (a dialog would land in the picture). Restarting would
+  end a recording or drop a finished one that has not been exported yet, so:
+  - the download samples the state every 200 ms; if a capture or recording happened during it (even one already stopped), it
+    waits until nothing runs (label `Waiting to Install Update…`) and asks again before installing;
+  - if one started while installing, the new version is already in place: it waits (`Waiting to Restart…`) and asks
+    "Restart Now / Later" (Later keeps the old version running until the next launch).
+- **A development build refuses** (macOS, not inside a `.app`, `cli_install::running_app_bundle`): the plugin would replace the
+  executable's folder (`target/debug`) with the downloaded bundle.
+- **Dialogs get a parent**: the focused one of main / Preferences, else whichever is on screen (not hidden or minimized; the main
+  window is hidden while resident). Without a parent rfd shows a `CFUserNotification` alert that is not tied to any window and can
+  open on another display; that is what happens when neither window is on screen.
+- **Restart on macOS starts the new version without arguments** (`cli_install::relaunch`, `open -n <bundle>`), not with
+  `AppHandle::restart()`, which reuses the launch arguments: after a cold start with `--capture` the new version would open with a
+  capture. It is started from `RunEvent::Exit` (`update::relaunch_if_requested`), after the single-instance plugin has removed its
+  socket: earlier, the new process would hand itself over to this one and exit; and if the new one bound the socket first, this
+  one's exit would delete it. The open image is not reopened: annotations that were not saved are lost, as with ⌘Q, and the
+  question says so.
+- **On Windows** the plugin runs the NSIS installer and exits the process (`install` does not return). The installer relaunches
+  Flashcap with the original launch arguments; the plugin does not let them be replaced.
+- Only release builds make the signed update files: `src-tauri/tauri.release.conf.json` (passed with `--config` in CI) turns on
+  `bundle.createUpdaterArtifacts`. It stays out of `tauri.conf.json` because the bundler then requires `TAURI_SIGNING_PRIVATE_KEY`,
+  and local builds (`pnpm tauri build`, `pnpm local-deploy`) would fail. On macOS the update file is `Flashcap.app.tar.gz`, made
+  only when `app` is in `--bundles`.
+- **The pubkey and its private key must never be swapped after a release.** Installed apps verify with the pubkey built into them,
+  so a new key pair means they can no longer update. Losing the private key (kept in 1Password and in the repository secrets) has
+  the same effect.
+- `tauri-plugin-updater` is held at `~2.12.0`: 2.13 and later require tauri 2.12. Its macOS install moves its temp directory
+  (mode 0700) into place as the bundle, so `open_bundle_to_everyone` sets 0755 afterwards (other accounts could not launch
+  the app). Later versions also swap the bundles atomically and keep the old app when the move fails; 2.12 deletes its backup
+  with its temp directory if the second rename fails. Moving to tauri 2.12 + updater 2.14 removes both.
+- To try it locally: make a throwaway key (`pnpm tauri signer generate --ci -p <pw> -w <file>`), build the new version with
+  `TAURI_SIGNING_PRIVATE_KEY=<file>` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD=<pw>`, `--bundles app --config src-tauri/tauri.release.conf.json`
+  and a `--config` file that sets that key's `pubkey`; build the old one with a lower `version`, an `http://127.0.0.1:<port>/latest.json`
+  endpoint and `dangerousInsecureTransportProtocol: true`. Serve a hand-written `latest.json` (`darwin-aarch64` / `darwin-x86_64` with
+  the `.app.tar.gz` URL and the contents of its `.sig`) and the `.app.tar.gz`.
 ## Installing the `flashcap` command (src-tauri/src/cli_install.rs)
 
 `Install Command Line Tools…` in the macOS app menu (below Check for Updates…)
@@ -1297,10 +1330,20 @@ checks the latest Release every hour, so nothing needs to be done from this side
 - **`workflow_dispatch` is kept for rerunning failed runs**. It goes through `plan`, so it cannot publish an already-published version,
   and `plan` rejects dispatches from refs other than main.
 - **Builds macOS and Windows** (the build matrix). macOS is
-  `Flashcap_<version>_universal.dmg` from `--target universal-apple-darwin --bundles dmg`
-  (x86_64 + arm64, signed + notarized). Windows is
-  `Flashcap_<version>_x64-setup.exe` from `--bundles nsis` (unsigned). test also runs on the same two-OS matrix.
-  The Apple secrets are passed only to the macOS steps.
+  `Flashcap_<version>_universal.dmg` from `--target universal-apple-darwin --bundles app,dmg`
+  (x86_64 + arm64, signed + notarized) plus the update file `Flashcap_<version>_universal.app.tar.gz` and its `.sig`
+  (uploaded under that name from `bundle/macos/Flashcap.app.tar.gz`). Windows is
+  `Flashcap_<version>_x64-setup.exe` and its `.sig` from `--bundles nsis` (unsigned). Both pass
+  `--config src-tauri/tauri.release.conf.json` (see Check for Updates). test also runs on the same two-OS matrix.
+  The Apple secrets are passed only to the macOS steps; the updater key `TAURI_SIGNING_PRIVATE_KEY` /
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to both, and a step stops the build first when either is missing.
+- **latest.json is made by the publish job**, not by tauri-action (`includeUpdaterJson: false`; only the Windows leg runs
+  tauri-action, so its file would list Windows alone). It takes the draft's update files and `.sig`s (exactly one of each),
+  and `scripts/make-latest-json.sh` verifies every signature against `plugins.updater.pubkey` in `tauri.conf.json` (key id,
+  Ed25519 over the file, the trusted comment and its `version:`) before writing `darwin-aarch64` / `darwin-x86_64` (the one
+  universal file) and `windows-x86_64`. A private key that does not match the pubkey is only a warning in the build, so this is
+  the check that stops such a release. It is attached to the draft (still checked to be a draft; a `latest.json` from an earlier
+  attempt is replaced) before publishing, so the new version is visible to Check for Updates the moment it is published.
 - **macOS does not use tauri-action; build → dmg notarization → upload are separate steps**.
   The tauri CLI signs, notarizes and staples the `.app`, but only signs the dmg. Without notarizing the dmg,
   a downloaded dmg is `rejected / Unnotarized Developer ID` by
@@ -1317,8 +1360,9 @@ checks the latest Release every hour, so nothing needs to be done from this side
 - **The structure is draft → build → publish**. After build succeeds on all platforms, the publish job
   publishes with `gh release edit --draft=false --latest`. On failure it remains a draft.
 - **A released version is never published again**. `plan` does not let a published version go to build.
-  The macOS upload step checks that the release is still a draft before uploading and stops otherwise, but the Windows
-  tauri-action replaces same-named assets without looking at the publication state, so there only the `plan` decision protects it.
+  The macOS upload step checks that the release is still a draft before uploading and stops otherwise. The Windows
+  tauri-action replaces same-named assets without looking at the publication state, so a step checks the draft right before it;
+  a publication during that build is not caught.
   A draft left by a build failure (there is no tag yet, so it looks like 404 to `plan`) is refilled with the same version
   on the next push or dispatch (the `draft` job finds it in the list and reuses it, and
   tauri-action and the macOS upload step replace the same-named assets).
@@ -1358,8 +1402,10 @@ checks the latest Release every hour, so nothing needs to be done from this side
   `tauri.conf.json`. tauri-action reads the one in `tauri.conf.json`.
 - **Weakness**: `pnpm release` pushes directly to main. If branch protection (PR required) is enabled this script
   can no longer be used, but bumping the version in `tauri.conf.json` / `package.json` in a PR and merging it releases the same way.
-- Required GitHub Secrets (registered): `APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD` /
-  `APPLE_SIGNING_IDENTITY` / `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID`.
+- Required GitHub Secrets: `APPLE_CERTIFICATE` / `APPLE_CERTIFICATE_PASSWORD` /
+  `APPLE_SIGNING_IDENTITY` / `APPLE_ID` / `APPLE_PASSWORD` / `APPLE_TEAM_ID`, and the updater key
+  `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (kept in 1Password; losing it means installed apps can
+  no longer be updated).
   `APPLE_PASSWORD` is an app-specific password (notarization does not pass with the normal Apple ID password).
 
 ## Framework Note

@@ -78,6 +78,12 @@ pub fn run_client() -> i32 {
     }
 }
 
+/// Starts a new process of this app without arguments, for Check for Updates…. `-n` because this
+/// process is still running (exiting), and without it `open` would only bring it to the front
+pub fn relaunch() -> Result<(), String> {
+    launch_app(Launch::Args(Vec::new()))
+}
+
 fn launch_app(launch: Launch) -> Result<(), String> {
     let executable = std::env::current_exe()
         .and_then(|path| path.canonicalize())
@@ -121,6 +127,12 @@ fn launch_app(launch: Launch) -> Result<(), String> {
         return Err(format!("open exited with {status}"));
     }
     Ok(())
+}
+
+/// The `.app` this process runs from; None for a development build
+pub fn running_app_bundle() -> Option<PathBuf> {
+    let executable = std::env::current_exe().and_then(|path| path.canonicalize()).ok()?;
+    app_bundle(&executable)
 }
 
 /// The `<name>.app` of `<name>.app/Contents/MacOS/<executable>`

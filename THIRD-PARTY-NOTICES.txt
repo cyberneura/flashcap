@@ -2204,7 +2204,6 @@ License: Apache License 2.0
 
 Used by:
   dunce 1.0.5 (https://gitlab.com/kornelski/dunce)
-  ryu 1.0.23 (https://github.com/dtolnay/ryu)
   sync_wrapper 1.0.2 (https://github.com/Actyx/sync_wrapper)
 
 Apache License
@@ -2668,75 +2667,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 
 ================================================================================
-License: Community Data License Agreement Permissive 2.0
-
-Used by:
-  webpki-roots 1.0.11 (https://github.com/rustls/webpki-roots)
-
-# Community Data License Agreement - Permissive - Version 2.0
-
-This is the Community Data License Agreement - Permissive, Version
-2.0 (the "agreement"). Data Provider(s) and Data Recipient(s) agree
-as follows:
-
-## 1. Provision of the Data
-
-1.1. A Data Recipient may use, modify, and share the Data made
-available by Data Provider(s) under this agreement if that Data
-Recipient follows the terms of this agreement.
-
-1.2. This agreement does not impose any restriction on a Data
-Recipient's use, modification, or sharing of any portions of the
-Data that are in the public domain or that may be used, modified,
-or shared under any other legal exception or limitation.
-
-## 2. Conditions for Sharing Data
-
-2.1. A Data Recipient may share Data, with or without modifications, so
-long as the Data Recipient makes available the text of this agreement
-with the shared Data.
-
-## 3. No Restrictions on Results
-
-3.1. This agreement does not impose any restriction or obligations
-with respect to the use, modification, or sharing of Results.
-
-## 4. No Warranty; Limitation of Liability
-
-4.1. All Data Recipients receive the Data subject to the following
-terms:
-
-THE DATA IS PROVIDED ON AN "AS IS" BASIS, WITHOUT REPRESENTATIONS,
-WARRANTIES OR CONDITIONS OF ANY KIND, EITHER EXPRESS OR IMPLIED
-INCLUDING, WITHOUT LIMITATION, ANY WARRANTIES OR CONDITIONS OF TITLE,
-NON-INFRINGEMENT, MERCHANTABILITY OR FITNESS FOR A PARTICULAR PURPOSE.
-
-NO DATA PROVIDER SHALL HAVE ANY LIABILITY FOR ANY DIRECT, INDIRECT,
-INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING
-WITHOUT LIMITATION LOST PROFITS), HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE DATA OR RESULTS,
-EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGES.
-
-## 5. Definitions
-
-5.1. "Data" means the material received by a Data Recipient under
-this agreement.
-
-5.2. "Data Provider" means any person who is the source of Data
-provided under this agreement and in reliance on a Data Recipient's
-agreement to its terms.
-
-5.3. "Data Recipient" means any person who receives Data directly
-or indirectly from a Data Provider and agrees to the terms of this
-agreement.
-
-5.4. "Results" means any outcome obtained by computational analysis
-of Data, including for example machine learning models and models'
-insights.
-
-
-================================================================================
 License: ISC License
 
 Used by:
@@ -3080,6 +3010,7 @@ License: MIT License
 Used by:
   core-foundation-sys 0.8.7 (https://github.com/servo/core-foundation-rs)
   core-foundation 0.10.1 (https://github.com/servo/core-foundation-rs)
+  core-foundation 0.9.4 (https://github.com/servo/core-foundation-rs)
   core-graphics-types 0.2.0 (https://github.com/servo/core-foundation-rs)
   core-graphics 0.24.0 (https://github.com/servo/core-foundation-rs)
   core-graphics 0.25.0 (https://github.com/servo/core-foundation-rs)
@@ -3185,6 +3116,7 @@ License: MIT License
 
 Used by:
   cfg-if 1.0.4 (https://github.com/rust-lang/cfg-if)
+  filetime 0.2.30 (https://github.com/alexcrichton/filetime)
   socket2 0.6.5 (https://github.com/rust-lang/socket2)
 
 Copyright (c) 2014 Alex Crichton
@@ -3636,6 +3568,40 @@ DEALINGS IN THE SOFTWARE.
 License: MIT License
 
 Used by:
+  tempfile 3.27.0 (https://github.com/Stebalien/tempfile)
+  xattr 1.6.1 (https://github.com/Stebalien/xattr)
+
+Copyright (c) 2015 Steven Allen
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+================================================================================
+License: MIT License
+
+Used by:
   heck 0.5.0 (https://github.com/withoutboats/heck)
   unicode-segmentation 1.13.3 (https://github.com/unicode-rs/unicode-segmentation)
 
@@ -3761,6 +3727,8 @@ License: MIT License
 Used by:
   futures-channel 0.3.34 (https://github.com/rust-lang/futures-rs)
   futures-core 0.3.34 (https://github.com/rust-lang/futures-rs)
+  futures-macro 0.3.34 (https://github.com/rust-lang/futures-rs)
+  futures-sink 0.3.34 (https://github.com/rust-lang/futures-rs)
   futures-task 0.3.34 (https://github.com/rust-lang/futures-rs)
   futures-util 0.3.34 (https://github.com/rust-lang/futures-rs)
 
@@ -3799,39 +3767,6 @@ Used by:
   hashbrown 0.17.1 (https://github.com/rust-lang/hashbrown)
 
 Copyright (c) 2016 Amanieu d'Antras
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-
-================================================================================
-License: MIT License
-
-Used by:
-  serde_urlencoded 0.7.1 (https://github.com/nox/serde_urlencoded)
-
-Copyright (c) 2016 Anthony Ramine
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4030,9 +3965,9 @@ DEALINGS IN THE SOFTWARE.
 License: MIT License
 
 Used by:
-  reqwest 0.12.28 (https://github.com/seanmonstar/reqwest)
+  reqwest 0.13.4 (https://github.com/seanmonstar/reqwest)
 
-Copyright (c) 2016-2025 Sean McArthur
+Copyright (c) 2016-2026 Sean McArthur
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -5266,6 +5201,73 @@ SOFTWARE.
 License: MIT License
 
 Used by:
+  osakit 0.3.1 (https://github.com/mdevils/rust-osakit)
+
+Copyright (c) 2024 Marat Dulin
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+================================================================================
+License: MIT License
+
+Used by:
+  system-configuration-sys 0.6.0 (https://github.com/mullvad/system-configuration-rs)
+  system-configuration 0.7.0 (https://github.com/mullvad/system-configuration-rs)
+
+Copyright (c) 2024 Mullvad VPN AB
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+================================================================================
+License: MIT License
+
+Used by:
   serde_spanned 1.1.1 (https://github.com/toml-rs/toml)
   toml 0.9.12+spec-1.1.0 (https://github.com/toml-rs/toml)
   toml 1.1.4+spec-1.1.0 (https://github.com/toml-rs/toml)
@@ -5391,6 +5393,39 @@ Used by:
   idna_adapter 1.2.2 (https://github.com/hsivonen/idna_adapter)
 
 Copyright (c) The rust-url developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+
+================================================================================
+License: MIT License
+
+Used by:
+  tar 0.4.47 (https://github.com/composefs/tar-rs)
+
+Copyright (c) The tar-rs Project Contributors
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -6254,6 +6289,35 @@ SOFTWARE.
 License: MIT License
 
 Used by:
+  rustls-platform-verifier 0.7.1 (https://github.com/rustls/rustls-platform-verifier)
+
+MIT License
+
+Copyright (c) 2022 1Password
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+================================================================================
+License: MIT License
+
+Used by:
   rfd 0.16.0 (https://github.com/PolyMeilex/rfd)
 
 MIT License
@@ -6473,6 +6537,7 @@ Used by:
   drag 2.1.1
   libm 0.2.16 (https://github.com/rust-lang/compiler-builtins)
   malloc_buf 0.0.6 (https://github.com/SSheldon/malloc_buf)
+  minisign-verify 0.2.5 (https://github.com/jedisct1/rust-minisign-verify)
   objc2-app-kit 0.3.2 (https://github.com/madsmtm/objc2)
   objc2-av-foundation 0.3.2 (https://github.com/madsmtm/objc2)
   objc2-avf-audio 0.3.2 (https://github.com/madsmtm/objc2)
@@ -6492,6 +6557,7 @@ Used by:
   objc2-image-io 0.3.2 (https://github.com/madsmtm/objc2)
   objc2-media-toolbox 0.3.2 (https://github.com/madsmtm/objc2)
   objc2-metal 0.3.2 (https://github.com/madsmtm/objc2)
+  objc2-osa-kit 0.3.2 (https://github.com/madsmtm/objc2)
   objc2-quartz-core 0.3.2 (https://github.com/madsmtm/objc2)
   objc2-web-kit 0.3.2 (https://github.com/madsmtm/objc2)
   objc2 0.6.4 (https://github.com/madsmtm/objc2)
@@ -6509,6 +6575,7 @@ Used by:
   tauri-plugin-fs 2.5.1 (https://github.com/tauri-apps/plugins-workspace)
   tauri-plugin-opener 2.5.4 (https://github.com/tauri-apps/plugins-workspace)
   tauri-plugin-single-instance 2.4.3 (https://github.com/tauri-apps/plugins-workspace)
+  tauri-plugin-updater 2.12.0 (https://github.com/tauri-apps/plugins-workspace)
   tauri-runtime-wry 2.11.4 (https://github.com/tauri-apps/tauri)
   tauri-runtime 2.11.3 (https://github.com/tauri-apps/tauri)
   tauri-utils 2.9.3 (https://github.com/tauri-apps/tauri)
@@ -6614,6 +6681,7 @@ SOFTWARE.
 License: MIT License
 
 Used by:
+  tokio-util 0.7.19 (https://github.com/tokio-rs/tokio)
   tokio 1.53.1 (https://github.com/tokio-rs/tokio)
 
 MIT License
@@ -6879,6 +6947,7 @@ Used by:
   pin-project-lite 0.2.17 (https://github.com/taiki-e/pin-project-lite)
   proc-macro2 1.0.107 (https://github.com/dtolnay/proc-macro2)
   quote 1.0.47 (https://github.com/dtolnay/quote)
+  rustix 1.1.4 (https://github.com/bytecodealliance/rustix)
   semver 1.0.28 (https://github.com/dtolnay/semver)
   serde-untagged 0.1.9 (https://github.com/dtolnay/serde-untagged)
   serde 1.0.229 (https://github.com/serde-rs/serde)
@@ -6991,6 +7060,37 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+
+================================================================================
+License: MIT License
+
+Used by:
+  zip 4.6.1 (https://github.com/zip-rs/zip2.git)
+
+The MIT License (MIT)
+
+Copyright (c) 2014 Mathijs van de Nes
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Some files in the "tests/data" subdirectory of this repository are under other
+licences; see files named LICENSE.*.txt for details.
 
 ================================================================================
 License: MIT License
@@ -7173,6 +7273,35 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+================================================================================
+License: MIT License
+
+Used by:
+  security-framework-sys 2.17.0 (https://github.com/kornelski/rust-security-framework)
+  security-framework 3.7.0 (https://github.com/kornelski/rust-security-framework)
+
+The MIT License (MIT)
+
+Copyright (c) 2015 Steven Fackler
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 
 ================================================================================
 License: MIT License

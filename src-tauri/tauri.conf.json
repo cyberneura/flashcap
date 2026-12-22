@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Flashcap",
-  "version": "0.34.1",
+  "version": "0.35.0",
   "identifier": "com.cyberneura.flashcap",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -34,6 +34,10 @@
       "desktop": {
         "schemes": ["flashcap"]
       }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5RkRDMDU0RUY5RkEyQTEKUldTaG9wL3ZWTUQ5K1JnanFnVUVPMUd2NW9lTEdTTHZaSC9BNktiMmg4WFhDN3BETjNiZTIvcEYK",
+      "endpoints": ["https://github.com/cyberneura/flashcap/releases/latest/download/latest.json"]
     }
   },
   "bundle": {

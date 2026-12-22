@@ -83,15 +83,15 @@ The Windows version differs from the macOS one:
 ### Check for Updates
 
 **Check for Updates…** (in the application menu on macOS, and in the About section of
-Preferences on both macOS and Windows) asks GitHub for the latest release and tells you
-whether a newer version is out. Nothing is checked in the background: Flashcap contacts
-GitHub (`api.github.com`, sending only your IP address and a User-Agent) only when you
-pick it.
+Preferences on both macOS and Windows) checks GitHub for a newer release. Nothing is checked
+in the background: Flashcap contacts GitHub (sending only your IP address and a User-Agent)
+only when you pick it.
 
-- Installed with Homebrew: **Update with Homebrew** runs `brew upgrade --cask flashcap` and
-  offers to restart. The tap follows new releases within an hour, so right after a release
-  brew may not see it yet.
-- Otherwise: **Open Release Page** opens the Releases page to download the new installer.
+When a newer version is out, **Install and Restart** downloads it, checks its signature,
+installs it and restarts Flashcap; **Later** does nothing. The progress shows in the menu
+item (and in the Preferences button). An update is never installed while a capture or a
+recording is going on. This works the same whether Flashcap was installed from the dmg,
+the Windows installer or Homebrew.
 
 ## First launch (macOS)
 
