@@ -530,6 +530,36 @@ fn get_screenshot_path(app: &tauri::AppHandle) -> Result<String, String> {
 /// Whether the thumbnail browser (left sidebar) is shown. The same key as the frontend's `+page.svelte`
 const THUMBNAIL_SIDEBAR_KEY: &str = "thumbnail_sidebar";
 
+/// The part of the window's height (as `set_size` / `inner_size` count it) that the title bar covers
+///
+/// tauri creates macOS windows with `FullSizeContentView`, also with a visible title bar, so there the
+/// "inner" height includes the title bar while the page is laid out below it.
+#[cfg(target_os = "macos")]
+fn title_bar_height(window: &tauri::WebviewWindow) -> f64 {
+    // The captures come from a worker thread and an NSWindow may only be read on the main one. Only this
+    // read goes there (run at once when already on it), and it is waited for like tauri's own getters
+    let (tx, rx) = std::sync::mpsc::channel();
+    let target = window.clone();
+    let sent = window.run_on_main_thread(move || {
+        let Ok(ptr) = target.ns_window() else {
+            return;
+        };
+        // SAFETY: ns_window() returns the window's live NSWindow, and this runs on the main thread
+        let ns_window = unsafe { &*(ptr as *const objc2_app_kit::NSWindow) };
+        let covered = ns_window.frame().size.height - ns_window.contentLayoutRect().size.height;
+        let _ = tx.send(covered.max(0.0));
+    });
+    if sent.is_err() {
+        return 0.0;
+    }
+    rx.recv().unwrap_or(0.0)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn title_bar_height(_window: &tauri::WebviewWindow) -> f64 {
+    0.0
+}
+
 /// Enlarge the main window to fit the screenshot's image size
 /// Keeps a +20px margin on all four sides, capped at the monitor's work area
 /// Does not shrink if the window is larger than the image
@@ -574,7 +604,7 @@ fn resize_window_for_image(app: &tauri::AppHandle, width: usize, height: usize) 
 
     // Window inner size needed to show the image at 1x
     let desired_w = img_w + padding * 2.0 + palette_w + sidebar_w + chat_w;
-    let desired_h = img_h + padding * 2.0 + toolbar_h;
+    let desired_h = img_h + padding * 2.0 + toolbar_h + title_bar_height(&window);
 
     // Logical size of the work area (the area excluding the menu bar and Dock)
     let work = monitor.work_area();
