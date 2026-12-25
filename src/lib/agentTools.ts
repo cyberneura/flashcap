@@ -243,6 +243,19 @@ export const AGENT_TOOLS: AgentToolSpec[] = [
 /** A problem with what the agent sent. The message goes back to the agent as the tool's error result */
 export class AgentToolError extends Error {}
 
+/**
+ * Refuses a tool call when the image in the editor is not the one that was open when the user sent the
+ * message being answered. Opening an image is not sending it: the agent may see the new one only once
+ * the user writes again. `turnImage` is null before any message was sent
+ */
+export function assertTurnImage(turnImage: number | null, currentImage: number): void {
+  if (turnImage === currentImage) return;
+  throw new AgentToolError(
+    "The user opened another image, or closed the one your task was about. You cannot look at or edit what is open now. " +
+      "Stop here, say so, and wait for the user's next message before going on.",
+  );
+}
+
 /** What building an annotation needs besides the agent's input */
 export interface AgentToolContext {
   imageWidth: number;

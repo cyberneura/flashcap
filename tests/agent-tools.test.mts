@@ -5,6 +5,7 @@ import {
   AGENT_TOOLS,
   AgentToolError,
   addAnnotations,
+  assertTurnImage,
   chatPrompt,
   cropArea,
   gridLines,
@@ -35,6 +36,17 @@ function check(name: string, fn: () => void) {
     console.log(e);
   }
 }
+
+check("a turn may use only the image that was open when its message was sent", () => {
+  assertTurnImage(3, 3);
+  // Another image was opened, the image was closed, or nothing was sent yet
+  for (const [turn, current] of [[3, 4], [0, 1], [null, 0]] as const) {
+    assert.throws(
+      () => assertTurnImage(turn, current),
+      (e: unknown) => e instanceof AgentToolError && /wait for the user/.test(e.message) && !/view_image/.test(e.message),
+    );
+  }
+});
 
 const empty = (): ProjectAnnotations => ({ arrows: [], strokes: [], masks: [], shapes: [], texts: [], steps: [], magnifiers: [] });
 

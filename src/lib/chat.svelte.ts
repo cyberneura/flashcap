@@ -24,6 +24,8 @@ export interface ChatSetup {
   tools: HostTools;
   /** Asked when the message is sent, not when it was typed: a queued message goes out later, and the image may have changed */
   prompt(text: string): string;
+  /** The number of the image open in the editor. Also asked when the message is sent (`Conversation.turnImage`) */
+  image(): number;
 }
 
 /** The turn started by the last dispatch, until its result arrives. Protocols report a turn that never started only by going idle without a result */
@@ -54,6 +56,8 @@ class Conversation {
   protocol: ChatProtocol | null = null;
   sessionId: string | null = null;
   inFlight: InFlight | null = null;
+  /** The image that was open when the last message was sent. The tools work on that one only (`assertTurnImage`) */
+  turnImage: number | null = null;
   /** Advances with every fresh conversation (New chat, another agent, the chat turned off). What belongs to one conversation is kept per number */
   session = 0;
 
@@ -422,6 +426,7 @@ function dispatch(request: string, onFailed?: () => void): Promise<void> | null 
   const protocol = c.protocol;
   const process = c.process;
   const prompt = setup.prompt(request);
+  c.turnImage = setup.image();
   c.items.push({ kind: "user", text: request });
   c.busy = true;
   const record: InFlight = {
