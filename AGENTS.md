@@ -656,6 +656,9 @@ The goal is to display the image "at 1x + a 20px margin around it", and for that
 - `toolbar_h = 49.0 + 40.0` ⇔ `Toolbar.svelte`: `py-2` (8+8) on the root + `h-8` (32) of the tallest child `.tool-btn`
   + `border-b` (1), and `ToolSettingsBar.svelte`: `h-10`.
   **If you add a taller element to the first row, fix this constant too.**
+- `title_bar_height()` is added on top on macOS: tauri creates the windows with `FullSizeContentView`, so `set_size` / `inner_size` count the title
+  bar in the height while the page starts below it. It is read from the NSWindow, not a constant; only that read runs on the main thread, and
+  the caller waits for it, so the resize is requested before a capture command returns. On Windows it is 0.
 - The denominator of `displayScale` is the viewport's **content box**. `clientWidth` / `clientHeight` are
   dimensions including padding, so using them without subtracting overestimates by 40px, the image overflows the content box,
   and flex centering gets a negative margin → asymmetric "margin on the left / cut off on the right".
