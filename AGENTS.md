@@ -11,7 +11,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / thumbnail-pick / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / thumbnail-pick / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings / toolbar-overflow (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 - `pnpm local-deploy` - Build the `.app` for this Mac's architecture, sign it with the Developer ID, notarize and staple it
   (`scripts/notarize-app.sh`, the notarytool Keychain profile `cyberneura-notary`), and swap it into `/Applications`
@@ -29,6 +29,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - **Backend** (`src-tauri/`): Rust, Tauri 2.x
 - **Pages**: `src/routes/+page.svelte` - Main capture UI
 - **Components**:
+  - `src/lib/Toolbar.svelte` / `ToolSettingsBar.svelte` / `ToolPalette.svelte` - The three bars (see Toolbar layout)
   - `src/lib/ArrowOverlay.svelte` - Arrow annotation overlay
   - `src/lib/MaskOverlay.svelte` - Mask (mosaic/blur/fill) overlay
   - `src/lib/CropOverlay.svelte` - Crop selection overlay
@@ -85,7 +86,7 @@ localStorage are not used.
 ## Shell commands (src-tauri/src/shell_command.rs + src/lib/ShellCommandMenu.svelte)
 
 In Preferences you register several "name, shell, command" entries, and while an image is open you run them from the
-terminal button at the right end of the toolbar. macOS only (on Windows neither the button nor the settings field is shown).
+terminal button near the right end of the toolbar's first row. macOS only (on Windows neither the button nor the settings field is shown).
 
 - **Pass the image path in the environment variable `IMAGE_PATH`; do not do string substitution.** `${IMAGE_PATH}`
   in the command is expanded by the shell itself. With substitution, a file name opened from Finder such as
@@ -321,7 +322,7 @@ double-clicking it (or dragging it back within `STRAIGHTEN_SNAP_PX` screen px of
 ## Freehand pen (src/lib/stroke.ts + src/lib/StrokeOverlay.svelte, CYBERNEURA-DEV-1401)
 
 A dragged line kept as `Stroke.points` (image natural-resolution px) in its own array, `strokes` in `+page.svelte`.
-The toolbar button is `bi-pencil`, right after the arrow, and the key is `P`.
+The palette button is `bi-pencil`, right after the arrow, and the key is `P`.
 
 - **The pen has no settings of its own.** It is drawn with the arrow tool's `color` / `thickness` / `whiteStroke` / `dropShadow`
   (`arrow_settings`), and the toolbar shows the arrow settings without the arrow / line shape buttons while the pen is active or a stroke is selected.
@@ -439,16 +440,38 @@ These are not app-wide global hotkeys, only keydown while the window has focus.
 - Older editable projects without the fields read as OFF (`parseProjectAnnotations` → `withTextBackgroundDefaults`); a present value of the
   wrong type rejects the project like any other field. Tests are in `tests/text-box.test.mts`.
 
-## Toolbar icons (src/lib/Toolbar.svelte)
+## Toolbar layout (src/lib/Toolbar.svelte + ToolSettingsBar.svelte + ToolPalette.svelte)
+
+Every button has to be reachable in a narrow window, so the toolbar is three bars. "The toolbar" elsewhere in this file means all of them.
+
+- Layout: the first row spans the window. Below it is the saved-images sidebar, and right of the sidebar the editor pane: the settings row on
+  top, under it the palette, the image and the chat.
+- **`ToolPalette`** (left edge of the editor pane, `w-12`): the drawing tools, one button each. It does not scroll (overflow would clip the tooltips): the window's `minHeight` (560) leaves room for all
+  tools: 89 for the two rows + 408 for the palette + 32 for the title bar, which macOS counts in the window's height. **If you add a tool, check that it still fits** (32px + 4px each).
+- **`Toolbar`** (first row): saved images, zoom, file, OCR, capture, shell commands, chat.
+- **`ToolSettingsBar`** (second row, `h-10`): the settings of one kind (`panel`): crop, else the selected annotation's, else the active tool's.
+  **It is always shown, also when empty** — if it came and went, the image would jump on every tool change.
+- The palette and the second row are not shown in video mode.
+- **What does not fit in the first row goes to the "…" menu** (`toolbarOverflow.ts`): `OVERFLOW_ORDER` (save folder, pin, OCR, record, timer) is
+  the order of hiding; capture and copy always stay. It is computed from fixed widths, not measured, so **the constants there must match the CSS**
+  (`px-3`, `gap-2`, `w-8`, `w-13`), and `toolbarContents` must count every button. If you add a button to the row, add it there; the test compares the count with
+  `Toolbar.svelte` and checks that every combination fits in `minWidth` (680, `tauri.conf.json`).
+- With the sidebar and the chat both open in a narrow window, **the chat pane shrinks** (`w-90` down to `min-w-64`) and the viewport keeps
+  `min-w-28`: sidebar 224 + palette 48 + viewport 112 + chat 256 = 640, within `minWidth`. A viewport without room for the image would make
+  `fitScale` return 1 (100%). `minWidth` is 680 because the settings row next to the sidebar (456px) has to hold the widest settings (crop, magnifier).
+- The three OCR actions are one menu. Popovers in the first row are all `ToolbarMenu.svelte` (outside click, Esc without closing the window).
+- Shared styles (`.tool-btn`, `[data-tooltip]`, `.menu-item`) are in `toolbar.css` under `.toolbar-ui`.
+
+## Toolbar icons
 
 Icons are unified on Bootstrap Icons (the `bootstrap-icons` package, with the CSS font imported in `app.css`)
 (CYBERNEURA-DEV-1215 replaced the ones that were "not intuitive". The policy is to use an existing library rather than drawing our own).
 The mapping is as follows, and **do not reuse a similar glyph for a different meaning** (eye-slash = hide, incognito = automatically hide secrets,
-images = saved images, image = this image).
+layout-sidebar = saved images, image = this image).
 
 | Button | Icon | Meaning |
 |---|---|---|
-| Thumbnail browser | `bi-images` | List of saved images |
+| Thumbnail browser | `bi-layout-sidebar` | Show / hide the sidebar with the saved images |
 | Arrow / rectangle / ellipse / step / text | `bi-arrow-up-right` / `bi-square` / `bi-circle` / `bi-1-circle-fill` / `bi-fonts` | The shape of the thing being drawn |
 | Arrow shape: arrow / double-headed / line | `bi-arrow-up-right` / `bi-arrows` / `bi-slash-lg` | In the arrow tool's settings (with an arrowhead / heads at both ends / a plain line) |
 | Pen | `bi-pencil` | Freehand line (next to the arrow) |
@@ -459,14 +482,15 @@ images = saved images, image = this image).
 | Bold / italic | `bi-type-bold` / `bi-type-italic` | |
 | Text background | `bi-card-text` | Rounded box behind the text (the color picker next to it appears only while it is on) |
 | Mask | `bi-eye-slash` | Hide. Modes are `bi-grid-3x3-gap-fill` (mosaic) / `bi-droplet-half` (blur) / `bi-paint-bucket` (fill) |
-| Redact sensitive text | `bi-incognito` | Automatically hide secrets (macOS) |
+| Redact sensitive text | `bi-incognito` | Automatically hide secrets (macOS). In the mask tool's settings |
 | Crop / snap | `bi-crop` / `bi-magnet` | |
 | Open save location | `bi-folder2-open` | |
 | Drag to hand over | `bi-box-arrow-up` | Share (the same arrow as macOS sharing) |
 | Pin to screen | `bi-pin-angle` | Keep this image on top of all windows (right after copy image) |
 | AI chat | `bi-chat-dots` | Show / hide the chat pane (right end; only while AI chat is ON in Preferences). `bi-chat-dots-fill` while the agent is answering with the pane hidden |
 | Copy path / copy image | `bi-link-45deg` / `bi-clipboard` | Path (reference) / image to the clipboard (`bi-image` is not used because its picture is easily confused with "this image". CYBERNEURA-DEV-1309) |
-| OCR: whole image / select an area / capture the screen | `bi-body-text` / `bi-textarea-t` / `bi-bounding-box` | Text / an area within the image / an area on screen |
+| OCR: whole image / select an area / capture the screen | `bi-body-text` / `bi-textarea-t` / `bi-bounding-box` | Text / an area within the image / an area on screen. Items of the OCR menu, whose button is `bi-body-text` |
+| More | `bi-three-dots` | What does not fit in the first row |
 | Timer capture / capture / record | `bi-stopwatch` / `bi-camera` / `bi-record-circle` | |
 
 The temporary success indicator is `bi-check-lg`, and in-progress is `bi-arrow-repeat` (spinning).
@@ -529,7 +553,7 @@ resizing, Delete and Undo reuse the rectangle's behavior as is (it goes into `sh
 
 ## Automatic redaction of secrets (src/lib/sensitiveText.ts + src-tauri/src/ocr_lines.rs)
 
-"Redact sensitive text" next to the mask tool in the toolbar (`bi-incognito`; macOS only, like OCR.
+"Redact sensitive text" in the mask tool's settings (`bi-incognito`; macOS only, like OCR.
 CYBERNEURA-DEV-1210). The `ocr_image_boxes` command (`ocr.rs`) returns, per line recognized by `ocr.swift --json`,
 `{ text, box: [x, y, w, h] }` (image pixels, top-left origin), and the frontend's `findSensitive` picks lines containing
 emails / IPv4 / prefixed tokens (`sk-` `ghp_` `gho_` `xox[abp]-` `AKIA`) / JWT-like strings / alphanumeric strings of 16+ characters
@@ -628,9 +652,10 @@ The goal is to display the image "at 1x + a 20px margin around it", and for that
   true (the window is not resized at the moment the sidebar is toggled; it takes effect the next time an image is loaded)
 - `chat_w = 360.0` (`agent_process::PANE_WIDTH`) ⇔ `w-90` in `ChatPane.svelte`. Added only while `ai_chat` and `ai_chat_pane` are both
   true (like the sidebar, it takes effect the next time an image is loaded)
-- `toolbar_h = 49.0` ⇔ `py-2` (8+8) on the `Toolbar.svelte` root + `h-8` (32) of the tallest child `.tool-btn`
-  + `border-b` (1). The root's `min-h-[40px]` is a lower bound and has no effect.
-  **If you add a taller element to the toolbar, fix this constant too.**
+- `palette_w = 48.0` ⇔ `w-12` in `ToolPalette.svelte`
+- `toolbar_h = 49.0 + 40.0` ⇔ `Toolbar.svelte`: `py-2` (8+8) on the root + `h-8` (32) of the tallest child `.tool-btn`
+  + `border-b` (1), and `ToolSettingsBar.svelte`: `h-10`.
+  **If you add a taller element to the first row, fix this constant too.**
 - The denominator of `displayScale` is the viewport's **content box**. `clientWidth` / `clientHeight` are
   dimensions including padding, so using them without subtracting overestimates by 40px, the image overflows the content box,
   and flex centering gets a negative margin → asymmetric "margin on the left / cut off on the right".
@@ -661,7 +686,7 @@ pixels, and `renderComposite` never reads the scale — so the saved / copied im
   Space itself), and a capture-phase `pointerdown` / `mousedown` listener on the viewport stops the press before the
   overlays' handlers and scrolls instead. Space is swallowed while zoomed (keydown and keyup), so a focused toolbar button
   is not pressed by it; Enter still presses it. Not armed while fitted (there is nothing to pan).
-- The toolbar shows `−` / the scale / `+` after the crop tool; the scale is blue while a zoom is set and clicking it fits.
+- The toolbar's first row shows `−` / the scale / `+` after the saved-images button; the scale is blue while a zoom is set and clicking it fits.
   The group is `h-8`, so `toolbar_h` in `resize_window_for_image` is unchanged.
 - The crop snap tolerance and the handle sizes are in screen px (`6 / scale` etc.), so they follow the zoom on their own.
 - Tests: `tests/view-zoom.test.mts` (pure functions). **Not checked in a real WebView**: scrolling / anchoring, the pinch
@@ -810,7 +835,7 @@ the editor shows something else than the file holds.
 
 ## Auto-copy after capture (src-tauri/src/auto_copy.rs + src/lib/Toolbar.svelte)
 
-- With a button in the main window's toolbar (left of the capture button), a popover offers
+- With a button in the main window's toolbar (left of the timer capture button), a popover offers
   "Don't copy / Copy the image file path / Copy the image data" (CYBERNEURA-DEV-761).
   The button's glyph (the four corners of a selection + the thing being copied) changes with the choice.
   **It was first placed in the menu bar, but the requester meant the in-app toolbar**, so it was moved.
@@ -822,8 +847,8 @@ the editor shows something else than the file holds.
 - Esc in the popover is **caught in the window's capture phase and its propagation stopped**.
   The keydown in `+page.svelte` maps Esc to "close the window", so without stopping it,
   an Esc meant to close the popover would quit the app.
-- The popover is normally aligned to the button's right edge, but when the button is toward the left of the window
-  (video mode has no path field, so the toolbar is packed to the left) it is aligned to the left edge.
+- The popover (`ToolbarMenu.svelte`) is normally aligned to the button's right edge, but when the button is toward the left of the window
+  (without the path field the toolbar is packed to the left) it is aligned to the left edge.
 - Only the results of captures (`take_screenshot_interactive` / `take_screenshot_timer`) are copied.
   Paste, open file, OCR and video are excluded. Copying and the notification (osascript in `ocr::notify`) are
   moved to `spawn_blocking`, so returning the capture result (= showing the window again) does not wait for them.
@@ -1114,7 +1139,7 @@ Not available on Windows.
 
 ## Pin to Screen (src-tauri/src/pin.rs + src/routes/pin/+page.svelte, CYBERNEURA-DEV-1483)
 
-Toolbar `bi-pin-angle` (right after copy image) or ⌘⇧P / Ctrl+Shift+P (JS keydown in `+page.svelte`; there is no native menu item).
+Toolbar `bi-pin-angle` (right after copy image, or in the "…" menu) or ⌘⇧P / Ctrl+Shift+P (JS keydown in `+page.svelte`; there is no native menu item).
 `pinToScreen()` renders the composite (`renderComposite`, annotations burned in; text being typed is committed first; a capture / paste that
 replaces the image meanwhile cancels it via `imageGeneration`) and calls `open_pin_window` with the PNG, the image size and `annotationScale`.
 

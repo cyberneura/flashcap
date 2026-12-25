@@ -1,0 +1,74 @@
+/* Shared by the action bar, the settings bar and the tool palette. Everything is under .toolbar-ui so that it does
+   not reach other components' buttons and tooltips (VideoTrimmer has its own [data-tooltip]). */
+@reference "../app.css";
+
+.toolbar-ui .tool-btn {
+  @apply flex shrink-0 items-center justify-center w-8 h-8
+    border-none rounded-md bg-transparent text-neutral-300
+    cursor-pointer transition-[background,color] duration-150 text-base;
+}
+
+.toolbar-ui .tool-btn:hover:not(:disabled) {
+  @apply bg-neutral-700 text-white;
+}
+
+.toolbar-ui .tool-btn:disabled {
+  @apply opacity-50 cursor-not-allowed;
+}
+
+.toolbar-ui .tool-btn.active {
+  @apply bg-blue-600 text-white;
+}
+
+.toolbar-ui .tool-btn.active:hover:not(:disabled) {
+  @apply bg-blue-500;
+}
+
+.toolbar-ui .toolbar-divider {
+  @apply w-px h-6 shrink-0 bg-neutral-700;
+}
+
+/* Instant tooltip via data-tooltip attribute + ::after */
+.toolbar-ui [data-tooltip] {
+  @apply relative;
+}
+
+.toolbar-ui [data-tooltip]::after {
+  content: attr(data-tooltip);
+  @apply absolute top-[calc(100%+6px)] left-1/2 -translate-x-1/2
+    px-2 py-1 bg-black text-neutral-200 text-[11px] leading-tight
+    rounded whitespace-nowrap pointer-events-none opacity-0
+    transition-opacity duration-100 z-100;
+}
+
+.toolbar-ui [data-tooltip]:hover::after {
+  @apply opacity-100;
+}
+
+/* Buttons near the window's left / right edge: a centered tooltip would be cut off */
+.toolbar-ui [data-tooltip].tooltip-start::after {
+  @apply left-0 translate-x-0;
+}
+
+.toolbar-ui [data-tooltip].tooltip-end::after {
+  @apply left-auto right-0 translate-x-0;
+}
+
+/* The vertical palette: beside the button, below it would cover the next one */
+.toolbar-ui [data-tooltip].tooltip-right::after {
+  @apply top-1/2 left-[calc(100%+6px)] translate-x-0 -translate-y-1/2;
+}
+
+.toolbar-ui .menu-item {
+  @apply flex items-center gap-2.5 w-full px-2 py-1.5 rounded-md border-none bg-transparent
+    text-left text-[13px] text-neutral-200 cursor-pointer whitespace-nowrap;
+}
+
+.toolbar-ui .menu-item:hover:not(:disabled),
+.toolbar-ui .menu-item:focus-visible {
+  @apply bg-neutral-700 outline-none;
+}
+
+.toolbar-ui .menu-item:disabled {
+  @apply opacity-50 cursor-not-allowed;
+}
