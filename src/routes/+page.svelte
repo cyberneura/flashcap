@@ -25,6 +25,8 @@
   import { detectEdgeSnapLines, type EdgeSnapLines } from "$lib/edgeSnap";
   import { largestAspectRect, refitToAspect } from "$lib/cropAspect";
   import Toolbar from "$lib/Toolbar.svelte";
+  import ToolPalette from "$lib/ToolPalette.svelte";
+  import ToolSettingsBar from "$lib/ToolSettingsBar.svelte";
   import VideoTrimmer from "$lib/VideoTrimmer.svelte";
   import ThumbnailSidebar from "$lib/ThumbnailSidebar.svelte";
   import ChatPane from "$lib/ChatPane.svelte";
@@ -3524,48 +3526,13 @@
 <div class="flex flex-col h-screen bg-neutral-900 text-white font-[-apple-system,BlinkMacSystemFont,'Segoe_UI',Roboto,sans-serif]">
   <Toaster theme="dark" position="bottom-center" richColors closeButton />
   <Toolbar
-    {arrowToolActive}
-    {penToolActive}
-    {maskToolActive}
-    {shapeToolActive}
-    {textToolActive}
-    {stepToolActive}
-    {magnifierToolActive}
-    {magnifierPanel}
-    onToggleMagnifierTool={toggleMagnifierTool}
     onPinToScreen={pinToScreen}
-    onUpdateMagnifierSetting={updateMagnifierSetting}
-    {cropToolActive}
-    {cropRect}
-    {cropSnapEnabled}
-    {cropAspect}
     hasImage={imageUrl != null}
-    onToggleCropTool={toggleCropTool}
-    onToggleCropSnap={toggleCropSnap}
-    onToggleCropAspect={toggleCropAspect}
-    onApplyCrop={applyCrop}
-    onResetCrop={resetCropRect}
-    onCancelCrop={cancelCrop}
-    arrowSettings={arrowPanel}
-    maskSettings={maskPanel}
-    shapeSettings={shapePanel}
-    textSettings={textPanel}
-    stepSettings={stepPanel}
-    {selectionKind}
-    selectedShapeType={selectedShape?.type ?? null}
     {filePath}
     {copyPathSuccess}
     {copyImageSuccess}
     isCapturing={isCapturing || isRecording}
     {timerDelay}
-    onToggleArrowTool={toggleArrowTool}
-    onTogglePenTool={togglePenTool}
-    onToggleMaskTool={toggleMaskTool}
-    onRedactSensitiveText={redactSensitiveText}
-    {redactBusy}
-    onToggleShapeTool={toggleShapeTool}
-    onToggleTextTool={toggleTextTool}
-    onToggleStepTool={toggleStepTool}
     onCopyPath={copyPath}
     onCopyImage={copyImage}
     onOpenFolder={openFolder}
@@ -3578,12 +3545,6 @@
     onCaptureVideo={() => captureVideo()}
     {videoMode}
     onDragFile={handleDragFile}
-    onUpdateArrowSetting={updateArrowSetting}
-    onUpdateShapeSetting={updateShapeSetting}
-    onUpdateMaskSetting={updateMaskSetting}
-    onUpdateTextSetting={updateTextSetting}
-    onUpdateStepSetting={updateStepSetting}
-    onEndStyleEdit={endStyleEdit}
     {highlightCapture}
     onHighlightEnd={() => highlightCapture = false}
     {autoCopyMode}
@@ -3614,12 +3575,76 @@
     />
   {/if}
 
+  <!-- The editor pane, right of the saved images: the settings row on top of the tool palette, the image and the chat -->
+  <div class="flex-1 flex flex-col min-w-0">
+  {#if !videoMode}
+    <ToolSettingsBar
+      {arrowToolActive}
+      {penToolActive}
+      {maskToolActive}
+      {shapeToolActive}
+      {textToolActive}
+      {stepToolActive}
+      {magnifierToolActive}
+      {cropToolActive}
+      {cropRect}
+      {cropSnapEnabled}
+      {cropAspect}
+      {filePath}
+      arrowSettings={arrowPanel}
+      shapeSettings={shapePanel}
+      maskSettings={maskPanel}
+      textSettings={textPanel}
+      stepSettings={stepPanel}
+      {magnifierPanel}
+      {selectionKind}
+      selectedShapeType={selectedShape?.type ?? null}
+      {redactBusy}
+      onRedactSensitiveText={redactSensitiveText}
+      onToggleCropSnap={toggleCropSnap}
+      onToggleCropAspect={toggleCropAspect}
+      onApplyCrop={applyCrop}
+      onResetCrop={resetCropRect}
+      onCancelCrop={cancelCrop}
+      onUpdateArrowSetting={updateArrowSetting}
+      onUpdateShapeSetting={updateShapeSetting}
+      onUpdateMaskSetting={updateMaskSetting}
+      onUpdateTextSetting={updateTextSetting}
+      onUpdateStepSetting={updateStepSetting}
+      onUpdateMagnifierSetting={updateMagnifierSetting}
+      onEndStyleEdit={endStyleEdit}
+    />
+  {/if}
+  <div class="flex-1 flex min-h-0">
+  {#if !videoMode}
+    <ToolPalette
+      shapeType={shapeSettings.type}
+      {arrowToolActive}
+      {penToolActive}
+      {shapeToolActive}
+      {stepToolActive}
+      {magnifierToolActive}
+      {textToolActive}
+      {maskToolActive}
+      {cropToolActive}
+      hasImage={imageUrl != null}
+      onToggleArrowTool={toggleArrowTool}
+      onTogglePenTool={togglePenTool}
+      onToggleShapeTool={toggleShapeTool}
+      onToggleStepTool={toggleStepTool}
+      onToggleMagnifierTool={toggleMagnifierTool}
+      onToggleTextTool={toggleTextTool}
+      onToggleMaskTool={toggleMaskTool}
+      onToggleCropTool={toggleCropTool}
+    />
+  {/if}
+
   <!-- Fitted (the default): centered, nothing to scroll. Zoomed: a scroll container; centering is
        left to the content's auto margins, because justify / align center would push the left and
        top of a larger image out of the scrollable area -->
   <div
     bind:this={viewportEl}
-    class="flex-1 min-w-0 flex p-5 {zoomedLayout
+    class="flex-1 min-w-28 flex p-5 {zoomedLayout
       ? 'overflow-auto'
       : 'items-center justify-center overflow-hidden'}"
     class:pan-armed={panArmed}
@@ -3822,6 +3847,8 @@
       onClose={toggleChatPane}
     />
   {/if}
+  </div>
+  </div>
   </div>
 </div>
 

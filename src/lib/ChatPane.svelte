@@ -184,7 +184,7 @@
 
 <aside
   bind:this={rootEl}
-  class="chat-pane flex w-90 shrink-0 flex-col border-l border-neutral-700 text-neutral-100"
+  class="chat-pane flex w-90 min-w-64 flex-col border-l border-neutral-700 text-neutral-100"
   data-chat-pane
   aria-label="AI chat"
 >

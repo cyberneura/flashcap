@@ -578,7 +578,7 @@
       <div>
         <div class="text-sm font-medium">Chat with Claude Code or Codex about the image</div>
         <div class="text-xs text-gray-500 mt-0.5">
-          Adds a <i class="bi bi-chat-dots"></i> button at the right end of the toolbar. In the chat you can ask about the
+          Adds a <i class="bi bi-chat-dots"></i> button near the right end of the toolbar. In the chat you can ask about the
           image or tell the agent what to change (“blur the faces”, “point an arrow at the Save button”): it looks at
           the image and uses Flashcap's mask, arrow, line, shape, text, step, pen, magnifier and crop tools.
           Every change can be undone.

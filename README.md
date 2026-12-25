@@ -153,7 +153,7 @@ fails, install them with `xcode-select --install`.
   leave the app (image copy, drag to another app, auto-copy after capture). Saved files keep
   the full size
 - Crop tool (drag to select, Enter to apply, annotations move with the image)
-- OCR text recognition (macOS only: Vision Framework, Japanese/English)
+- OCR text recognition (macOS only: Vision Framework, Japanese/English): the whole image, an area of it, or an area of the screen
 - Clipboard integration (copy path or image)
 - Auto-copy each capture (off / file path / image data) from the toolbar, with a notification
 - Optional menu bar icon (Preferences) to capture, record, and copy text on screen without opening the window
@@ -165,7 +165,7 @@ fails, install them with `xcode-select --install`.
   Pins are hidden while Flashcap takes a screenshot so they do not show up in it (they do show up in screen recordings).
   On macOS a pin floats over normal windows, not over apps in their own full-screen Space
 - **AI chat** (macOS; Preferences > AI Chat, off by default): a chat pane with [Claude Code](https://claude.com/claude-code)
-  or [Codex](https://developers.openai.com/codex), opened with the chat button at the right end of the toolbar. Ask about the
+  or [Codex](https://developers.openai.com/codex), opened with the chat button near the right end of the toolbar. Ask about the
   image, or tell the agent what to change — "blur the faces", "put an arrow on the Save button", "hide the email addresses" —
   and it looks at the image and uses Flashcap's mask, arrow, line, shape, text, step, pen, magnifier and crop tools. Every
   change can be undone. Flashcap starts the `claude` / `codex` command installed on your Mac and uses the login it already
@@ -187,6 +187,8 @@ fails, install them with `xcode-select --install`.
   change its color, thickness, white border, shadow (text: size, bold, italic; mask: mode, fill
   color) from the toolbar. The change applies to that annotation only (one undo step; dragging
   the color picker counts as one) and does not change the settings for the next annotation
+- Drawing tools in a bar on the left, their settings in a row of their own at the top. In a narrow window, buttons
+  that do not fit move to a "…" menu
 - View zoom: ⌘+ / ⌘- zoom the editor in and out, ⌘0 fits the image to the window again and ⌘1 shows it at
   100% (Ctrl on Windows); ⌘ / Ctrl + scroll or a pinch zooms at the pointer. While zoomed, scroll to move around or
   hold Space and drag. The toolbar shows the current scale (click it to fit). This only changes how large the image

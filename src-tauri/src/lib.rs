@@ -542,17 +542,17 @@ fn resize_window_for_image(app: &tauri::AppHandle, width: usize, height: usize) 
     };
 
     let scale = monitor.scale_factor();
-    // **These two are implicitly coupled with the CSS.** Moving only one breaks the 1x image display:
+    // **These are implicitly coupled with the CSS.** Moving only one breaks the 1x image display:
     // - padding: `p-5` of the viewport (`+page.svelte`)
-    // - toolbar_h: `py-2` (8+8) on the `Toolbar.svelte` root + `h-8` (32) of the tallest child `.tool-btn`
-    //   + `border-b` (1) = 49. The root's `min-h-[40px]` is only a lower bound and has no effect
-    //   (`.tool-settings` eats into the parent's padding with `-my-2`, so opening a tool does not change
-    //   the height)
+    // - toolbar_h: two rows. `Toolbar.svelte` = `py-2` (8+8) on the root + `h-8` (32) of the tallest child
+    //   `.tool-btn` + `border-b` (1) = 49, and `ToolSettingsBar.svelte` = `h-10` (40, border included)
+    // - palette_w: `w-12` (48, border included) of `ToolPalette.svelte`
     // - sidebar_w: only while the thumbnail browser (`w-56` = 224 in `ThumbnailSidebar.svelte`) is shown.
     //   The window is not re-enlarged each time it is toggled (it takes effect the next time an image is loaded)
     // - chat_w: only while the AI chat pane (`w-90` = 360 in `ChatPane.svelte`) is shown. Same as above
     let padding = 20.0;
-    let toolbar_h = 49.0;
+    let toolbar_h = 49.0 + 40.0;
+    let palette_w = 48.0;
     let sidebar_w = if config::get(THUMBNAIL_SIDEBAR_KEY)
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
@@ -573,7 +573,7 @@ fn resize_window_for_image(app: &tauri::AppHandle, width: usize, height: usize) 
     let img_h = height as f64 / scale;
 
     // Window inner size needed to show the image at 1x
-    let desired_w = img_w + padding * 2.0 + sidebar_w + chat_w;
+    let desired_w = img_w + padding * 2.0 + palette_w + sidebar_w + chat_w;
     let desired_h = img_h + padding * 2.0 + toolbar_h;
 
     // Logical size of the work area (the area excluding the menu bar and Dock)
