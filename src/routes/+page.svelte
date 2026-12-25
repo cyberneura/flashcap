@@ -36,6 +36,7 @@
     AGENT_TOOLS_NAME,
     AgentToolError,
     addAnnotations,
+    assertTurnImage,
     chatPrompt,
     cropArea,
     hiddenImageRects,
@@ -3360,20 +3361,24 @@
   }
 
   async function runAgentTool(tool: string, args: Record<string, unknown>): Promise<HostToolResult> {
+    // Taken once: a message sent while this call waits must not let it go on with another image
+    const turnImage = chat.turnImage;
+    const sameTurnImage = () => assertTurnImage(turnImage, imageGeneration);
     try {
+      sameTurnImage();
       if (!imageBase64 || videoMode || isCapturing || isRecording) {
         throw new AgentToolError("No image is open in the editor right now.");
       }
-      const generation = imageGeneration;
       // Right after an image was opened its size is not known until it has decoded
       if (naturalWidth <= 0 || naturalHeight <= 0) await waitForImageDecode();
-      if (imageGeneration !== generation) throw new AgentToolError("The image was replaced. Look at the new one with view_image first.");
+      sameTurnImage();
       if (!imageBase64 || naturalWidth <= 0 || naturalHeight <= 0) {
         throw new AgentToolError("The image is still loading. Try again.");
       }
       settleAgentMasks();
       const image = agentImageKey();
       const sameImage = () => {
+        sameTurnImage();
         if (agentImageKey() !== image) throw new AgentToolError("The image changed while this was being done. Look at it again with view_image.");
       };
       switch (tool) {
@@ -3395,6 +3400,7 @@
           const png = await renderComposite(hidden.length > 0 ? await blankedBase(base, hidden) : undefined);
           const data = await renderAgentView(png, plan, grid, hidden);
           await tick();
+          sameTurnImage();
           refuseWhileMaskIsDrawn();
           if (agentImageKey() !== image || imageBase64 !== base || editRevision !== revision) {
             throw new AgentToolError("The image changed while it was being drawn. Call view_image again.");
@@ -3459,6 +3465,7 @@
           const readable = hidden.length > 0 ? (await blankedBase(base, hidden)).replace(/^data:image\/png;base64,/, "") : base;
           const lines = await invoke<OcrLine[]>("ocr_image_boxes", { dataBase64: readable });
           await tick();
+          sameTurnImage();
           refuseWhileMaskIsDrawn();
           if (agentImageKey() !== image || imageBase64 !== base) {
             throw new AgentToolError("The image changed while it was being read. Call read_text again.");
@@ -3502,6 +3509,7 @@
       tools: AGENT_TOOLS,
       call: runAgentTool,
     },
+    image: () => imageGeneration,
     // The agent cannot see the editor: every message says what is open right now
     prompt: (text) =>
       chatPrompt(

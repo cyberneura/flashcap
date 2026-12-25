@@ -1225,6 +1225,10 @@ image, and the agent annotates it with Flashcap's own tools ("blur the faces", "
   - A mask the agent adds is clamped to the image like after a crop.
 - **A tool call must not land on another image.** `runAgentTool` notes the image (`agentImageKey`) and checks it after every wait
   (`sameImage`): coordinates the agent measured on one image are not applied to the next.
+- **A turn belongs to the image that was open when its message was sent.** `dispatch` notes `imageGeneration` in `chat.turnImage`
+  (for a queued message, when it leaves the queue), and every tool refuses any other image (`assertTurnImage`), telling the agent to
+  stop and wait for the user. Opening an image is not sending it to the AI provider: it is often not masked yet. The agent's own crop
+  and the user's undo do not advance `imageGeneration`, so the turn goes on after them. Code that opens or closes an image must advance it.
 - An annotation from the agent must be at least partly on the image (`Fields.onImage`: one wholly outside can be neither seen nor
   clicked), no coordinate may be further out than 2 image long sides, and shapes / lines the editor would discard as too small are
   refused. A highlighter is cut to the part on the image (the export draws each on a canvas of its own size). A tool setting that is not a `#rgb` / `#rrggbb` color (a hand-edited config) is replaced, not passed on.
