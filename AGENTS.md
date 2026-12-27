@@ -534,8 +534,8 @@ placing, moving, resizing, Delete and Undo reuse the rectangle's behavior as is 
   `MaskOverlay` (rectangle, ellipse, text, arrow and step are higher still), and cuts out the mask rectangles with `clip-path`
   (`highlightClipPath` → `subtractRects`). Placing it underneath is not enough: fill and mosaic cover from above, but **the blur
   preview uses `backdrop-filter`**, which blurs the picture below as is, so a remaining highlighter would mix its color in.
-  **The export cuts out the same rectangles (`roundedMaskRect`) too**: right after `drawImage`, each highlighter is painted onto a small layer,
-  the mask rectangles are `clearRect`ed, and then it is composited. Drawing without cutting out would let the later mosaic / blur pick up the highlighter's color.
+  **The export cuts out the same rectangles (`roundedMaskRect`) too**: after the masks (and the image border), each highlighter is painted onto a small layer,
+  the mask rectangles are `clearRect`ed, and then it is composited. Drawing without cutting out would put the highlighter on top of the masks.
   Only the one being drawn is drawn by ShapeOverlay itself (it appears above masks only until it is committed).
 - Hit testing is anywhere inside (`hitsHighlight`). Unlike the rectangle, which only reacts near its stroke.
 - The `type` in the settings is checked with `parseShapeType`, and unknown values fall back to `rect` (`pick` only checks typeof).
@@ -576,7 +576,7 @@ light gray; only the color can be changed.
   missing = none, invalid = the image opens flat). There is no position, so it follows the image size (after a crop it is on the new edge).
 - Drawn inside the image; the size never changes. Order: above the masks, below every annotation, highlighter and spotlight included.
   `renderComposite` therefore draws masks → border → highlighter → spotlight (those two leave the mask areas out). On screen the masks are above the highlighter, so
-  `ImageBorderLayer` is placed twice: at the bottom, and above the masks for the parts they cover. Both fill `imageBorderRects`. Magnifiers enlarge the masked base image, without the border.
+  `ImageBorderLayer` is placed twice: at the bottom without the mask areas (a blur mask samples what is below it), and above the masks for those areas only. Both fill `imageBorderRects`. Magnifiers enlarge the masked base image, without the border.
 - It is not an annotation: it cannot be selected, the agent's `list_annotations` does not have it, and its color is in the settings row while neither a tool nor
   an annotation is using the row (turning it on leaves the current tool for that reason).
 - **"Add a border to new images"** (Preferences, `image_border_always`, default OFF): `applyScreenshotResult` adds it to captures and pasted images, not to

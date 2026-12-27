@@ -2,7 +2,7 @@
 // does not run into a white page. Drawn inside the image: its size never changes.
 // Pure parts, called directly from tests/image-border.test.mts.
 
-import { roundedMaskRect } from "./highlight.ts";
+import { roundedMaskRect, subtractRects } from "./highlight.ts";
 import type { MaskRect } from "./types.ts";
 
 /** Config key: `{ color }`, the color of the next border */
@@ -36,6 +36,12 @@ interface Rect {
   y: number;
   width: number;
   height: number;
+}
+
+/** The border without the mask areas: a blur mask samples what is below it (backdrop-filter), so nothing may be drawn there */
+export function borderRectsOffMasks(border: readonly Rect[], masks: readonly Pick<MaskRect, "x" | "y" | "width" | "height">[]): Rect[] {
+  const holes = masks.map(roundedMaskRect).filter((m): m is Rect => m !== null);
+  return border.flatMap((r) => subtractRects(r, holes));
 }
 
 /** The parts of the border that lie on a mask, with the same rounding as the masks are drawn */

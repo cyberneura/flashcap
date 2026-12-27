@@ -3958,7 +3958,7 @@
           draggable="false"
           onload={onImageLoad}
         />
-        <ImageBorderLayer border={imageBorder} imageWidth={naturalWidth} imageHeight={naturalHeight} {annotationScale} />
+        <ImageBorderLayer border={imageBorder} imageWidth={naturalWidth} imageHeight={naturalHeight} {annotationScale} {masks} part="off-masks" />
         <HighlightLayer {shapes} {masks} {lumaMap} />
         <SpotlightLayer
           shapes={shapeDraft?.type === "spotlight" ? [...shapes, shapeDraft] : shapes}
@@ -3980,8 +3980,8 @@
           onMasksChange={(newMasks) => (masks = newMasks)}
           onDraftingChange={(drafting) => (maskDrafting = drafting)}
         />
-        <!-- Again on the mask areas only: MaskOverlay covered the border there, and masks go below it -->
-        <ImageBorderLayer border={imageBorder} imageWidth={naturalWidth} imageHeight={naturalHeight} {annotationScale} onlyOn={masks} />
+        <!-- The mask areas, which the lower layer leaves out: masks go below the border -->
+        <ImageBorderLayer border={imageBorder} imageWidth={naturalWidth} imageHeight={naturalHeight} {annotationScale} {masks} part="on-masks" />
         <ShapeOverlay
           bind:this={shapeOverlayRef}
           bind:selectedId={shapeSelectedId}

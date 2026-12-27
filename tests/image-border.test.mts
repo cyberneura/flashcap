@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { borderRectsOnMasks, imageBorderRects, parseImageBorder, parseImageBorderColor } from "../src/lib/imageBorder.ts";
+import { borderRectsOffMasks, borderRectsOnMasks, imageBorderRects, parseImageBorder, parseImageBorderColor } from "../src/lib/imageBorder.ts";
 
 let failures = 0;
 function check(name: string, fn: () => void) {
@@ -47,6 +47,23 @@ check("on a mask, only the border inside it", () => {
   assert.deepEqual(borderRectsOnMasks(border, [{ x: 5, y: 3, width: 4, height: 4 }]), []);
   // Over the left edge and sticking out, at fractional positions
   assert.deepEqual(borderRectsOnMasks(border, [{ x: -2.6, y: 3.4, width: 6, height: 4 }]), [{ x: 0, y: 3, width: 1, height: 4 }]);
+});
+
+check("the parts on and off the masks make up the whole border, without overlap", () => {
+  const border = imageBorderRects(20, 10, 2);
+  const masks = [{ x: -2.6, y: 3.4, width: 9, height: 4 }, { x: 15, y: -1, width: 9, height: 5 }];
+  const count = (rects: { x: number; y: number; width: number; height: number }[], x: number, y: number) =>
+    rects.filter((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height).length;
+  const off = borderRectsOffMasks(border, masks);
+  const on = borderRectsOnMasks(border, masks);
+  for (let y = 0; y < 10; y++) {
+    for (let x = 0; x < 20; x++) {
+      const masked = (x < 6 && y >= 3 && y < 7) || (x >= 15 && y < 4);
+      const edge = count(border, x, y);
+      assert.equal(count(off, x, y), masked ? 0 : edge);
+      assert.equal(count(on, x, y), masked ? edge : 0);
+    }
+  }
 });
 
 check("only #rrggbb is a color", () => {

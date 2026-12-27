@@ -4,23 +4,25 @@
    * Only shown, never selected: the toolbar button turns it on and off.
    *
    * On screen the masks are above the highlighter and the spotlight, so one layer cannot be above the first and below the
-   * others. It is placed twice: at the bottom, and with `onlyOn` above the masks for the parts they cover.
+   * others. It is placed twice: at the bottom without the mask areas (a blur mask would pick the border up), and above the
+   * masks for those areas only.
    */
-  import { borderRectsOnMasks, imageBorderRects, type ImageBorder } from "$lib/imageBorder";
+  import { borderRectsOffMasks, borderRectsOnMasks, imageBorderRects, type ImageBorder } from "$lib/imageBorder";
   import type { MaskRect } from "$lib/types";
 
-  let { border, imageWidth, imageHeight, annotationScale, onlyOn = null }: {
+  let { border, imageWidth, imageHeight, annotationScale, masks, part }: {
     border: ImageBorder | null;
     imageWidth: number;
     imageHeight: number;
     annotationScale: number;
-    onlyOn?: MaskRect[] | null;
+    masks: MaskRect[];
+    part: "off-masks" | "on-masks";
   } = $props();
 
   let rects = $derived.by(() => {
     if (!border) return [];
     const all = imageBorderRects(imageWidth, imageHeight, annotationScale);
-    return onlyOn ? borderRectsOnMasks(all, onlyOn) : all;
+    return part === "on-masks" ? borderRectsOnMasks(all, masks) : borderRectsOffMasks(all, masks);
   });
 </script>
 
