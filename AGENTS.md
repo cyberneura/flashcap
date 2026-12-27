@@ -11,7 +11,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / thumbnail-pick / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings / toolbar-overflow (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / thumbnail-pick / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / nudge / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings / toolbar-overflow (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 - `pnpm local-deploy` - Build the `.app` for this Mac's architecture, sign it with the Developer ID, notarize and staple it
   (`scripts/notarize-app.sh`, the notarytool Keychain profile `cyberneura-notary`), and swap it into `/Applications`
@@ -269,6 +269,20 @@ While something is selected, **only that annotation is rewritten, and the settin
   **Arrows move as a whole only when duplicating** (`move-all`; a normal arrow drag moves only an end point). Text is excluded while being typed.
 - Duplicating a step uses `stepsWithDuplicate` (appends and calls `renumber`). The copy gets the next number, and the original's number does not change.
 - Tests are in `tests/duplicate.test.mts` (key detection, offset, step numbers: duplicate → delete → Undo).
+
+## Moving annotations with the arrow keys (src/lib/nudge.ts, CYBERNEURA-DEV-1661)
+
+- An arrow key moves the selected annotation by 1 image px, Shift + arrow by 10, both x `annotationScale` (`nudgeForKey`; `handleKeydown` →
+  `nudgeSelection` in `+page.svelte`). All kinds move as a whole, except the magnifier, which moves only its lens (like dragging the lens).
+  Like a drag, it is not clamped to the image.
+- **Presses in a row are one Undo step** (`continuesNudge`): the same annotation, and the press comes while an arrow key is still held or within `NUDGE_PAUSE_MS` of the
+  last release. `nudgeRun` holds the run; `pushUndo`, `restyle`, `undo`, `redo`, opening an image and any pointer press drop it. **If you add
+  an edit that does not go through `pushUndo`, drop `nudgeRun` there too.**
+- Not intercepted: other modifiers, form controls (`isFormControlTarget`), IME composition, while typing a text annotation, cropping, selecting an OCR area,
+  dragging (`pointerHeld`; a drag overwrites the position), capturing or recording, and while the sidebar or the chat has focus (`canNudge`). With nothing selected the key is left alone (it scrolls a zoomed view).
+- The overlays cancel `mousedown`, which keeps the focus where it was. `releaseFocus` (capture `pointerdown` on the viewport) blurs an element outside the
+  viewport, so that the keys reach the annotation after picking a thumbnail or a toolbar field.
+- **A new annotation kind must be added to `nudgeSelection` too.** Tests are in `tests/nudge.test.mts`.
 
 ## Line shape of the arrow tool (src/lib/arrowShape.ts, CYBERNEURA-DEV-1402)
 
