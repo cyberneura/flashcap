@@ -25,7 +25,8 @@ must not be shared, and drag the result into Slack or another app. This page sho
 Draw arrows, lines, rectangles, ellipses and freehand pen lines, and write text. When an arrow would cross
 something, drag the handle in its middle to curve it around (the arrowhead follows the curve). Text can have
 several lines and a rounded background box, so it stays readable on photos and busy screens. Every shape keeps its
-handles: move it, resize it, change its color or thickness, or duplicate it with ⌘D.
+handles: move it, resize it, change its color or thickness, or duplicate it with ⌘D. The arrow keys move the
+selected one by a pixel (ten with Shift), to line things up exactly.
 
 Each tool has a single key while an image is open: `A` arrow, `L` line, `P` pen, `R` rectangle, `E` ellipse,
 `T` text, and so on.

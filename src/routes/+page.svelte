@@ -68,6 +68,7 @@
   } from "$lib/viewZoom";
   import { toolForKey, type ShortcutTool } from "$lib/toolShortcuts";
   import { DUPLICATE_OFFSET, isDuplicateKey, offsetArrowCopy, offsetCopy, stepsWithDuplicate } from "$lib/duplicate";
+  import { continuesNudge, isNudgeKeyName, nudgeForKey, nudgeHeldLost, nudgePressed, nudgeReleased, type NudgeRun } from "$lib/nudge";
   import { offsetStrokeCopy, strokePath } from "$lib/stroke";
   import {
     DEFAULT_MAGNIFIER_SETTINGS,
@@ -434,8 +435,9 @@
   /** Call right before an edit. It is a new edit, so the Redo history is discarded */
   function pushUndo() {
     recordEdit(editHistory, captureSnapshot());
-    // Another edit came in between, so the next look change is a separate step
+    // Another edit came in between, so the next look change or arrow-key move is a separate step
     styleEditKey = null;
+    nudgeRun = null;
   }
 
   // --- Changing the look of the selected annotation (CYBERNEURA-DEV-1320) ---
@@ -548,6 +550,7 @@
     }
     write({ ...target, ...patch });
     styleEditKey = continuous ? key : null;
+    nudgeRun = null;
   }
 
   /**
@@ -587,6 +590,46 @@
       magnifiers = [...magnifiers, offsetMagnifierCopy(selectedMagnifier, d, d, id)];
       magnifierSelectedId = id;
     }
+  }
+
+  // Arrow-key moves in a row are one Undo step (src/lib/nudge.ts). Dropped by any other edit. Not read from the template, so not $state
+  let nudgeRun: NudgeRun | null = null;
+  /** A pointer button is down. A drag computes the position from where it started, so a move in between would be lost */
+  let pointerHeld = false;
+
+  /**
+   * Move the selected annotation by (dx, dy) image px (arrow keys, CYBERNEURA-DEV-1661). The same movement as a drag:
+   * a magnifier moves only its lens, everything else as a whole. Returns false if nothing is selected
+   */
+  function nudgeSelection(dx: number, dy: number, key: string): boolean {
+    const sel = selectedArrow ?? selectedStroke ?? selectedShape ?? selectedMask ?? selectedText ?? selectedStep ?? selectedMagnifier;
+    if (!sel) return false;
+    const target = `${selectionKind}:${sel.id}`;
+    const now = performance.now();
+    // pushUndo drops the run, so the new one is set after it
+    if (!continuesNudge(nudgeRun, target, now)) pushUndo();
+    nudgeRun = nudgePressed(nudgeRun, target, key, now);
+
+    const replace = <T extends { id: string }>(items: T[], moved: T): T[] => items.map((i) => (i.id === moved.id ? moved : i));
+    if (selectedArrow) arrows = replace(arrows, offsetArrowCopy(selectedArrow, dx, dy, sel.id));
+    else if (selectedStroke) strokes = replace(strokes, offsetStrokeCopy(selectedStroke, dx, dy, sel.id));
+    else if (selectedShape) shapes = replace(shapes, offsetCopy(selectedShape, dx, dy, sel.id));
+    else if (selectedMask) masks = replace(masks, offsetCopy(selectedMask, dx, dy, sel.id));
+    else if (selectedText) textAnnotations = replace(textAnnotations, offsetCopy(selectedText, dx, dy, sel.id));
+    else if (selectedStep) steps = replace(steps, offsetCopy(selectedStep, dx, dy, sel.id));
+    else if (selectedMagnifier) {
+      magnifiers = replace(magnifiers, { ...selectedMagnifier, tx: selectedMagnifier.tx + dx, ty: selectedMagnifier.ty + dy });
+    }
+    return true;
+  }
+
+  /** Whether the arrow keys may move the selection now. The sidebar and the chat keep their own arrow keys while they have focus */
+  function canNudge(target: HTMLElement | null): boolean {
+    return (
+      imageUrl != null && !videoMode && !isCapturing && !isRecording && !pointerHeld &&
+      !cropToolActive && !ocrSelectionActive && !textEditingId &&
+      !target?.closest?.("[data-thumbnail-sidebar], [data-sidebar-menu], [data-chat-pane]")
+    );
   }
 
   function updateArrowSetting<K extends keyof ArrowSettings>(key: K, value: ArrowSettings[K], continuous = false) {
@@ -664,6 +707,7 @@
 
   function undo() {
     styleEditKey = null;
+    nudgeRun = null;
     dropStaleRedo(editHistory, annotationSignature());
     const entry = stepUndo(editHistory, captureSnapshot);
     if (!entry) return;
@@ -673,6 +717,7 @@
 
   function redo() {
     styleEditKey = null;
+    nudgeRun = null;
     dropStaleRedo(editHistory, annotationSignature());
     const entry = stepRedo(editHistory, captureSnapshot);
     if (!entry) return;
@@ -1019,6 +1064,7 @@
     });
 
     function handleKeydown(e: KeyboardEvent) {
+      if (e.metaKey) nudgeRun = nudgeHeldLost(nudgeRun);
       const historyAction = historyActionForKey(
         { key: e.key, mod: isModKey(e), shift: e.shiftKey, alt: e.altKey },
         isWindows,
@@ -1105,6 +1151,12 @@
         // no app menu (set_app_menu in lib.rs), so open it here
         e.preventDefault();
         invoke("open_preferences").catch((err) => console.error("Failed to open Preferences:", err));
+      } else if (isNudgeKeyName(e.key)) {
+        // Arrow keys move the selected annotation by 1 px, 10 px with Shift. With nothing selected they are left alone
+        // (they scroll a zoomed view)
+        const target = e.target as HTMLElement | null;
+        const move = canNudge(target) ? nudgeForKey(e, target, annotationScale) : null;
+        if (move && nudgeSelection(move.dx, move.dy, e.key)) e.preventDefault();
       } else {
         // A single letter with no modifier switches the tool (A / R / E / H / N / T / M / C).
         // toolForKey rejects it in input fields, during IME composition, while capturing, etc. (src/lib/toolShortcuts.ts)
@@ -1122,10 +1174,24 @@
 
     // --- View zoom: Space + drag pans, ⌘ / Ctrl + wheel and pinch zoom at the pointer ---
     function handleKeyup(e: KeyboardEvent) {
+      // The pause that splits Undo steps counts from the release
+      nudgeRun = nudgeReleased(nudgeRun, e.key, performance.now());
       if (e.key !== " " || !panArmed) return;
       // The click of a focused button fires on keyup
       e.preventDefault();
       panArmed = false;
+    }
+    // Any press is another operation, so the arrow-key moves after it are a separate Undo step
+    function handleAnyPress() {
+      pointerHeld = true;
+      nudgeRun = null;
+    }
+    function handleAnyRelease() {
+      pointerHeld = false;
+    }
+    function handleBlur() {
+      pointerHeld = false;
+      nudgeRun = nudgeHeldLost(nudgeRun);
     }
     function disarmPan() {
       panArmed = false;
@@ -1133,6 +1199,14 @@
       // next press on an annotation into a pan
       pan = null;
       panning = false;
+    }
+    // The overlays cancel mousedown, so a press on the image does not take the focus by itself. Without this, keys pressed
+    // after selecting an annotation would still go to the sidebar thumbnail, the toolbar field or the chat used before it
+    function releaseFocus(e: Event) {
+      const active = document.activeElement;
+      if (!(active instanceof HTMLElement) || active === document.body) return;
+      if (e.currentTarget instanceof Node && e.currentTarget.contains(active)) return;
+      active.blur();
     }
     let pan: { id: number; x: number; y: number; left: number; top: number } | null = null;
     // Capture phase: the press must not reach the overlays (Svelte delegates their handlers to
@@ -1187,6 +1261,11 @@
     const zoomTarget = viewportEl;
     window.addEventListener("keyup", handleKeyup);
     window.addEventListener("blur", disarmPan);
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("pointerdown", handleAnyPress, { capture: true });
+    window.addEventListener("pointerup", handleAnyRelease, { capture: true });
+    window.addEventListener("pointercancel", handleAnyRelease, { capture: true });
+    zoomTarget?.addEventListener("pointerdown", releaseFocus, { capture: true });
     zoomTarget?.addEventListener("pointerdown", handlePanPress, { capture: true });
     zoomTarget?.addEventListener("mousedown", handlePanPress, { capture: true });
     zoomTarget?.addEventListener("pointermove", handlePanMove);
@@ -1200,6 +1279,11 @@
       window.removeEventListener("keydown", handleKeydown);
       window.removeEventListener("keyup", handleKeyup);
       window.removeEventListener("blur", disarmPan);
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("pointerdown", handleAnyPress, { capture: true });
+      window.removeEventListener("pointerup", handleAnyRelease, { capture: true });
+      window.removeEventListener("pointercancel", handleAnyRelease, { capture: true });
+      zoomTarget?.removeEventListener("pointerdown", releaseFocus, { capture: true });
       zoomTarget?.removeEventListener("pointerdown", handlePanPress, { capture: true });
       zoomTarget?.removeEventListener("mousedown", handlePanPress, { capture: true });
       zoomTarget?.removeEventListener("pointermove", handlePanMove);
@@ -1470,6 +1554,7 @@
     steps = [];
     magnifiers = [];
     clearEditHistory(editHistory);
+    nudgeRun = null;
     deactivateAllTools();
     cropToolActive = false;
     cropRect = null;
@@ -1507,6 +1592,7 @@
     steps = restored ? restored.annotations.steps : [];
     magnifiers = restored ? restored.annotations.magnifiers : [];
     clearEditHistory(editHistory);
+    nudgeRun = null;
     naturalWidth = 0;
     naturalHeight = 0;
     cropToolActive = false;

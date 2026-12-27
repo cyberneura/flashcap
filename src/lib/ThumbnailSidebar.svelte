@@ -276,7 +276,7 @@
   onblur={() => (menu = null)}
 />
 
-<aside class="w-56 shrink-0 flex flex-col bg-neutral-800/60 border-r border-neutral-700 min-h-0">
+<aside data-thumbnail-sidebar class="w-56 shrink-0 flex flex-col bg-neutral-800/60 border-r border-neutral-700 min-h-0">
   <div class="flex items-center gap-2 px-3 py-2 border-b border-neutral-700 text-xs text-neutral-400">
     <span class="flex-1 truncate">Saved images{loaded && !loadError ? ` (${images.length})` : ""}</span>
     <button
