@@ -43,6 +43,7 @@
     "allow-agent-reset",
     "allow-agent-start",
     "allow-agent-write",
-    "allow-agent-stop"
+    "allow-agent-stop",
+    "allow-answer-leave-request"
   ]
 }

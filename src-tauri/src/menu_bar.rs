@@ -237,7 +237,7 @@ pub(crate) fn handle_menu_event(app: &tauri::AppHandle, id: &str) {
 
 fn run(app: &tauri::AppHandle, action: MenuAction) {
     if action == MenuAction::Quit {
-        app.exit(0);
+        crate::leave::quit(app);
         return;
     }
 

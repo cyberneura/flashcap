@@ -836,6 +836,27 @@ the editor shows something else than the file holds.
   writes in flight before it compares.
 - Tests: `tests/file-sync.test.mts`. Not checked on a real Mac.
 
+### Before the window closes or the app ends (src-tauri/src/leave.rs, CYBERNEURA-DEV-1660)
+
+Closing the main window while the menu bar icon is off (Esc / ⌘W / the close button), Quit (⌘Q, the app menu, the menu bar
+icon's menu) and the restart after an update write the open image back first. **Do not call `app.exit(0)` or close the main window
+directly from a new way out; go through `leave::quit` / `leave::close_main` / `leave::request`.**
+
+- Rust sends `leave-requested` (`{ id, discardLabel }`) to main; `saveBeforeLeaving` runs `writeBackUntilSettled` and answers with
+  `answer_leave_request`. `saved` → Rust goes on. `not-saved` → the app stays, the window is shown if hidden, and a toast gives the
+  reason with a "Close / Quit / Restart Without Saving" button (`discard`); the toast going away answers `cancel`.
+- **A page that does not answer within 10 seconds cannot keep the app open**: a native dialog asks instead (Try Again / … Without
+  Saving / Cancel; Return and closing it never discard). Once it is up only its answer counts. Nothing is asked when there is no main window or before `frontend-ready` (nothing can be unsaved yet), which is why
+  `leave-requested` is in the array that `frontend-ready` waits for.
+- One request at a time (`Gate`, unit-tested without an app): Quit replaces a close that is still being saved, a repeated one is
+  ignored, and answers to a replaced request are too old and ignored.
+- With the menu bar icon on, closing only hides the window and writes nothing (the page lives on); quitting later writes it back.
+- `update.rs` waits for the write-back (`leave::save_first`) while its run is still busy, and checks again for a capture or recording
+  started meanwhile. On Windows it does so before `install`, which exits the process; the main window is disabled from then on.
+- The second ⌘Q ends the "Quit Flashcap?" sheet before the write-back, so that the toast of a failed one can be clicked.
+- The Dock's Quit, logging out and shutting down (`terminate:`) do not come through here and still lose what is not written back.
+- Not checked on a real Mac or Windows.
+
 ## Auto-copy after capture (src-tauri/src/auto_copy.rs + src/lib/Toolbar.svelte)
 
 - With a button in the main window's toolbar (left of the timer capture button), a popover offers
@@ -901,7 +922,7 @@ It is in the macOS app menu under File > New Image from Clipboard (⌘N) and in 
   runs the capture twice. Events are routed from `app.on_menu_event` in lib.rs to `menu_bar::handle_menu_event`.
 - **While resident, closing the main window hides it instead of quitting** (CloseRequested in `on_window_event`).
   Closing would destroy the frontend's WebView along with it, leaving nobody to receive `do-capture` from the menu.
-  Esc / ⌘W / the close button all go through here. Quit with ⌘Q (asks first, see Quitting with ⌘Q) or the menu's Quit.
+  Esc / ⌘W / the close button all go through here (with the icon off they write the open image back first, see leave.rs above). Quit with ⌘Q (asks first, see Quitting with ⌘Q) or the menu's Quit.
 - Captures are delegated to the frontend's `captureScreen()` via `request_capture(app, CaptureKind)`
   (hiding / showing the window is its job too). **The handshake reservation also keeps the kind**
   (`capture_pending: Option<CaptureKind>`). With a bool, a timer capture pressed right after a cold start
@@ -1007,7 +1028,7 @@ Places that rely on macOS external commands (screencapture / sips / osascript / 
 ## Quitting with ⌘Q (src-tauri/src/quit.rs, macOS only)
 
 ⌘Q does not quit at once: it shows a "Quit Flashcap?" sheet on the main window, and Quit or a second ⌘Q quits
-(ported from cyberneura/dagscape). Clicking `Quit Flashcap` in the app menu or the menu bar icon's menu quits without asking.
+(ported from cyberneura/dagscape) once the open image is written back (leave.rs; ⌘Q does nothing while that is running). Clicking `Quit Flashcap` in the app menu or the menu bar icon's menu quits without asking.
 
 - An `NSEvent` local monitor registered in `setup` sees ⌘Q before the menu does and swallows it. The app menu's Quit is our own
   `MenuItem` (`quit::MENU_ID`) **without a shortcut** instead of `PredefinedMenuItem::quit` (that one sends `terminate:` and cannot tell a
@@ -1102,8 +1123,8 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
   capture. It is started from `RunEvent::Exit` (`update::relaunch_if_requested`, after the chat agents have stopped), right
   after `tauri_plugin_single_instance::destroy` removes the socket. While the socket exists the new process hands itself over to
   this one and exits; and the plugin itself releases it only in `cleanup_before_exit`, which would then delete the socket the new
-  process has just bound. The open image is not reopened: anything not saved from the open image or recording is lost, as with
-  ⌘Q, and the question says so.
+  process has just bound. The open image is written back first, as with ⌘Q (leave.rs), but not reopened; a recording that is not
+  exported yet is lost, and the question says so.
 - **On Windows** the plugin runs the NSIS installer and exits the process (`install` does not return). The installer relaunches
   Flashcap with the original launch arguments; the plugin does not let them be replaced. The plugin runs `cleanup_before_exit`
   (tray icon, single-instance lock) before it starts the installer, so when the installer cannot start, Flashcap shows the error

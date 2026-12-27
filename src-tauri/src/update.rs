@@ -15,6 +15,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
 use tauri_plugin_dialog::{DialogExt, MessageDialogBuilder, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_updater::UpdaterExt;
 
+use crate::leave::{self, Leave};
+
 pub const MENU_ID: &str = "check-for-updates";
 const IDLE_LABEL: &str = "Check for Updates…";
 /// Received by Preferences, whose button is the progress display on Windows
@@ -25,7 +27,7 @@ const STATUS_EVENT: &str = "update-status";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const IDLE_POLL: Duration = Duration::from_millis(500);
-const LOST_NOTE: &str = "Anything not saved from the open image or recording is lost.";
+const LOST_NOTE: &str = "The open image is saved first. A recording that is not exported yet is lost.";
 
 /// Set right before exiting for the new version; `relaunch_if_requested` acts on it in
 /// `RunEvent::Exit`
@@ -184,6 +186,8 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         "Flashcap {} has been downloaded.\n\nInstall it and restart Flashcap now? {LOST_NOTE}",
         update.version
     );
+    // On Windows installing exits the process, so the open image is written back here; elsewhere
+    // before the restart below
     if !confirm_when_quiet(
         app,
         &mut since,
@@ -191,10 +195,18 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         "The update is ready",
         &question,
         "Install and Restart",
+        cfg!(windows),
     )
     .await
     {
         return Ok(());
+    }
+    if cfg!(windows) {
+        // The process ends on its own from here on, installed or not: an annotation added while the
+        // installer is being unpacked could no longer be saved
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_enabled(false);
+        }
     }
 
     state.show(app, "Installing Update…", false);
@@ -230,6 +242,7 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         "Restart Flashcap?",
         &question,
         "Restart Now",
+        true,
     )
     .await
     {
@@ -241,7 +254,9 @@ async fn run(app: &AppHandle) -> Result<(), String> {
 }
 
 /// True at once when nothing runs and nothing has started since `since`. Otherwise waits until
-/// nothing runs and asks, again for whatever starts while the question is open; false for Later
+/// nothing runs and asks, again for whatever starts while the question is open; false for Later.
+/// With `save` the open image is written back last (leave.rs), and what starts during that is asked
+/// about too; false when it could not be saved and the user stays
 async fn confirm_when_quiet(
     app: &AppHandle,
     since: &mut u64,
@@ -249,10 +264,19 @@ async fn confirm_when_quiet(
     title: &str,
     question: &str,
     yes: &str,
+    save: bool,
 ) -> bool {
     loop {
-        if !crate::is_capturing_or_recording(app) && crate::activity_generation() == *since {
-            return true;
+        if is_quiet(app, *since) {
+            if !save {
+                return true;
+            }
+            if !leave::save_first(app, Leave::Restart).await {
+                return false;
+            }
+            if is_quiet(app, *since) {
+                return true;
+            }
         }
         app.state::<UpdateState>().show(app, waiting_label, false);
         wait_until_idle(app).await;
@@ -261,6 +285,10 @@ async fn confirm_when_quiet(
             return false;
         }
     }
+}
+
+fn is_quiet(app: &AppHandle, since: u64) -> bool {
+    !crate::is_capturing_or_recording(app) && crate::activity_generation() == since
 }
 
 /// restart() relaunches with the launch arguments: after a cold start with `--capture` the new
