@@ -7,6 +7,7 @@ mod pin;
 mod auto_copy;
 mod cli_install;
 mod config;
+mod leave;
 mod licenses;
 mod menu_bar;
 mod ocr;
@@ -1708,6 +1709,7 @@ pub fn run() {
         .manage(agent_process::AgentState::default())
         .manage(region_capture::RegionCaptureState::default())
         .manage(update::UpdateState::default())
+        .manage(leave::LeaveState::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_drag::init())
@@ -1782,7 +1784,7 @@ pub fn run() {
                 #[cfg(target_os = "macos")]
                 if event.id() == quit::MENU_ID {
                     // Only a click: the item has no shortcut (see quit::menu_item)
-                    app.exit(0);
+                    leave::quit(app);
                     return;
                 }
                 if event.id() == "preferences" {
@@ -1918,11 +1920,16 @@ pub fn run() {
         .on_window_event(|window, event| {
             // While resident in the menu bar, closing the main window only hides it instead of quitting.
             // Closing would destroy it along with the window (= the frontend's WebView), leaving nobody
-            // to receive captures from the menu bar
+            // to receive captures from the menu bar.
+            // Otherwise the open image is written back before the window goes (leave.rs)
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && menu_bar::is_shown(window.app_handle()) {
+                if window.label() == "main" {
                     api.prevent_close();
-                    let _ = window.hide();
+                    if menu_bar::is_shown(window.app_handle()) {
+                        let _ = window.hide();
+                    } else {
+                        leave::close_main(window.app_handle());
+                    }
                 }
             }
             // A closed pin window's image is no longer needed. When the main window itself is destroyed (closed
@@ -1937,7 +1944,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop])
+        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop, leave::answer_leave_request])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {

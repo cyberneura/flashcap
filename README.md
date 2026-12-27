@@ -196,7 +196,7 @@ fails, install them with `xcode-select --install`.
 - Duplicate the selected annotation with ⌘D (Ctrl+D on Windows; the copy lands slightly to the
   lower right and is selected), or Option+drag (Alt+drag on Windows) an annotation to drag out a
   copy. A copied step marker gets the next number. One undo step either way
-- Keyboard shortcuts (ESC to quit, Delete to remove selected annotation, ⌘Z to undo, ⌘⇧Z to redo,
+- Keyboard shortcuts (ESC to close the window; annotations are saved to the image file before Flashcap closes or quits, Delete to remove selected annotation, ⌘Z to undo, ⌘⇧Z to redo,
   ⌘V to paste an image, ⌘C / ⌘⇧C to copy the file path / image, ⌘S to save, ⌘D to duplicate the selected annotation, ⌘⇧P to pin the image to the screen; Ctrl instead of ⌘ on
   Windows, where Ctrl+Y also redoes)
 - Single-key tool shortcuts while an image is open: `A` arrow, `L` line, `P` pen, `R` rectangle, `E` ellipse,

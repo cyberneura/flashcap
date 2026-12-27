@@ -53,6 +53,10 @@ pub fn watch_command_q(app: &AppHandle) {
         if crate::is_capturing_or_recording(&app) {
             return null_mut();
         }
+        // Already on the way out: the open image is being written back (leave.rs)
+        if crate::leave::is_waiting(&app) {
+            return null_mut();
+        }
         if asking.load(Ordering::Acquire) {
             // The answer to the sheet reaches `ask`'s callback on another thread after the sheet
             // has closed. A ⌘Q in between must not count as agreeing to a sheet the user has just
@@ -60,7 +64,10 @@ pub fn watch_command_q(app: &AppHandle) {
             // Without a main window the question is a free-standing alert that cannot be told
             // apart this way; then only its Quit button quits
             if main_window_sheet(&app).unwrap_or(false) {
-                app.exit(0);
+                // The sheet goes first (it reports Cancel): if the image cannot be saved, the toast
+                // in the window has to be usable
+                end_main_window_sheet(&app);
+                crate::leave::quit(&app);
             }
         } else if !main_window_sheet(&app).unwrap_or(false) {
             // A sheet that is already up (a save panel) would hide this one behind it, and a
@@ -102,12 +109,23 @@ fn is_command_q(event: &NSEvent) -> bool {
 /// Whether the main window has a sheet on it; None when there is no main window (it is destroyed
 /// when closed while the menu bar icon is off)
 fn main_window_sheet(app: &AppHandle) -> Option<bool> {
+    with_main_window(app, |window| window.attachedSheet().is_some())
+}
+
+fn end_main_window_sheet(app: &AppHandle) {
+    with_main_window(app, |window| {
+        if let Some(sheet) = window.attachedSheet() {
+            window.endSheet(&sheet);
+        }
+    });
+}
+
+fn with_main_window<T>(app: &AppHandle, f: impl FnOnce(&NSWindow) -> T) -> Option<T> {
     let pointer = app
         .get_webview_window("main")
         .and_then(|window| window.ns_window().ok())?;
     // SAFETY: ns_window() returns the window's live NSWindow, and the monitor runs on the main thread
-    let window = unsafe { &*(pointer as *const NSWindow) };
-    Some(window.attachedSheet().is_some())
+    Some(f(unsafe { &*(pointer as *const NSWindow) }))
 }
 
 fn ask(app: &AppHandle, asking: Arc<AtomicBool>) {
@@ -137,12 +155,11 @@ fn ask(app: &AppHandle, asking: Arc<AtomicBool>) {
     }
     let app = app.clone();
     dialog.show(move |quit| {
-        // After Quit, `asking` stays set while the app exits, so a ⌘Q on the way does not open
-        // the sheet again
         if quit {
-            app.exit(0);
-        } else {
-            asking.store(false, Ordering::Release);
+            crate::leave::quit(&app);
         }
+        // Cleared after Quit too: when the open image cannot be saved the app goes on, and the
+        // next ⌘Q has to ask again
+        asking.store(false, Ordering::Release);
     });
 }

@@ -61,6 +61,7 @@ const APP_COMMANDS: &[&str] = &[
     "agent_start",
     "agent_write",
     "agent_stop",
+    "answer_leave_request",
 ];
 
 fn main() {

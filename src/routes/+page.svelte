@@ -936,6 +936,11 @@
       captureVideo(typeof delay === "number" && Number.isInteger(delay) && delay > 0 ? delay : null);
     });
 
+    // The window is about to close or the app to end (leave.rs): write the image back, then answer
+    const unlistenLeave = listen<LeaveRequest>("leave-requested", (event) => {
+      void saveBeforeLeaving(event.payload);
+    });
+
     // Recording started after the area selection finished: start the in-app timer
     const unlistenRecStart = listen("recording-started", async () => {
       const start = performance.now();
@@ -989,8 +994,9 @@
     // Still, the damage is smaller than with all, so it is accepted (with all both are lost). listen rejects
     // only when IPC itself is broken, and in that state the emit below does not arrive either
     // reactivate is not held, but on a cold start via flashcap://capture (Windows)
-    // it arrives right after frontend-ready, so send only after its registration
-    Promise.allSettled([unlistenDoCapture, unlistenOpenFile, unlisten]).then(() => {
+    // it arrives right after frontend-ready, so send only after its registration.
+    // leave-requested is not held either: Rust takes frontend-ready to mean that this page answers it
+    Promise.allSettled([unlistenDoCapture, unlistenOpenFile, unlisten, unlistenLeave]).then(() => {
       emit("frontend-ready");
     });
 
@@ -1210,6 +1216,7 @@
       unlistenRecStart.then((fn) => fn());
       unlistenNewFromClipboard.then((fn) => fn());
       unlistenStartRecording.then((fn) => fn());
+      unlistenLeave.then((fn) => fn());
       unlistenOpenFile.then((fn) => fn());
       unlistenDragDrop.then((fn) => fn());
       stopRecordTimer();
@@ -3043,36 +3050,91 @@
   // captureVideo). Text being typed is committed first; it only reaches editRevision once
   // committed, so it is committed again before comparing (otherwise those characters would end up
   // on the next image). false = not written back (a toast says why), so do not replace the image
-  async function writeBackUntilSettled(keptChangingMessage: string): Promise<boolean> {
+  // `onFailure` shows the reason instead of the plain toast
+  async function writeBackUntilSettled(
+    keptChangingMessage: string,
+    onFailure: WriteBackFailure = toastWriteBackFailure,
+  ): Promise<boolean> {
     try {
       for (let round = 0; ; round++) {
         textOverlayRef?.deselect();
         await tick();
         const edits = editRevision;
-        if (!(await writeBackBeforeSwitching())) return false;
+        if (!(await writeBackBeforeSwitching(onFailure))) return false;
         textOverlayRef?.deselect();
         await tick();
         if (editRevision === edits) return true;
         if (round >= 5) {
           // Edits keep landing during each write-back; going on would lose the last one
-          toast.error(keptChangingMessage);
+          onFailure(keptChangingMessage);
           return false;
         }
       }
     } catch (e) {
       console.error("Failed to write back the current image:", e);
+      onFailure("Could not save the current image", String(e));
       return false;
     }
   }
 
-  async function writeBackBeforeSwitching(): Promise<boolean> {
+  type WriteBackFailure = (title: string, description?: string) => void;
+
+  function toastWriteBackFailure(title: string, description?: string) {
+    toast.error(title, { description, duration: 15000 });
+  }
+
+  async function writeBackBeforeSwitching(onFailure: WriteBackFailure = toastWriteBackFailure): Promise<boolean> {
     if (!imageUrl || videoMode) return true;
     try {
       await saveCompositeToFile();
       return true;
     } catch (e) {
-      toast.error("Could not save the current image", { description: String(e), duration: 15000 });
+      onFailure("Could not save the current image", String(e));
       return false;
+    }
+  }
+
+  // Closing the main window, quitting and the restart after an update (CYBERNEURA-DEV-1660). Rust
+  // (leave.rs) waits for the answer: "saved" lets it go on; "not-saved" keeps the app open, and the
+  // toast's button leaves anyway. Rust answers false when the request is no longer open (replaced by
+  // another one, or its own dialog is already asking); then only the reason is shown
+  interface LeaveRequest {
+    id: number;
+    discardLabel: string;
+  }
+  // One toast for all requests: a new request takes the place of the previous one's
+  const LEAVE_TOAST_ID = "leave-not-saved";
+
+  async function saveBeforeLeaving({ id, discardLabel }: LeaveRequest) {
+    const answer = (value: "saved" | "not-saved" | "discard" | "cancel") =>
+      invoke<boolean>("answer_leave_request", { id, answer: value });
+    toast.dismiss(LEAVE_TOAST_ID);
+    let title = "";
+    let description: string | undefined;
+    const saved = await writeBackUntilSettled("The image kept changing; it was not saved", (t, d) => {
+      title = t;
+      description = d;
+    });
+    try {
+      if (saved) {
+        await answer("saved");
+        return;
+      }
+      if (!(await answer("not-saved"))) {
+        toastWriteBackFailure(title, description);
+        return;
+      }
+      const stay = () => void answer("cancel");
+      toast.error(title, {
+        id: LEAVE_TOAST_ID,
+        description,
+        duration: 15000,
+        action: { label: discardLabel, onClick: () => void answer("discard") },
+        onDismiss: stay,
+        onAutoClose: stay,
+      });
+    } catch (e) {
+      console.error("Failed to answer the leave request:", e);
     }
   }
 
