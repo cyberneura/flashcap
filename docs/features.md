@@ -54,6 +54,12 @@ Drag over a small area (`Z`) and Flashcap places a larger copy of it (1.5x, 2x o
 round lens with an optional line to the original. If you have hidden something in that area, it stays hidden in the
 lens too.
 
+## Give a white screenshot an edge
+
+A screenshot of a white window disappears into a white page. The **Image border** button draws a thin line along the
+edge of the whole image, in light gray or any color. The image keeps its size. Preferences can add it to every new
+capture.
+
 ## Hide emails, IP addresses and API keys with one click
 
 ![The name is covered with a mosaic, and the email, API key and IP address are covered with black boxes](images/redact.png)

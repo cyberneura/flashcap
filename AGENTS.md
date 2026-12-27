@@ -11,7 +11,7 @@ Screenshot capture & annotation app for macOS and Windows (CYBERNEURA-DEV-841 ad
 - `pnpm tauri dev` - Start development server
 - `pnpm tauri build` - Production build
 - `pnpm check` - TypeScript type check
-- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / thumbnail-pick / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / nudge / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings / toolbar-overflow (`node --experimental-strip-types`, no test runner dependency)
+- `pnpm test` - Unit tests for edge-snap / crop-aspect / text-hit / text-box / region-select / home-path / shell-commands / thumbnail-browser / thumbnail-pick / capabilities / steps / sensitive-text / edit-history / highlight / spotlight / magnify / pin / duplicate / nudge / image-border / tool-shortcuts / arrow-shape / stroke / editable-project / built / file-sync / view-zoom / agent-tools / chat-settings / toolbar-overflow (`node --experimental-strip-types`, no test runner dependency)
 - `pnpm release [patch|minor|major]` - Bump version and push to main (the push starts the GitHub Actions release build)
 - `pnpm local-deploy` - Build the `.app` for this Mac's architecture, sign it with the Developer ID, notarize and staple it
   (`scripts/notarize-app.sh`, the notarytool Keychain profile `cyberneura-notary`), and swap it into `/Applications`
@@ -460,8 +460,8 @@ Every button has to be reachable in a narrow window, so the toolbar is three bar
 
 - Layout: the first row spans the window. Below it is the saved-images sidebar, and right of the sidebar the editor pane: the settings row on
   top, under it the palette, the image and the chat.
-- **`ToolPalette`** (left edge of the editor pane, `w-12`): the drawing tools, one button each. It does not scroll (overflow would clip the tooltips): the window's `minHeight` (560) leaves room for all
-  tools: 89 for the two rows + 408 for the palette + 32 for the title bar, which macOS counts in the window's height. **If you add a tool, check that it still fits** (32px + 4px each).
+- **`ToolPalette`** (left edge of the editor pane, `w-12`): the drawing tools, one button each. It does not scroll (overflow would clip the tooltips): the window's `minHeight` (600) leaves room for all
+  buttons: 89 for the two rows + 444 for the palette + 32 for the title bar, which macOS counts in the window's height. **If you add a tool, check that it still fits** (32px + 4px each).
 - **`Toolbar`** (first row): saved images, zoom, file, OCR, capture, shell commands, chat.
 - **`ToolSettingsBar`** (second row, `h-10`): the settings of one kind (`panel`): crop, else the selected annotation's, else the active tool's.
   **It is always shown, also when empty** — if it came and went, the image would jump on every tool change.
@@ -498,6 +498,7 @@ layout-sidebar = saved images, image = this image).
 | Mask | `bi-eye-slash` | Hide. Modes are `bi-grid-3x3-gap-fill` (mosaic) / `bi-droplet-half` (blur) / `bi-paint-bucket` (fill) |
 | Redact sensitive text | `bi-incognito` | Automatically hide secrets (macOS). In the mask tool's settings |
 | Crop / snap | `bi-crop` / `bi-magnet` | |
+| Image border | `bi-aspect-ratio` | The edge of the whole image (`bi-border-outer` is the white outline of an annotation) |
 | Open save location | `bi-folder2-open` | |
 | Drag to hand over | `bi-box-arrow-up` | Share (the same arrow as macOS sharing) |
 | Pin to screen | `bi-pin-angle` | Keep this image on top of all windows (right after copy image) |
@@ -564,6 +565,26 @@ resizing, Delete and Undo reuse the rectangle's behavior as is (it goes into `sh
   (tests load them directly with `node --experimental-strip-types`, and node does not add extensions; see tsconfig's
   `allowImportingTsExtensions`). Imports from `.svelte` files are resolved by vite and never read by node, so they can stay extensionless as before
   (`./spotlight` / `$lib/spotlight`). Tests are in `tests/spotlight.test.mts`.
+
+## Image border (src/lib/imageBorder.ts + src/lib/ImageBorderLayer.svelte, CYBERNEURA-DEV-1662)
+
+A thin line along the edge of the whole image, turned on and off with a button at the end of the palette. 1 image px x `annotationScale`, default
+light gray; only the color can be changed.
+
+- `imageBorder` (`{ color }` or null) in `+page.svelte` is **part of the document**: in the Undo snapshot, `annotationSignature`, the
+  `editRevision` effect, `hasAnnotations` (= something has to be rendered) and the editable project (`border` next to the annotation lists;
+  missing = none, invalid = the image opens flat). There is no position, so it follows the image size (after a crop it is on the new edge).
+- Drawn inside the image; the size never changes. Order: above the masks, below every annotation, highlighter and spotlight included.
+  `renderComposite` therefore draws masks → border → highlighter → spotlight (those two leave the mask areas out). On screen the masks are above the highlighter, so
+  `ImageBorderLayer` is placed twice: at the bottom, and above the masks for the parts they cover. Both fill `imageBorderRects`. Magnifiers enlarge the masked base image, without the border.
+- It is not an annotation: it cannot be selected, the agent's `list_annotations` does not have it, and its color is in the settings row while neither a tool nor
+  an annotation is using the row (turning it on leaves the current tool for that reason).
+- **"Add a border to new images"** (Preferences, `image_border_always`, default OFF): `applyScreenshotResult` adds it to captures and pasted images, not to
+  opened files (looking at a file must not change it). It is set after `fileState`, so the file counts as different until
+  `finishBorderedImage` has written it, which happens at once. Not an Undo step (the button removes it).
+- **The auto-copy of such a capture is done by the page** (`finishBorderedImage`), after the write: the path must not be on the clipboard before the file has
+  the border, and the copied image has to have it. Rust reads the setting once per capture and says so in the result (`add_border`; `copy_after_capture` then does nothing).
+- Tests: `tests/image-border.test.mts`, `tests/editable-project.test.mts`.
 
 ## Automatic redaction of secrets (src/lib/sensitiveText.ts + src-tauri/src/ocr_lines.rs)
 
@@ -887,6 +908,7 @@ directly from a new way out; go through `leave::quit` / `leave::close_main` / `l
   an Esc meant to close the popover would quit the app.
 - The popover (`ToolbarMenu.svelte`) is normally aligned to the button's right edge, but when the button is toward the left of the window
   (without the path field the toolbar is packed to the left) it is aligned to the left edge.
+- With "Add a border to new images" on, the page copies instead (see Image border).
 - Only the results of captures (`take_screenshot_interactive` / `take_screenshot_timer`) are copied.
   Paste, open file, OCR and video are excluded. Copying and the notification (osascript in `ocr::notify`) are
   moved to `spawn_blocking`, so returning the capture result (= showing the window again) does not wait for them.

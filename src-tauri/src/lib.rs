@@ -44,6 +44,9 @@ pub struct ScreenshotResult {
     /// Factor applied to annotation line thickness and text size (CYBERNEURA-DEV-1237). 2 for a Retina
     /// capture. 1 for anything other than a capture (paste / file), since the capture scale is unknown
     pub annotation_scale: u32,
+    /// "Add a border to new images" is on for this capture (CYBERNEURA-DEV-1662): the page draws the border, writes the
+    /// file and does the auto-copy. Always false for paste / file
+    pub add_border: bool,
 }
 
 /// Directory flashcap uses for temporary files and the default save folder ($TMPDIR/flashcap)
@@ -690,6 +693,7 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
             data: STANDARD.encode(&png_data),
             file_path: absolute_path,
             annotation_scale: 1,
+            add_border: false,
         });
     }
 
@@ -715,6 +719,7 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
         data: STANDARD.encode(&png_data),
         file_path: absolute_path,
         annotation_scale: 1,
+        add_border: false,
     })
 }
 
@@ -780,6 +785,7 @@ async fn take_screenshot_interactive(
 
     let mut result = load_image_result(file_path)?;
     result.annotation_scale = share_image::capture_annotation_scale(&app, &result.file_path);
+    result.add_border = auto_copy::adds_border();
     auto_copy::copy_after_capture(&app, &result);
     resize_window_for_image(&app, result.width, result.height);
     Ok(result)
@@ -939,6 +945,7 @@ async fn take_screenshot_timer(
 
     let mut result = load_image_result(file_path)?;
     result.annotation_scale = share_image::capture_annotation_scale(&app, &result.file_path);
+    result.add_border = auto_copy::adds_border();
     auto_copy::copy_after_capture(&app, &result);
     resize_window_for_image(&app, result.width, result.height);
     Ok(result)
@@ -1125,6 +1132,7 @@ fn save_pasted_image(
         data: data_base64,
         file_path,
         annotation_scale: 1,
+        add_border: false,
     })
 }
 
