@@ -105,6 +105,16 @@ check("restores only a project matching the loaded image", () => {
 
 const empty: ProjectAnnotations = { arrows: [], strokes: [], masks: [], shapes: [], texts: [], steps: [], magnifiers: [] };
 
+check("the image border is kept and restored, also without annotations (CYBERNEURA-DEV-1662)", () => {
+  const border = { color: "#CCCCCC" };
+  const input = buildProjectInput(true, "b64", 40, 30, 2, empty, border);
+  assert.deepEqual(input?.annotations, { ...empty, border });
+  assert.deepEqual(restoreProject(project({ annotations: input?.annotations }), 40, 30)?.border, border);
+  // An older project has none, an invalid one is not trusted
+  assert.equal(restoreProject(project(), 40, 30)?.border, null);
+  assert.equal(restoreProject(project({ annotations: { ...full, border: { color: "red" } } }), 40, 30), null);
+});
+
 check("builds a project only when ON and there is something to keep", () => {
   const annotations = parseProjectAnnotations(full)!;
   assert.deepEqual(buildProjectInput(true, "b64", 40, 30, 2, annotations), {

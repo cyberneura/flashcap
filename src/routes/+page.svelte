@@ -15,6 +15,7 @@
   import MaskOverlay from "$lib/MaskOverlay.svelte";
   import ShapeOverlay from "$lib/ShapeOverlay.svelte";
   import HighlightLayer from "$lib/HighlightLayer.svelte";
+  import ImageBorderLayer from "$lib/ImageBorderLayer.svelte";
   import SpotlightLayer from "$lib/SpotlightLayer.svelte";
   import TextOverlay from "$lib/TextOverlay.svelte";
   import StepOverlay from "$lib/StepOverlay.svelte";
@@ -68,6 +69,14 @@
   } from "$lib/viewZoom";
   import { toolForKey, type ShortcutTool } from "$lib/toolShortcuts";
   import { DUPLICATE_OFFSET, isDuplicateKey, offsetArrowCopy, offsetCopy, stepsWithDuplicate } from "$lib/duplicate";
+  import {
+    DEFAULT_IMAGE_BORDER_COLOR,
+    IMAGE_BORDER_ALWAYS_KEY,
+    IMAGE_BORDER_KEY,
+    imageBorderRects,
+    parseImageBorderColor,
+    type ImageBorder,
+  } from "$lib/imageBorder";
   import { continuesNudge, isNudgeKeyName, nudgeForKey, nudgeHeldLost, nudgePressed, nudgeReleased, type NudgeRun } from "$lib/nudge";
   import { offsetStrokeCopy, strokePath } from "$lib/stroke";
   import {
@@ -147,6 +156,8 @@
     data: string;
     file_path: string;
     annotation_scale: number;
+    /** This capture gets a border, and the auto-copy is left to the page (`finishBorderedImage`) */
+    add_border: boolean;
   }
 
   const SUPPORTED_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "heic", "heif"];
@@ -188,12 +199,13 @@
   // Config key for downscaling for sharing (see shareScaleDown below for details)
   const SHARE_SCALE_DOWN_KEY = "share_scale_down";
   // Keys written by the Preferences window. Reload when they change
-  const PREFERENCE_KEYS = ["timer_delay", "blur_radius", "mosaic_block_size", AUTO_COPY_KEY, SHELL_COMMANDS_KEY, SHARE_SCALE_DOWN_KEY, EDITABLE_REOPEN_KEY, AI_CHAT_KEY];
+  const PREFERENCE_KEYS = ["timer_delay", "blur_radius", "mosaic_block_size", AUTO_COPY_KEY, SHELL_COMMANDS_KEY, SHARE_SCALE_DOWN_KEY, EDITABLE_REOPEN_KEY, IMAGE_BORDER_ALWAYS_KEY, AI_CHAT_KEY];
 
   function applyPreferences(config: ConfigValues) {
     if (typeof config.timer_delay === "number") timerDelay = config.timer_delay;
     shareScaleDown = config[SHARE_SCALE_DOWN_KEY] === true;
     editableReopen = config[EDITABLE_REOPEN_KEY] === true;
+    imageBorderAlways = config[IMAGE_BORDER_ALWAYS_KEY] === true;
     if (typeof config.blur_radius === "number") maskSettings.blurRadius = config.blur_radius;
     if (typeof config.mosaic_block_size === "number") maskSettings.mosaicBlockSize = config.mosaic_block_size;
     autoCopyMode = parseAutoCopyMode(config[AUTO_COPY_KEY]);
@@ -349,6 +361,14 @@
   const MAGNIFIER_SETTINGS_KEY = "magnifier_settings";
   let magnifierSettings = $state<MagnifierSettings>({ ...DEFAULT_MAGNIFIER_SETTINGS });
 
+  // Border along the image's edge (CYBERNEURA-DEV-1662, src/lib/imageBorder.ts). Part of the document like the annotations
+  // (undo, write-back, project), but there is only one and it has no position: it always follows the current image size
+  let imageBorder = $state.raw<ImageBorder | null>(null);
+  /** The color of the next border */
+  let imageBorderColor = $state(DEFAULT_IMAGE_BORDER_COLOR);
+  // Preferences: captures and pasted images start with a border
+  let imageBorderAlways = $state(false);
+
   // Crop tool state
   const CROP_SNAP_KEY = "crop_snap";
 
@@ -377,6 +397,7 @@
   $effect(() => {
     void imageBase64;
     JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps, magnifiers]);
+    void imageBorder;
     // Settings that affect the exported picture (what renderComposite reads). Can be changed from Preferences
     void maskSettings.blurRadius;
     void maskSettings.mosaicBlockSize;
@@ -406,6 +427,7 @@
     texts: TextAnnotation[];
     steps: Step[];
     magnifiers: Magnifier[];
+    border: ImageBorder | null;
     // Include the base image in the snapshot too so cropping can be undone.
     // It does not duplicate the image data, only holds the same base64 string, so
     // the image is not copied on every annotation edit
@@ -426,6 +448,7 @@
       texts: structuredClone($state.snapshot(textAnnotations)),
       steps: structuredClone($state.snapshot(steps)),
       magnifiers: structuredClone($state.snapshot(magnifiers)),
+      border: imageBorder,
       image: imageBase64,
       width: naturalWidth,
       height: naturalHeight,
@@ -673,6 +696,26 @@
     restyle("shape", sel, { [field]: value } as Partial<Shape>, (u) => (shapes = shapes.map((sh) => (sh.id === u.id ? u : sh))), continuous);
   }
 
+  /** Toolbar button. Turning it on leaves the current tool, so that the settings row shows the border's color */
+  function toggleImageBorder() {
+    if (!imageBase64) return;
+    // Also commits text being typed, which is its own Undo step
+    if (!imageBorder) deactivateAllTools();
+    pushUndo();
+    imageBorder = imageBorder ? null : { color: imageBorderColor };
+  }
+
+  /** The color of the current border, kept for the next one. One Undo step while the picker is dragged (like restyle) */
+  function updateImageBorderColor(color: string) {
+    imageBorderColor = color;
+    if (!imageBorder || imageBorder.color === color) return;
+    const key = "border:color";
+    if (styleEditKey !== key) recordEdit(editHistory, captureSnapshot());
+    imageBorder = { color };
+    styleEditKey = key;
+    nudgeRun = null;
+  }
+
   /** Apply a snapshot popped by Undo / Redo to the screen */
   function applySnapshot(entry: EditSnapshot) {
     arrows = entry.arrows;
@@ -682,6 +725,7 @@
     textAnnotations = entry.texts;
     steps = entry.steps;
     magnifiers = entry.magnifiers;
+    imageBorder = entry.border;
     if (entry.image !== imageBase64) {
       imageBase64 = entry.image;
       imageUrl = entry.image ? `data:image/png;base64,${entry.image}` : null;
@@ -702,7 +746,7 @@
    * The base image is not included (the image only changes by cropping, which always goes through pushUndo)
    */
   function annotationSignature(): string {
-    return JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps, magnifiers]);
+    return JSON.stringify([arrows, strokes, masks, shapes, textAnnotations, steps, magnifiers, imageBorder]);
   }
 
   function undo() {
@@ -740,9 +784,10 @@
     !stepToolActive && !magnifierToolActive && !ocrSelectionActive && !cropToolActive
   );
 
+  // Whether something is drawn on the base image (the border counts): the export has to be rendered then
   let hasAnnotations = $derived(
     arrows.length > 0 || strokes.length > 0 || masks.length > 0 || shapes.length > 0 || textAnnotations.length > 0 ||
-    steps.length > 0 || magnifiers.length > 0
+    steps.length > 0 || magnifiers.length > 0 || imageBorder !== null
   );
 
   // Wait until the displayed <img> holds the current imageBase64.
@@ -1370,7 +1415,10 @@
     chatPanePersisted = chatPaneVisible;
     initChatAgent(parseChatAgent(config[AI_CHAT_AGENT_KEY]));
 
-    for (const key of [ARROW_SETTINGS_KEY, MASK_SETTINGS_KEY, SHAPE_SETTINGS_KEY, TEXT_SETTINGS_KEY, STEP_SETTINGS_KEY, MAGNIFIER_SETTINGS_KEY, CROP_SNAP_KEY, THUMBNAIL_SIDEBAR_KEY]) {
+    const border = config[IMAGE_BORDER_KEY];
+    if (isRecord(border)) imageBorderColor = parseImageBorderColor(border.color) ?? imageBorderColor;
+
+    for (const key of [ARROW_SETTINGS_KEY, MASK_SETTINGS_KEY, SHAPE_SETTINGS_KEY, TEXT_SETTINGS_KEY, STEP_SETTINGS_KEY, MAGNIFIER_SETTINGS_KEY, IMAGE_BORDER_KEY, CROP_SNAP_KEY, THUMBNAIL_SIDEBAR_KEY]) {
       rememberConfig(key, config[key]);
     }
   }
@@ -1410,6 +1458,12 @@
     const { zoom, shape, connector } = magnifierSettings;
     if (!configLoaded) return;
     setConfigDebounced(MAGNIFIER_SETTINGS_KEY, { zoom, shape, connector });
+  });
+
+  $effect(() => {
+    const color = imageBorderColor;
+    if (!configLoaded) return;
+    setConfigDebounced(IMAGE_BORDER_KEY, { color });
   });
 
   $effect(() => {
@@ -1553,7 +1607,9 @@
     textAnnotations = [];
     steps = [];
     magnifiers = [];
+    imageBorder = null;
     clearEditHistory(editHistory);
+    styleEditKey = null;
     nudgeRun = null;
     deactivateAllTools();
     cropToolActive = false;
@@ -1591,7 +1647,9 @@
     textAnnotations = restored ? restored.annotations.texts : [];
     steps = restored ? restored.annotations.steps : [];
     magnifiers = restored ? restored.annotations.magnifiers : [];
+    imageBorder = restored ? restored.border : null;
     clearEditHistory(editHistory);
+    styleEditKey = null;
     nudgeRun = null;
     naturalWidth = 0;
     naturalHeight = 0;
@@ -1600,7 +1658,46 @@
     // The file holds exactly this: the plain image, or for a restored project the composite of the
     // restored base + annotations (the file has them burned in)
     fileState = currentFileSyncState();
+    // After fileState: the file does not have this border yet. **Not for opened files** — looking at one must not change it
+    if (source === "capture" ? result.add_border : source === "paste" && imageBorderAlways) {
+      imageBorder = { color: imageBorderColor };
+      void finishBorderedImage(imageGeneration, source === "capture" ? autoCopyMode : null);
+    }
     bumpImageRevision();
+  }
+
+  /**
+   * A new image that got its border from "Add a border to new images": write it to the file at once, so that whoever reads the file
+   * finds the border, then do the auto-copy. Rust leaves that to here (`auto_copy.rs`), because the path must not be
+   * on the clipboard before the file is complete, and the copied image has to have the border
+   */
+  async function finishBorderedImage(generation: number, copy: AutoCopyMode | null) {
+    try {
+      // The project kept with the write needs the image's size, which is known once it is decoded
+      await waitForImageDecode();
+      if (imageGeneration !== generation) return;
+      const path = filePath;
+      const rendered = renderedState();
+      const bytes = await renderComposite();
+      if (imageGeneration !== generation) return;
+      // Edited meanwhile (the border turned off again, say): these bytes are outdated, and the edit is written back like any other
+      if (editRevision === rendered.revision) await saveCompositeToFile(bytes, rendered);
+      if (imageGeneration !== generation || !path) return;
+      if (copy === "path") {
+        await saveCompositeToFile();
+        if (imageGeneration !== generation) return;
+        await writeText(path);
+      } else if (copy === "image") {
+        await copyImage();
+        if (imageGeneration !== generation) return;
+      } else {
+        return;
+      }
+      const body = copy === "path" ? "Copied the image path to the clipboard" : "Copied the image to the clipboard";
+      invoke("show_notification", { title: "Flashcap", body }).catch(() => {});
+    } catch (e) {
+      toastWriteBackFailure("Could not finish the new image", String(e));
+    }
   }
 
   // The state the file on disk holds (CYBERNEURA-DEV-1541, src/lib/fileSync.ts): what was loaded, or
@@ -1713,7 +1810,7 @@
       texts: $state.snapshot(textAnnotations),
       steps: $state.snapshot(steps),
       magnifiers: $state.snapshot(magnifiers),
-    });
+    }, imageBorder);
   }
 
   function warnProjectNotKept(warning: string | null) {
@@ -2191,10 +2288,20 @@
         const ctx = canvas.getContext("2d")!;
         ctx.drawImage(img, 0, 0);
 
+        // Masks first: they hide the image itself. The highlighter and the spotlight below leave the mask areas out, so they do not
+        // cover them (on screen those layers sit under MaskOverlay, with the same areas cut out)
+        applyMasks(ctx, masks);
+
+        // The border along the image's edge: above the masks, below every annotation (the same rectangles as ImageBorderLayer)
+        if (imageBorder) {
+          ctx.fillStyle = imageBorder.color;
+          for (const r of imageBorderRects(canvas.width, canvas.height, annotationScale)) ctx.fillRect(r.x, r.y, r.width, r.height);
+        }
+
         // The highlighter is layered right above the image (below the other annotations), so it does not cover arrows or text.
         // Whether to multiply or use semi-transparency is decided by highlightPaint, the same as on screen (the map is built the same way too).
         // **Do not draw inside mask areas** (on screen too, HighlightLayer cuts out the mask areas).
-        // Drawing here would make the later mosaic / blur pick up the highlighter's color. Each highlighter is drawn onto a small layer,
+        // Each highlighter is drawn onto a small layer,
         // the mask rectangles are cut out, and then it is composited
         const highlightShapes = shapes.filter((s) => s.type === "highlight");
         if (highlightShapes.length > 0) {
@@ -2272,8 +2379,6 @@
           ctx.shadowOffsetX = 0;
           ctx.shadowOffsetY = 0;
         }
-
-        applyMasks(ctx, masks);
 
         // Shapes (rect / ellipse). The highlighter and spotlight are drawn above
         for (const shape of shapes) {
@@ -3761,6 +3866,8 @@
       onUpdateStepSetting={updateStepSetting}
       onUpdateMagnifierSetting={updateMagnifierSetting}
       onEndStyleEdit={endStyleEdit}
+      imageBorderColor={imageBorder?.color ?? null}
+      onUpdateImageBorderColor={updateImageBorderColor}
     />
   {/if}
   <div class="flex-1 flex min-h-0">
@@ -3784,6 +3891,8 @@
       onToggleTextTool={toggleTextTool}
       onToggleMaskTool={toggleMaskTool}
       onToggleCropTool={toggleCropTool}
+      imageBorderOn={imageBorder !== null}
+      onToggleImageBorder={toggleImageBorder}
     />
   {/if}
 
@@ -3833,7 +3942,8 @@
            which its overflow does not clip. -->
       <div
         bind:this={canvasEl}
-        class="relative m-auto shrink-0 overflow-hidden rounded shadow-[0_4px_20px_rgba(0,0,0,0.5)]"
+        class="relative m-auto shrink-0 overflow-hidden shadow-[0_4px_20px_rgba(0,0,0,0.5)]"
+        class:rounded={!imageBorder}
         style="width:{naturalWidth * displayScale}px;height:{naturalHeight * displayScale}px;"
       >
       <div
@@ -3848,6 +3958,7 @@
           draggable="false"
           onload={onImageLoad}
         />
+        <ImageBorderLayer border={imageBorder} imageWidth={naturalWidth} imageHeight={naturalHeight} {annotationScale} {masks} part="off-masks" />
         <HighlightLayer {shapes} {masks} {lumaMap} />
         <SpotlightLayer
           shapes={shapeDraft?.type === "spotlight" ? [...shapes, shapeDraft] : shapes}
@@ -3869,6 +3980,8 @@
           onMasksChange={(newMasks) => (masks = newMasks)}
           onDraftingChange={(drafting) => (maskDrafting = drafting)}
         />
+        <!-- The mask areas, which the lower layer leaves out: masks go below the border -->
+        <ImageBorderLayer border={imageBorder} imageWidth={naturalWidth} imageHeight={naturalHeight} {annotationScale} {masks} part="on-masks" />
         <ShapeOverlay
           bind:this={shapeOverlayRef}
           bind:selectedId={shapeSelectedId}

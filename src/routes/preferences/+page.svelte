@@ -9,6 +9,7 @@
   import { flushConfig, loadConfig, rememberConfig, setConfig, setConfigDebounced } from "$lib/config";
   import { collapseHome } from "$lib/homePath";
   import { EDITABLE_REOPEN_KEY } from "$lib/editableProject";
+  import { IMAGE_BORDER_ALWAYS_KEY } from "$lib/imageBorder";
   import { AI_CHAT_KEY } from "$lib/chatSettings";
   import AboutLines from "$lib/AboutLines.svelte";
   import {
@@ -33,6 +34,7 @@
   let shareScaleDown = $state(false);
   // CYBERNEURA-DEV-1403: keep a project (base image + annotations) to reopen saved images editable
   let editableReopen = $state(false);
+  let imageBorderAlways = $state(false);
   let aiChat = $state(false);
   let blurRadius = $state(5);
   let mosaicBlockSize = $state(7);
@@ -82,6 +84,7 @@
     showInMenuBar = config.show_in_menu_bar === true;
     shareScaleDown = config.share_scale_down === true;
     editableReopen = config[EDITABLE_REOPEN_KEY] === true;
+    imageBorderAlways = config[IMAGE_BORDER_ALWAYS_KEY] === true;
     aiChat = config[AI_CHAT_KEY] === true;
     if (typeof config.blur_radius === "number") blurRadius = config.blur_radius;
     if (typeof config.mosaic_block_size === "number") mosaicBlockSize = config.mosaic_block_size;
@@ -155,6 +158,12 @@
     if (!loaded) return;
     editableReopen = value;
     if (!(await saveSetting(EDITABLE_REOPEN_KEY, value))) editableReopen = !value;
+  }
+
+  async function onImageBorderAlwaysChange(value: boolean) {
+    if (!loaded) return;
+    imageBorderAlways = value;
+    if (!(await saveSetting(IMAGE_BORDER_ALWAYS_KEY, value))) imageBorderAlways = !value;
   }
 
   async function onAiChatChange(value: boolean) {
@@ -373,6 +382,22 @@
           save location — <strong>without masks</strong>, so anything you hid is still readable there.
           A project is deleted when the image is changed by another app or removed, and 30 days after
           the last save.
+        </div>
+      </div>
+    </label>
+
+    <label class="flex items-center gap-3 px-3 py-2.5 rounded-lg cursor-pointer hover:bg-[#2d2d2d] transition-colors">
+      <input
+        type="checkbox"
+        checked={imageBorderAlways}
+        onchange={(e) => onImageBorderAlwaysChange((e.target as HTMLInputElement).checked)}
+        class="accent-blue-600"
+      />
+      <div>
+        <div class="text-sm font-medium">Add a border to new images</div>
+        <div class="text-xs text-gray-500 mt-0.5">
+          Captures and pasted images start with a thin border along the edge, in the color last used. It can be
+          turned off per image in the toolbar. Files you open are not changed.
         </div>
       </div>
     </label>

@@ -13,6 +13,7 @@
     textToolActive,
     maskToolActive,
     cropToolActive,
+    imageBorderOn,
     hasImage,
     onToggleArrowTool,
     onTogglePenTool,
@@ -22,6 +23,7 @@
     onToggleTextTool,
     onToggleMaskTool,
     onToggleCropTool,
+    onToggleImageBorder,
   }: {
     arrowToolActive: boolean;
     penToolActive: boolean;
@@ -33,6 +35,8 @@
     textToolActive: boolean;
     maskToolActive: boolean;
     cropToolActive: boolean;
+    /** Not a tool: the border of the current image is on (CYBERNEURA-DEV-1662) */
+    imageBorderOn: boolean;
     hasImage: boolean;
     onToggleArrowTool: () => void;
     onTogglePenTool: () => void;
@@ -42,6 +46,7 @@
     onToggleTextTool: () => void;
     onToggleMaskTool: () => void;
     onToggleCropTool: () => void;
+    onToggleImageBorder: () => void;
   } = $props();
 </script>
 
@@ -74,4 +79,5 @@
   {@render tool("Text tool", `Text tool (${toolShortcutLabel("text")})`, "bi-fonts text-xl", textToolActive, onToggleTextTool)}
   {@render tool("Mask tool", `Mask tool (${toolShortcutLabel("mask")})`, "bi-eye-slash", maskToolActive, onToggleMaskTool)}
   {@render tool("Crop tool", `Crop tool (${toolShortcutLabel("crop")})`, "bi-crop", cropToolActive, onToggleCropTool, !hasImage)}
+  {@render tool("Image border", "Image border (a thin line along the edge)", "bi-aspect-ratio", imageBorderOn, onToggleImageBorder, !hasImage)}
 </div>

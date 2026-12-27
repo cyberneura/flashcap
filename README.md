@@ -193,6 +193,9 @@ fails, install them with `xcode-select --install`.
   100% (Ctrl on Windows); ⌘ / Ctrl + scroll or a pinch zooms at the pointer. While zoomed, scroll to move around or
   hold Space and drag. The toolbar shows the current scale (click it to fit). This only changes how large the image
   is shown: saved and copied images are always full size. A new image starts fitted to the window
+- Image border: a thin light-gray line along the edge of the whole image, so a white screenshot stays visible on a
+  white page. It is drawn inside the image (the size does not change), its color can be changed, and Preferences can
+  add it to every new capture and pasted image
 - Duplicate the selected annotation with ⌘D (Ctrl+D on Windows; the copy lands slightly to the
   lower right and is selected), or Option+drag (Alt+drag on Windows) an annotation to drag out a
   copy. A copied step marker gets the next number. One undo step either way
@@ -205,7 +208,7 @@ fails, install them with `xcode-select --install`.
 - Shell commands (macOS only): register commands in Preferences and run them on the open image
   from the toolbar. The image path is passed as `$IMAGE_PATH` (write `"${IMAGE_PATH}"` with the
   quotes). Output is logged to `$TMPDIR/flashcap/shell-logs/`
-- Preferences window (save location, timer delay, menu bar icon, shell commands)
+- Preferences window (save location, border on new images, timer delay, menu bar icon, shell commands)
 
 ## Configuration
 

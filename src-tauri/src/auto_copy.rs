@@ -20,6 +20,15 @@ use crate::ScreenshotResult;
 /// Keep it in sync with the frontend (AUTO_COPY_KEY in `src/routes/+page.svelte`)
 const STORE_KEY: &str = "auto_copy_on_capture";
 
+/// Config file key of "Add a border to new images" (`IMAGE_BORDER_ALWAYS_KEY` in `src/lib/imageBorder.ts`)
+const BORDER_ALWAYS_KEY: &str = "image_border_always";
+
+/// Whether new captures get a border (CYBERNEURA-DEV-1662). Read once per capture and handed to the page in the
+/// result, so that this module and the page agree on who copies
+pub(crate) fn adds_border() -> bool {
+    crate::config::get(BORDER_ALWAYS_KEY).and_then(|v| v.as_bool()) == Some(true)
+}
+
 /// Sequence number of the latest capture
 ///
 /// Copies run on a separate thread per capture, so they do not finish in capture order (decoding
@@ -87,6 +96,10 @@ pub(crate) fn copy_after_capture(app: &tauri::AppHandle, result: &ScreenshotResu
     let generation = next_capture_generation();
     let mode = current_mode();
     if mode == AutoCopyMode::None {
+        return;
+    }
+    // The file and the image do not have the border yet. The page copies once they do (`finishBorderedImage`)
+    if result.add_border {
         return;
     }
 

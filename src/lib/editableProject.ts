@@ -5,6 +5,7 @@
 // Reopening the image restores them so the annotations can be moved again.
 // This module holds the pure parts: validating what comes back from disk and building what is sent.
 import type { Arrow, Magnifier, MaskRect, Shape, Step, Stroke, TextAnnotation } from "./types.ts";
+import { parseImageBorder, type ImageBorder } from "./imageBorder.ts";
 import { withTextBackgroundDefaults } from "./textBox.ts";
 import { MAX_MAGNIFIER_ZOOM, MIN_MAGNIFIER_ZOOM } from "./magnify.ts";
 
@@ -36,7 +37,8 @@ export interface ProjectInput {
   width: number;
   height: number;
   annotationScale: number;
-  annotations: ProjectAnnotations;
+  /** The image's border sits next to the lists (missing = none, also in projects from before CYBERNEURA-DEV-1662) */
+  annotations: ProjectAnnotations & { border?: ImageBorder };
 }
 
 /** A project restored and checked against the image that was just loaded */
@@ -44,6 +46,7 @@ export interface RestoredProject {
   data: string;
   annotationScale: number;
   annotations: ProjectAnnotations;
+  border: ImageBorder | null;
 }
 
 type FieldKind = "number" | "string" | "boolean" | "points" | ((v: unknown) => boolean);
@@ -145,8 +148,10 @@ export function restoreProject(project: ImageProject | null, width: number, heig
   const scale = project.annotation_scale;
   if (!Number.isInteger(scale) || scale < 1 || scale > 4) return null;
   const annotations = parseProjectAnnotations(project.annotations);
-  if (!annotations || !hasAnyAnnotation(annotations)) return null;
-  return { data: project.data, annotationScale: scale, annotations };
+  if (!annotations) return null;
+  const border = parseImageBorder((project.annotations as { border?: unknown }).border);
+  if (border === undefined || (!border && !hasAnyAnnotation(annotations))) return null;
+  return { data: project.data, annotationScale: scale, annotations, border };
 }
 
 /**
@@ -160,8 +165,9 @@ export function buildProjectInput(
   height: number,
   annotationScale: number,
   annotations: ProjectAnnotations,
+  border: ImageBorder | null = null,
 ): ProjectInput | null {
   if (!enabled || !originalBase64 || width <= 0 || height <= 0) return null;
-  if (!hasAnyAnnotation(annotations)) return null;
-  return { originalBase64, width, height, annotationScale, annotations };
+  if (!border && !hasAnyAnnotation(annotations)) return null;
+  return { originalBase64, width, height, annotationScale, annotations: border ? { ...annotations, border } : annotations };
 }

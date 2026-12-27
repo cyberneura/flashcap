@@ -54,6 +54,8 @@
     onUpdateStepSetting,
     onUpdateMagnifierSetting,
     onEndStyleEdit,
+    imageBorderColor,
+    onUpdateImageBorderColor,
   }: {
     arrowToolActive: boolean;
     penToolActive: boolean;
@@ -98,6 +100,9 @@
     onUpdateMagnifierSetting: <K extends keyof MagnifierPanel>(key: K, value: MagnifierPanel[K], continuous?: boolean) => void;
     /** Continuous input (color picker) has ended. The next change becomes a separate Undo step */
     onEndStyleEdit: () => void;
+    /** The color of the image's border, null while it has none (CYBERNEURA-DEV-1662) */
+    imageBorderColor: string | null;
+    onUpdateImageBorderColor: (color: string) => void;
   } = $props();
 
   type Panel = "arrow" | "pen" | "step" | "magnifier" | "text" | "mask" | "crop" | ShapeType;
@@ -570,6 +575,17 @@
     <button class="crop-action crop-apply" onclick={onApplyCrop} data-tooltip="Crop (Enter)">
       Apply
     </button>
+  {:else if imageBorderColor}
+    <!-- The border is not a tool: its color is shown while nothing else has the row -->
+    <input
+      type="color"
+      class="color-picker"
+      value={imageBorderColor}
+      oninput={(e) => onUpdateImageBorderColor(colorOf(e))}
+      onchange={onEndStyleEdit}
+      aria-label="Image border color"
+    />
+    <span class="text-xs text-neutral-300">Image border color</span>
   {:else}
     <span class="text-xs text-neutral-500">Select a tool or an annotation to see its settings</span>
   {/if}
