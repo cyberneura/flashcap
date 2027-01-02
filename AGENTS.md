@@ -871,6 +871,19 @@ the editor shows something else than the file holds.
   writes in flight before it compares.
 - Tests: `tests/file-sync.test.mts`. Not checked on a real Mac.
 
+### Animations are never written back (`stillCopy`, CYBERNEURA-DEV-1766)
+
+The editor holds one frame, so writing an animated GIF / WebP / PNG back would replace the animation with a still.
+
+- `load_image_result` reports `animated` (`is_animated`: several frames, decided by the contents). The page then shows one
+  frame with a toast, and `filePath` stays the animation until something is written.
+- The first write (`writeImageFile`) calls `save_still_copy`, which makes `flashcap-<seconds>.png` (or `-2` ...) in the save folder;
+  from then on that PNG is `filePath`. **Looking at an animation leaves no file behind.** So a path noted before a write may be outdated
+  after it: read `filePath` again after `saveCompositeToFile()` (copy, drag, shell commands do).
+- Dragging the animation's own thumbnail hands over the animation, without writing anything.
+- `write_image_within` refuses to overwrite an animation whoever asks (last line of defense).
+- A TIFF with several pages is not covered: it still becomes one page.
+
 ### Before the window closes or the app ends (src-tauri/src/leave.rs, CYBERNEURA-DEV-1660)
 
 Closing the main window while the menu bar icon is off (Esc / ⌘W / the close button), Quit (⌘Q, the app menu, the menu bar
@@ -1378,6 +1391,7 @@ with `config_set` + `run_shell_command`).
   its folder is not opened up. Right before writing, `encode_for_target_format` re-encodes to match the
   extension of the file being overwritten (the image crate for JPEG etc., sips for HEIC). For extensions with no encoder,
   it **does not write and returns an error** — writing it as PNG would make the extension and contents disagree, and since it overwrites, the original could not be recovered either
+- `save_still_copy` - First write of a frame opened from an animation: a new PNG in the save folder
 - Common result loading: `load_screenshot_result()` shared by both capture commands
 
 ## Build & Check

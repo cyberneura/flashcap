@@ -25,6 +25,7 @@ const APP_COMMANDS: &[&str] = &[
     "take_screenshot_interactive",
     "take_screenshot_timer",
     "write_image_to_file",
+    "save_still_copy",
     "load_image_file",
     "fit_window_to_image",
     "open_save_directory",

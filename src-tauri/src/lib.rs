@@ -47,6 +47,9 @@ pub struct ScreenshotResult {
     /// "Add a border to new images" is on for this capture (CYBERNEURA-DEV-1662): the page draws the border, writes the
     /// file and does the auto-copy. Always false for paste / file
     pub add_border: bool,
+    /// The file is an animation and `data` is only its first frame (CYBERNEURA-DEV-1766). The page must write to a new PNG
+    /// (`save_still_copy`), never back to `file_path`
+    pub animated: bool,
 }
 
 /// Directory flashcap uses for temporary files and the default save folder ($TMPDIR/flashcap)
@@ -527,8 +530,10 @@ fn get_os_screenshot_dir() -> String {
 fn get_screenshot_path(app: &tauri::AppHandle) -> Result<String, String> {
     let dir = PathBuf::from(prepare_save_directory(app)?);
     let timestamp = Local::now().format("%Y%m%d-%H%M%S");
-    let filename = format!("flashcap-{}.png", timestamp);
-    Ok(dir.join(filename).to_string_lossy().to_string())
+    // A free name: the write-back just before the capture may have made flashcap-<this second>.png
+    // (save_still_copy), and the capture must not overwrite it
+    let path = unused_file_path(&dir, &format!("flashcap-{}", timestamp), "png");
+    Ok(path.to_string_lossy().to_string())
 }
 
 /// Whether the thumbnail browser (left sidebar) is shown. The same key as the frontend's `+page.svelte`
@@ -694,17 +699,20 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
             file_path: absolute_path,
             annotation_scale: 1,
             add_border: false,
+            animated: false,
         });
     }
 
     let img_data = std::fs::read(&absolute_path)
         .map_err(|e| format!("Failed to read image: {}", e))?;
 
+    let animated = is_animated(std::io::Cursor::new(&img_data));
     let img = image::load_from_memory(&img_data)
         .map_err(|e| format!("Failed to decode image: {}", e))?;
 
-    // Re-encode formats other than PNG as PNG
-    let png_data = if image::guess_format(&img_data).map(|f| f == image::ImageFormat::Png).unwrap_or(false) {
+    // Re-encode formats other than PNG as PNG. An animated PNG is reduced to the frame that is shown too:
+    // passed through, its frames would end up in the still copy
+    let png_data = if !animated && image::guess_format(&img_data).map(|f| f == image::ImageFormat::Png).unwrap_or(false) {
         img_data
     } else {
         let mut buf = std::io::Cursor::new(Vec::new());
@@ -720,7 +728,39 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
         file_path: absolute_path,
         annotation_scale: 1,
         add_border: false,
+        animated,
     })
+}
+
+/// Whether the image is an animation: a GIF with a second frame, or a WebP / PNG that declares itself animated.
+/// Flashcap edits one frame, so writing such a file back would destroy it (CYBERNEURA-DEV-1766). Decided by the
+/// contents, not the extension. Anything that cannot be read as one of the three formats is not an animation
+fn is_animated<R: std::io::BufRead + std::io::Seek>(reader: R) -> bool {
+    use image::{AnimationDecoder, ImageDecoder};
+
+    let Ok(reader) = image::ImageReader::new(reader).with_guessed_format() else {
+        return false;
+    };
+    let format = reader.format();
+    let reader = reader.into_inner();
+    match format {
+        // A GIF does not say how many frames it has. Decoding stops at the second one; a second frame that is
+        // broken still counts
+        Some(image::ImageFormat::Gif) => image::codecs::gif::GifDecoder::new(reader)
+            .and_then(|mut d| {
+                // The same limits as opening the image. The decoder has none by default
+                d.set_limits(image::Limits::default())?;
+                Ok(d.into_frames().nth(1).is_some())
+            })
+            .unwrap_or(false),
+        Some(image::ImageFormat::WebP) => image::codecs::webp::WebPDecoder::new(reader)
+            .map(|d| d.has_animation())
+            .unwrap_or(false),
+        Some(image::ImageFormat::Png) => image::codecs::png::PngDecoder::new(reader)
+            .and_then(|d| d.is_apng())
+            .unwrap_or(false),
+        _ => false,
+    }
 }
 
 /// Number of captures (screencapture's interactive selection) in progress
@@ -1133,6 +1173,7 @@ fn save_pasted_image(
         file_path,
         annotation_scale: 1,
         add_border: false,
+        animated: false,
     })
 }
 
@@ -1158,6 +1199,64 @@ fn write_image_to_file(
         &target,
         project.as_ref(),
     ))
+}
+
+/// Write `<stem>.png` (or `<stem>-2.png` ...) in `dir` as a file that did not exist before, and return its path.
+/// Nothing is overwritten and no symlink is followed (`create_new`). A failed write leaves no partial file
+fn write_new_png(dir: &Path, stem: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    use std::io::Write;
+
+    let mut attempts = 0;
+    loop {
+        let path = unused_file_path(dir, stem, "png");
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(mut file) => {
+                if let Err(e) = file.write_all(bytes) {
+                    drop(file);
+                    let _ = std::fs::remove_file(&path);
+                    return Err(e);
+                }
+                return Ok(path);
+            }
+            // Taken between choosing the name and creating the file
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempts < 10 => attempts += 1,
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Where `save_still_copy` wrote
+#[derive(Debug, Serialize)]
+struct StillCopy {
+    file_path: String,
+    /// As returned by `write_image_to_file`
+    warning: Option<String>,
+}
+
+/// First write for an image opened from an animation (CYBERNEURA-DEV-1766): the frame goes to a new PNG in the save
+/// folder, and the animation stays as it is. Later writes go to the returned path with `write_image_to_file`
+#[tauri::command]
+fn save_still_copy(
+    app: tauri::AppHandle,
+    opened: tauri::State<'_, OpenedImages>,
+    data_base64: String,
+    project: Option<projects::ProjectInput>,
+) -> Result<StillCopy, String> {
+    let save_dir = dunce::canonicalize(prepare_save_directory(&app)?)
+        .map_err(|e| format!("Failed to resolve save directory: {}", e))?;
+    let timestamp = Local::now().format("%Y%m%d-%H%M%S");
+    let bytes = STANDARD
+        .decode(&data_base64)
+        .map_err(|e| format!("Failed to decode base64: {}", e))?;
+    let target = write_new_png(&save_dir, &format!("flashcap-{}", timestamp), &bytes)
+        .map_err(|e| format!("Failed to write file: {}", e))?;
+    // Still writable after the save folder is changed in Preferences
+    opened.remember(&target);
+    let warning = projects::after_image_write(&save_dir, &target, project.as_ref());
+    Ok(StillCopy {
+        file_path: target.to_string_lossy().to_string(),
+        warning,
+    })
 }
 
 /// Write a base64 image only inside the save folder, or to an image the user opened
@@ -1196,6 +1295,20 @@ fn write_image_within(
     let bytes = STANDARD
         .decode(data_base64)
         .map_err(|e| format!("Failed to decode base64: {}", e))?;
+    // The page writes the annotations of an animation to a new PNG (save_still_copy). This is the last line of
+    // defense: whatever asks for it, one frame never replaces an animation
+    match std::fs::File::open(&target) {
+        Ok(file) => {
+            if is_animated(std::io::BufReader::new(file)) {
+                return Err(format!(
+                    "'{}' is an animation; saving one frame over it would destroy it",
+                    target.display()
+                ));
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Failed to check the file to overwrite: {}", e)),
+    }
     // When overwriting the original file, keeping the contents as PNG would disagree with the
     // extension. Re-encode to match the extension before writing
     let bytes = encode_for_target_format(&target, bytes)?;
@@ -1952,7 +2065,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop, leave::answer_leave_request])
+        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, save_still_copy, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop, leave::answer_leave_request])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -2505,6 +2618,87 @@ mod tests {
             unused_file_path(&dir.0, "flashcap-paste-1", "png"),
             dir.0.join("flashcap-paste-1-3.png")
         );
+    }
+
+    /// A GIF with `frames` frames of different colors
+    fn gif_with_frames(frames: u8) -> Vec<u8> {
+        let mut out = Vec::new();
+        {
+            let mut encoder = image::codecs::gif::GifEncoder::new(&mut out);
+            for n in 0..frames {
+                let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([n * 90, 0, 0, 255]));
+                encoder.encode_frame(image::Frame::new(img)).unwrap();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn animations_are_told_from_still_images() {
+        let animated = |bytes: &[u8]| is_animated(std::io::Cursor::new(bytes));
+        assert!(animated(&gif_with_frames(2)));
+        assert!(!animated(&gif_with_frames(1)));
+        assert!(!animated(&tiny_png()));
+        assert!(!animated(b"not an image"));
+
+        // WebP: a VP8X header with the animation flag, an ANIM chunk and one ANMF frame around a still WebP
+        let mut still = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::new(4, 4))
+            .write_to(&mut still, image::ImageFormat::WebP)
+            .unwrap();
+        let still = still.into_inner();
+        assert!(!animated(&still));
+        let chunk = |id: &[u8], data: &[u8]| {
+            let mut c = id.to_vec();
+            c.extend((data.len() as u32).to_le_bytes());
+            c.extend(data);
+            if data.len() % 2 == 1 {
+                c.push(0);
+            }
+            c
+        };
+        let mut frame = vec![0, 0, 0, 0, 0, 0, 3, 0, 0, 3, 0, 0, 100, 0, 0, 0];
+        frame.extend(&still[12..]);
+        let mut body = b"WEBP".to_vec();
+        body.extend(chunk(b"VP8X", &[0b0001_0010, 0, 0, 0, 3, 0, 0, 3, 0, 0]));
+        body.extend(chunk(b"ANIM", &[0, 0, 0, 0, 0, 0]));
+        body.extend(chunk(b"ANMF", &frame));
+        assert!(animated(&chunk(b"RIFF", &body)));
+    }
+
+    #[test]
+    fn a_new_png_never_replaces_an_existing_file() {
+        let dir = TempDir::new("new-png");
+        let first = write_new_png(dir.path(), "flashcap-1", b"a").unwrap();
+        let second = write_new_png(dir.path(), "flashcap-1", b"b").unwrap();
+        assert_eq!(second, dir.path().join("flashcap-1-2.png"));
+        assert_eq!(std::fs::read(first).unwrap(), b"a");
+        assert_eq!(std::fs::read(second).unwrap(), b"b");
+    }
+
+    #[test]
+    fn an_animation_is_never_replaced_by_one_frame() {
+        let tmp = TempDir::new("write-animated");
+        let save_dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let path = save_dir.join("recording.gif");
+        let original = gif_with_frames(3);
+        std::fs::write(&path, &original).unwrap();
+        let png = STANDARD.encode(tiny_png());
+
+        let err = write_image_within(&save_dir, &[], &path.to_string_lossy(), &png).unwrap_err();
+        assert!(err.contains("is an animation"), "unexpected error: {err}");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        // The page is told, and gets the first frame as a PNG
+        let loaded = load_image_result(path.to_string_lossy().to_string()).unwrap();
+        assert!(loaded.animated);
+        assert_eq!((loaded.width, loaded.height), (4, 4));
+
+        // A GIF with one frame is overwritten as before
+        std::fs::write(&path, gif_with_frames(1)).unwrap();
+        assert!(!load_image_result(path.to_string_lossy().to_string()).unwrap().animated);
+        write_image_within(&save_dir, &[], &path.to_string_lossy(), &png).unwrap();
+        assert!(std::fs::read(&path).unwrap().starts_with(b"GIF8"));
     }
 
     #[test]

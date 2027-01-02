@@ -22,6 +22,7 @@
     "allow-take-screenshot-interactive",
     "allow-take-screenshot-timer",
     "allow-write-image-to-file",
+    "allow-save-still-copy",
     "allow-load-image-file",
     "allow-fit-window-to-image",
     "allow-open-save-directory",
