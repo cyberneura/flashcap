@@ -1426,13 +1426,51 @@ fn convert_png_to_heic(_png_bytes: &[u8]) -> Result<Vec<u8>, String> {
 /// If the window appears during the capture, it ends up in the capture area as is.
 ///
 /// It pairs with the hiding done when it arrives while running (the hide on the Opened side); this
-/// one's role is "stop it from appearing from now on". Unlike FrontendHandshake it is only read, so
-/// it is kept in a static without adding state management.
-static HEADLESS_OCR_REQUESTED: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+/// one's role is to keep a headless start hidden until an explicit normal launch after OCR ends.
+struct OcrVisibility {
+    active: std::sync::atomic::AtomicUsize,
+    startup_suppressed: std::sync::atomic::AtomicBool,
+}
+
+impl OcrVisibility {
+    const fn new() -> Self {
+        Self { active: std::sync::atomic::AtomicUsize::new(0), startup_suppressed: std::sync::atomic::AtomicBool::new(false) }
+    }
+
+    fn allow_user_reactivation(&self) {
+        if self.active.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+            self.startup_suppressed.store(false, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+
+    fn suppressed(&self) -> bool {
+        self.startup_suppressed.load(std::sync::atomic::Ordering::SeqCst)
+            || self.active.load(std::sync::atomic::Ordering::SeqCst) > 0
+    }
+}
+
+static HEADLESS_OCR_REQUESTED: OcrVisibility = OcrVisibility::new();
+
+/// Track active URL OCR lifetimes separately from the startup latch. A finishing or cancelled
+/// OCR cannot release another OCR's suppression; a later explicit launch clears the latch.
+struct HeadlessOcrSuppression<'a>(&'a OcrVisibility);
+
+impl<'a> HeadlessOcrSuppression<'a> {
+    fn start(requests: &'a OcrVisibility) -> Self {
+        requests.active.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        requests.startup_suppressed.store(true, std::sync::atomic::Ordering::SeqCst);
+        Self(requests)
+    }
+}
+
+impl Drop for HeadlessOcrSuppression<'_> {
+    fn drop(&mut self) {
+        self.0.active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
 
 fn headless_ocr_requested() -> bool {
-    HEADLESS_OCR_REQUESTED.load(std::sync::atomic::Ordering::SeqCst)
+    HEADLESS_OCR_REQUESTED.suppressed()
 }
 
 /// Handshake state waiting for the frontend (WebView) to be ready
@@ -1866,6 +1904,7 @@ fn handle_relaunch(app: &tauri::AppHandle, args: Vec<String>) {
 /// the existing frontend-ready handshake then delivers held captures and files without a race.
 #[cfg(target_os = "macos")]
 fn ensure_editor_window(app: &tauri::AppHandle) -> Result<bool, String> {
+    HEADLESS_OCR_REQUESTED.allow_user_reactivation();
     if app.get_webview_window("main").is_some() {
         return Ok(false);
     }
@@ -2185,13 +2224,13 @@ pub fn run() {
                                 // - On a cold start the window is still visible:false, so hide is
                                 //   a no-op. Instead, set a flag to stop the show on the
                                 //   frontend-ready side
-                                HEADLESS_OCR_REQUESTED
-                                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                                let suppression = HeadlessOcrSuppression::start(&HEADLESS_OCR_REQUESTED);
                                 if let Some(w) = app.get_webview_window("main") {
                                     let _ = w.hide();
                                 }
                                 let handle = app.clone();
                                 tauri::async_runtime::spawn(async move {
+                                    let _suppression = suppression;
                                     ocr::run_headless_ocr(&handle, false).await;
                                 });
                                 return;
@@ -2242,6 +2281,25 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn ocr_suppression_is_released_after_the_last_request_finishes_or_is_dropped() {
+        use std::sync::atomic::Ordering;
+        let requests = OcrVisibility::new();
+        let first = HeadlessOcrSuppression::start(&requests);
+        let second = HeadlessOcrSuppression::start(&requests);
+        assert_eq!(requests.active.load(Ordering::SeqCst), 2);
+        requests.allow_user_reactivation();
+        assert!(requests.suppressed());
+        drop(first);
+        assert_eq!(requests.active.load(Ordering::SeqCst), 1);
+        drop(second);
+        assert_eq!(requests.active.load(Ordering::SeqCst), 0);
+        // OCR may finish before the first frontend paint: stay hidden until a normal launch.
+        assert!(requests.suppressed());
+        requests.allow_user_reactivation();
+        assert!(!requests.suppressed());
+    }
 
     #[test]
     fn a_recreated_editor_holds_work_until_its_own_frontend_is_ready() {
