@@ -11,12 +11,18 @@
     videoPath,
     ffmpegAvailable,
     onExported,
+    onSaveOriginal,
+    onCheckFfmpeg,
     onNotify,
   }: {
     videoUrl: string;
     videoPath: string;
     ffmpegAvailable: boolean;
-    onExported: (outputPath: string) => void;
+    onExported: (outputPath: string, input: string) => void;
+    /** Copies the recording as it is (no ffmpeg, no trimming) and returns the path of the copy */
+    onSaveOriginal: (input: string) => Promise<string>;
+    /** Looks for ffmpeg again */
+    onCheckFfmpeg: () => Promise<boolean>;
     onNotify: (title: string, body: string) => void;
   } = $props();
 
@@ -42,6 +48,10 @@
   let exporting = $state(false);
   let exportError = $state<string | null>(null);
   let exportedPath = $state<string | null>(null);
+  let savingOriginal = $state(false);
+  let originalPath = $state<string | null>(null);
+  let checkingFfmpeg = $state(false);
+  let stillNoFfmpeg = $state(false);
 
   // Fixed sizes (presets that need a resize mode to be chosen)
   const FIXED_SIZES: VideoSizePreset[] = ["hd", "720p", "square512"];
@@ -152,9 +162,11 @@
     exporting = true;
     exportError = null;
     exportedPath = null;
+    // Another recording may be on screen by the time the export ends
+    const input = videoPath;
     try {
       const out = await invoke<string>("export_video", {
-        input: videoPath,
+        input,
         startSec: trimStart,
         endSec: trimEnd,
         format,
@@ -165,13 +177,33 @@
         fps,
       });
       exportedPath = out;
-      onExported(out);
+      onExported(out, input);
     } catch (e) {
       exportError = String(e);
       onNotify("Flashcap", `Export failed: ${e}`);
     } finally {
       exporting = false;
     }
+  }
+
+  async function saveOriginal() {
+    savingOriginal = true;
+    exportError = null;
+    originalPath = null;
+    try {
+      originalPath = await onSaveOriginal(videoPath);
+    } catch (e) {
+      exportError = String(e);
+    } finally {
+      savingOriginal = false;
+    }
+  }
+
+  async function checkFfmpegAgain() {
+    checkingFfmpeg = true;
+    stillNoFfmpeg = false;
+    stillNoFfmpeg = !(await onCheckFfmpeg());
+    checkingFfmpeg = false;
   }
 </script>
 
@@ -311,6 +343,14 @@
     <div class="flex-1"></div>
 
     <button
+      class="export-btn secondary"
+      onclick={saveOriginal}
+      disabled={savingOriginal}
+      title="Save the whole recording as it is, without trimming or resizing"
+    >
+      <i class="bi bi-film"></i> Save original (.mov)
+    </button>
+    <button
       class="export-btn"
       onclick={doExport}
       disabled={exporting || !ffmpegAvailable || trimEnd <= trimStart}
@@ -326,10 +366,18 @@
   {#if !ffmpegAvailable}
     <div class="text-[11px] text-amber-400">
       ffmpeg not found. Install it with <code class="bg-neutral-800 px-1 rounded">brew install ffmpeg</code> to enable export.
+      <button
+        class="ml-1 underline bg-transparent border-none p-0 text-inherit cursor-pointer disabled:opacity-50"
+        onclick={checkFfmpegAgain}
+        disabled={checkingFfmpeg}>Check Again</button>
+      {#if stillNoFfmpeg}<span class="ml-1">Still not found.</span>{/if}
     </div>
   {/if}
   {#if exportError}
     <div class="text-[11px] text-red-400 max-w-3xl whitespace-pre-wrap break-words">{exportError}</div>
+  {/if}
+  {#if originalPath}
+    <div class="text-[11px] text-green-400">Saved: {originalPath}</div>
   {/if}
   {#if exportedPath}
     <div class="text-[11px] text-green-400">Exported: {exportedPath}</div>
@@ -368,6 +416,12 @@
   }
   .export-btn:hover:not(:disabled) {
     @apply bg-blue-500;
+  }
+  .export-btn.secondary {
+    @apply bg-neutral-700 text-neutral-200;
+  }
+  .export-btn.secondary:hover:not(:disabled) {
+    @apply bg-neutral-600 text-white;
   }
   .export-btn:disabled {
     @apply opacity-50 cursor-not-allowed;

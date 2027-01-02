@@ -43,6 +43,7 @@ const APP_COMMANDS: &[&str] = &[
     "start_video_recording",
     "stop_video_recording",
     "export_video",
+    "save_original_recording",
     "check_ffmpeg_available",
     "capture_region_preview",
     "capture_region_ready",

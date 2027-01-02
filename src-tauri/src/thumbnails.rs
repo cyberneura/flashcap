@@ -423,6 +423,8 @@ mod tests {
         write_png(&dir.0.join("a.png"), 2, 2);
         write_png(&dir.0.join("b.PNG"), 2, 2);
         std::fs::write(dir.0.join("notes.txt"), "x").unwrap();
+        // Save Original puts recordings into the save folder (CYBERNEURA-DEV-1768)
+        std::fs::write(dir.0.join("flashcap-1.mov"), "x").unwrap();
         std::fs::create_dir(dir.0.join("sub.png")).unwrap();
         write_png(&dir.0.join("sub.png").join("nested.png"), 2, 2);
         std::os::unix::fs::symlink(dir.0.join("a.png"), dir.0.join("link.png")).unwrap();

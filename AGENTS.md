@@ -877,6 +877,15 @@ the editor shows something else than the file holds.
 - Annotations can still change while the region is selected (a redaction finishing, an edit during the countdown),
   so `recording-started` writes back once more before it sets `isRecording` (nothing is written when the file is
   current). If that fails, the recording is stopped (`stop_video_recording`, the video is not opened) with a notification.
+- **A finished recording is asked about before it is replaced** (CYBERNEURA-DEV-1768). In video mode `writeBackBeforeSwitching` calls
+  `releaseRecording`: Save Original (.mov) / Discard / Cancel, unless it was exported, saved or discarded already
+  (`recordingSettled`). So every path above is covered, and Cancel stops it. The raw `.mov` is in a temp folder that nothing in the
+  app leads to, and the next recording deletes it. One question at a time; callers that come meanwhile share the answer.
+  Leaving waits for a recording that is being finalized and for a copy that is running. A capture that ends after a recording
+  arrived (`--capture` while stopping) is only saved, not shown.
+  Discard keeps the trim view until something replaces it, so a cancelled capture does not leave an empty window.
+- `save_original_recording` (video.rs) copies the raw `.mov` into the save folder without ffmpeg (no trimming) and accepts only
+  `rec-*.mov` in the temp folder (the shell command log is there too). The sidebar lists images only, so the copy does not show up there.
 - The noted state is only trusted when `editRevision` did not move between noting it and the end of the write
   (`writtenFileState`): `renderComposite` reads the live annotations after an async decode, so an edit made and undone
   while rendering would not show in the signature. Writes are serialized (`writeImageFile`), and a write-back waits for
@@ -905,6 +914,8 @@ directly from a new way out; go through `leave::quit` / `leave::close_main` / `l
 - Rust sends `leave-requested` (`{ id, discardLabel }`) to main; `saveBeforeLeaving` runs `writeBackUntilSettled` and answers with
   `answer_leave_request`. `saved` → Rust goes on. `not-saved` → the app stays, the window is shown if hidden, and a toast gives the
   reason with a "Close / Quit / Restart Without Saving" button (`discard`); the toast going away answers `cancel`.
+- **A recording that is neither exported nor saved** is asked about first (`releaseRecording`). The page answers `not-saved` before it asks,
+  which shows the window and ends the 10 seconds, then `discard` (go on: it was saved or given up) or `cancel`.
 - **A page that does not answer within 10 seconds cannot keep the app open**: a native dialog asks instead (Try Again / … Without
   Saving / Cancel; Return and closing it never discard). Once it is up only its answer counts. Nothing is asked when there is no main window or before `frontend-ready` (nothing can be unsaved yet), which is why
   `leave-requested` is in the array that `frontend-ready` waits for.
@@ -1167,7 +1178,7 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
   the item disabled for good (reqwest's timeout covers the whole body, so the download one allows for a slow line).
 - **Never on top of a capture or recording** (`is_capturing_or_recording` in lib.rs, shared with ⌘Q): a click then does nothing,
   like the menu bar icon's items; a result dialog waits until it is over (a dialog would land in the picture). Restarting would
-  end a recording or drop a finished one that has not been exported yet, so:
+  end a recording or close a finished one that has not been exported yet, so:
   - `activity_generation()` in lib.rs counts every capture, screen OCR and recording started (`CaptureInProgress::start`,
     `open_region_selector`, `start_video_recording`). It is noted when the first question is shown; if it moved or something
     runs before installing, it waits until nothing runs (label `Waiting to Install Update…`) and asks again, and the same
@@ -1185,7 +1196,7 @@ and on macOS the app menu is there while Flashcap stays in the menu bar.
   after `tauri_plugin_single_instance::destroy` removes the socket. While the socket exists the new process hands itself over to
   this one and exits; and the plugin itself releases it only in `cleanup_before_exit`, which would then delete the socket the new
   process has just bound. The open image is written back first, as with ⌘Q (leave.rs), but not reopened; a recording that is not
-  exported yet is lost, and the question says so.
+  exported yet is asked about there too.
 - **On Windows** the plugin runs the NSIS installer and exits the process (`install` does not return). The installer relaunches
   Flashcap with the original launch arguments; the plugin does not let them be replaced. The plugin runs `cleanup_before_exit`
   (tray icon, single-instance lock) before it starts the installer, so when the installer cannot start, Flashcap shows the error

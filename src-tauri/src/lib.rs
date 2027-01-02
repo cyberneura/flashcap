@@ -1201,17 +1201,20 @@ fn write_image_to_file(
     ))
 }
 
-/// Write `<stem>.png` (or `<stem>-2.png` ...) in `dir` as a file that did not exist before, and return its path.
+/// Write `<stem>.<ext>` (or `<stem>-2.<ext>` ...) in `dir` as a file that did not exist before, and return its path.
 /// Nothing is overwritten and no symlink is followed (`create_new`). A failed write leaves no partial file
-fn write_new_png(dir: &Path, stem: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
-    use std::io::Write;
-
+pub(crate) fn write_new_file(
+    dir: &Path,
+    stem: &str,
+    ext: &str,
+    content: &mut impl std::io::Read,
+) -> std::io::Result<PathBuf> {
     let mut attempts = 0;
     loop {
-        let path = unused_file_path(dir, stem, "png");
+        let path = unused_file_path(dir, stem, ext);
         match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut file) => {
-                if let Err(e) = file.write_all(bytes) {
+                if let Err(e) = std::io::copy(content, &mut file) {
                     drop(file);
                     let _ = std::fs::remove_file(&path);
                     return Err(e);
@@ -1248,7 +1251,7 @@ fn save_still_copy(
     let bytes = STANDARD
         .decode(&data_base64)
         .map_err(|e| format!("Failed to decode base64: {}", e))?;
-    let target = write_new_png(&save_dir, &format!("flashcap-{}", timestamp), &bytes)
+    let target = write_new_file(&save_dir, &format!("flashcap-{}", timestamp), "png", &mut bytes.as_slice())
         .map_err(|e| format!("Failed to write file: {}", e))?;
     // Still writable after the save folder is changed in Preferences
     opened.remember(&target);
@@ -2065,7 +2068,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, save_still_copy, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop, leave::answer_leave_request])
+        .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, save_still_copy, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::save_original_recording, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop, leave::answer_leave_request])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
@@ -2667,10 +2670,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_png_never_replaces_an_existing_file() {
-        let dir = TempDir::new("new-png");
-        let first = write_new_png(dir.path(), "flashcap-1", b"a").unwrap();
-        let second = write_new_png(dir.path(), "flashcap-1", b"b").unwrap();
+    fn a_new_file_never_replaces_an_existing_one() {
+        let dir = TempDir::new("new-file");
+        let first = write_new_file(dir.path(), "flashcap-1", "png", &mut &b"a"[..]).unwrap();
+        let second = write_new_file(dir.path(), "flashcap-1", "png", &mut &b"b"[..]).unwrap();
         assert_eq!(second, dir.path().join("flashcap-1-2.png"));
         assert_eq!(std::fs::read(first).unwrap(), b"a");
         assert_eq!(std::fs::read(second).unwrap(), b"b");

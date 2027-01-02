@@ -125,8 +125,9 @@ Retina display are made half size only for the copies that leave the app; the sa
 ## Record part of the screen as MP4 or GIF
 
 On macOS, Flashcap records an area, a window or the whole screen. Afterwards you can cut the start and the end,
-and save it as MP4 or as an animated GIF (with the frame rate and half size options). Saving a video needs
-`ffmpeg`.
+and save it as MP4 or as an animated GIF (with the frame rate and half size options). That needs
+`ffmpeg`; **Save original (.mov)** keeps the whole recording without it. Flashcap asks before a recording you have
+not saved is replaced.
 
 ## Update from inside the app
 

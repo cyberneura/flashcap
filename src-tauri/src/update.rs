@@ -27,7 +27,7 @@ const STATUS_EVENT: &str = "update-status";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const IDLE_POLL: Duration = Duration::from_millis(500);
-const LOST_NOTE: &str = "The open image is saved first. A recording that is not exported yet is lost.";
+const LOST_NOTE: &str = "The open image is saved first. Flashcap asks about a recording that is not saved yet.";
 
 /// Set right before exiting for the new version; `relaunch_if_requested` acts on it in
 /// `RunEvent::Exit`
@@ -152,7 +152,7 @@ async fn run(app: &AppHandle) -> Result<(), String> {
         "Flashcap {} is available. You have {}.\n\nDownload it, install it and restart Flashcap now? {LOST_NOTE}",
         update.version, update.current_version
     );
-    // Restarting ends a recording and drops a finished one that has not been exported yet. The
+    // Restarting ends a recording and closes a finished one that has not been exported yet. The
     // user agrees with what is on screen now; anything started after this has to be asked about
     // again before installing and before restarting
     let mut since = crate::activity_generation();
