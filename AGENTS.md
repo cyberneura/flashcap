@@ -429,6 +429,18 @@ These are not app-wide global hotkeys, only keydown while the window has focus.
   all decided by these boxes, so they are written in a form that needs neither the DOM nor a mouse, and can be called directly from the tests (`tests/text-hit.test.mts`).
   **Do not measure the actually rendered glyphs** — `getBBox()` only answers after rendering, and calling it on every mouse move would trigger a layout recalculation every frame.
 
+### Text being typed (`commitTypedText`, CYBERNEURA-DEV-1767)
+
+A new text exists only in TextOverlay's `pendingText` until it is committed, and leaving the input does not commit it (so that its
+color and size can be changed from the toolbar while typing). So a picture drawn meanwhile would lack letters that are on the screen.
+
+- **Every path that hands the picture out commits first**: `commitTypedText()` before `renderedState()` / `renderComposite()` (Copy image,
+  ⌘S, Pin to Screen); `saveCompositeToFile()` without bytes does it itself (copy path, drag, shell commands, write-back).
+  A new one must do the same. It commits like Esc: an empty text is dropped, and the selection stays.
+- Paths that replace the image use `deselect()` + `tick()` instead, before the write-back and again before the last comparison.
+- ⌘S, ⌘⇧C and ⌘⇧P are let out of the input (`handleEditKeyDown`); the other keys stay in it (⌘C copies the selected letters).
+- Letters still in IME composition are committed as shown, on every path.
+
 ### Text background (src/lib/textBox.ts, CYBERNEURA-DEV-1481)
 
 `TextAnnotation.background` / `backgroundColor` (also in `text_settings`; default OFF / `#FFFFFF`) put one rounded box behind all the lines.

@@ -2772,6 +2772,10 @@
     const generation = imageGeneration;
     // Let writes in flight finish (and note what they wrote) before comparing
     await writeTail;
+    if (imageGeneration !== generation) return;
+    // Every write-back includes the text being typed (see commitTypedText), also what was typed during the wait above.
+    // Not with passed bytes: they are drawn already
+    if (!compositeBytes) textOverlayRef?.commitTyping();
     await tick();
     if (imageGeneration !== generation || !imageBase64) return;
     if (fileIsCurrent()) return;
@@ -2793,11 +2797,23 @@
     warnProjectNotKept(warning);
   }
 
+  /**
+   * Commit the text being typed, so that it is in the picture about to be drawn (CYBERNEURA-DEV-1767). Until then it exists
+   * only inside TextOverlay, in neither the annotations nor `editRevision`. **Call it before `renderedState()` /
+   * `renderComposite()` on every path that hands the picture out** (`saveCompositeToFile` without bytes does it itself)
+   */
+  async function commitTypedText() {
+    textOverlayRef?.commitTyping();
+    await tick();
+  }
+
   async function copyImage() {
     if (!imageBase64) return;
     // Target the image at the moment this started. If a capture or paste replaces the image while waiting for rendering, write-back or downscaling,
     // put nothing in, so that old bytes and a new filePath are not mixed
     const generation = imageGeneration;
+    await commitTypedText();
+    if (imageGeneration !== generation) return;
     const captured = imageFromCapture;
     const rendered = renderedState();
 
@@ -2825,9 +2841,10 @@
    */
   async function pinToScreen() {
     if (!imageBase64 || !naturalWidth || !naturalHeight) return;
-    textOverlayRef?.deselect();
     // Note the image now: if a capture / paste replaces it while the composite is drawn, do not pin a mix
     const generation = imageGeneration;
+    await commitTypedText();
+    if (imageGeneration !== generation) return;
     const width = naturalWidth;
     const height = naturalHeight;
     const scale = annotationScale;
@@ -2845,8 +2862,10 @@
     if (!filePath || !imageBase64) return;
     // Pin the target: if a capture / open replaces the image while rendering, do not write the old
     // picture (or its project) over the new file
-    const path = filePath;
     const generation = imageGeneration;
+    await commitTypedText();
+    if (imageGeneration !== generation) return;
+    const path = filePath;
     const state = renderedState();
     // Re-render only when there are annotations. Otherwise pass the original base64 as is,
     // avoiding a pointless base64 → Uint8Array → base64 round trip
@@ -3359,6 +3378,9 @@
     if (isCapturing || isRecording) return;
     if (path === filePath && !videoMode) return;
     if (refuseTrashingPath(path)) return;
+    // Commit the text being typed before writing back and before each comparison (same reason as pasteImage)
+    textOverlayRef?.deselect();
+    await tick();
     const generation = imageGeneration;
     // Editing is still possible during write-back and loading, so this is the marker for seeing whether things changed afterwards.
     // **Take it before starting the write-back** — the write-back writes the picture rendered partway through, so
@@ -3377,6 +3399,9 @@
       sidebarRefresh++;
       return;
     }
+    if (imageGeneration !== generation) return;
+    textOverlayRef?.deselect();
+    await tick();
     // If a capture / paste etc. changed it to a different image during loading, do not replace that one
     // (also checked after the re-write-back. If it changed in between, what was written back is the new image)
     if (imageGeneration !== generation) return;
@@ -3391,6 +3416,9 @@
       }
       edits = editRevision;
       if (!(await writeBackBeforeSwitching())) return;
+      if (imageGeneration !== generation) return;
+      textOverlayRef?.deselect();
+      await tick();
       if (imageGeneration !== generation) return;
     }
     if (trashedWhileLoading(path)) return;
