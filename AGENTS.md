@@ -1235,6 +1235,34 @@ Not available on Windows.
 - `/Applications/Flashcap.app/Contents/MacOS/flashcap --capture`, as registered in launchers, is not a symlink,
   so it does not take this path and works as before.
 
+## Local capture automation (src-tauri/src/automation.rs, CYBERNEURA-DEV-1762)
+
+macOS CLI: `--automation-status`, `--list-windows`, `--capture-window <id> --output <new.png>`,
+`--capture-app <exact-owner-name> --output <new.png>`; JSON results, exit 0/1/2. `--automation-help` describes them.
+The client path runs before the ordinary symlink launcher, including when the full executable path is used.
+
+- LaunchServices starts the `.app` with a private `--automation-request` file. The existing instance handles it
+  through single-instance; on cold start the configured WebViews are not created and settings/tray/cleanup
+  initialization is skipped. The app stays alive in the background: **do not exit/relaunch after a reply**, which
+  loses concurrent file-open/CLI requests. `ensure_editor_window` creates the editor for a later ordinary
+  launch/URL/Reopen; the existing frontend-ready handshake delivers held files/captures and shows it after paint.
+- Only local argv accepts this protocol. **Never add it to URL schemes, webview commands or the chat's tools.**
+  That would make an untrusted webpage or screenshot able to take a non-interactive screenshot.
+- The request lives in a per-request 0700 directory under the OS user temp directory's `flashcap-automation`
+  (`confstr(_CS_DARWIN_USER_TEMP_DIR)`, independent of TMPDIR). Reuse the private directory/ancestor-validation helpers; fixed filenames only,
+  canonical paths, current-user ownership, private modes and a size limit are checked. Claim once; publish the JSON
+  reply by rename so the client cannot see a partial reply. No arbitrary server-side destination is accepted.
+- Preflight with `CGPreflightScreenCaptureAccess`. No request prompt, TCC mutation or whole-screen fallback.
+  A person must grant Flashcap Screen Recording. An already-running app uses its existing permission context,
+  so restart from Finder if it was directly started from a terminal. The client cannot change a grant with a flag.
+- `video::CaptureWindow` also carries `id` and `pid`. Selection is the listed ID or largest exact owner match.
+  `screencapture -x -o -l` runs in the app with a 15-second timeout; LaunchServices gets 10 seconds and client reply wait 60 seconds.
+- The client stages a new PNG beside the destination and publishes with exclusive `renamex_np`; never follow
+  or overwrite an existing destination, or leave a partial PNG at its final name. Clear inherited ACLs through
+  the open descriptor before writing bytes, in addition to mode 0600 (directories 0700).
+  Do not auto-copy, annotate, upload or send the image to chat. Tests cover selection, parsing, private requests,
+  no-clobber/symlink handling, and the client protocol including a denied capture.
+
 ## Pin to Screen (src-tauri/src/pin.rs + src/routes/pin/+page.svelte, CYBERNEURA-DEV-1483)
 
 Toolbar `bi-pin-angle` (right after copy image, or in the "…" menu) or ⌘⇧P / Ctrl+Shift+P (JS keydown in `+page.svelte`; there is no native menu item).
