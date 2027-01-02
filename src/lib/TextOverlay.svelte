@@ -297,6 +297,9 @@
       commitEditing();
       return;
     }
+    // Save, Copy image and Pin to Screen have no meaning inside the input: let them reach the page, which commits the text first
+    const key = e.key.toLowerCase();
+    if (isModKey(e) && !e.altKey && (e.shiftKey ? key === "c" || key === "p" : key === "s")) return;
     // A normal Enter inserts a newline as usual (the textarea's default behavior)
     // Keep Backspace/Delete from propagating globally
     e.stopPropagation();
@@ -361,6 +364,12 @@
     } else {
       onTextsChange(texts.map((t) => (t.id === targetId ? { ...t, [key]: value } : t)));
     }
+  }
+
+  /** Commits the text being typed, if any, and keeps the selection (the same as Esc in the input) */
+  export function commitTyping() {
+    // pendingText can outlive editingId: clicking another text while typing a new one only moves the selection
+    if (editingId || pendingText) commitEditing();
   }
 
   export function deselect() {
