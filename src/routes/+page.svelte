@@ -158,6 +158,8 @@
     annotation_scale: number;
     /** This capture gets a border, and the auto-copy is left to the page (`finishBorderedImage`) */
     add_border: boolean;
+    /** Opened from an animation: `data` is its first frame, and writes go to a PNG of its own (`stillCopy`) */
+    animated: boolean;
   }
 
   const SUPPORTED_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "heic", "heif"];
@@ -1600,6 +1602,7 @@
     imageUrl = null;
     imageBase64 = null;
     filePath = null;
+    stillCopy = null;
     arrows = [];
     strokes = [];
     masks = [];
@@ -1633,6 +1636,10 @@
     imageBase64 = base;
     imageUrl = `data:image/png;base64,${base}`;
     filePath = result.file_path;
+    stillCopy = result.animated ? { path: null } : null;
+    if (stillCopy) {
+      toast.info("This is one frame of an animation. Edits are saved to a new PNG, not over it.", { duration: 8000 });
+    }
     // A new image starts fitted to the window
     viewZoom = null;
     panArmed = false;
@@ -1763,12 +1770,28 @@
   // was last known to hold, a capture skips its write-back -- and then the pending ⌘S lands the undone edit
   let writeTail: Promise<void> = Promise.resolve();
 
+  // Set while the image comes from an animation (GIF / WebP / PNG, CYBERNEURA-DEV-1766). Its file is never written:
+  // the first write makes a PNG in the save folder, and from then on that PNG is the image's file (`filePath`).
+  // Made on the first write, so that only looking at an animation leaves no file behind
+  let stillCopy: { path: string | null } | null = null;
+
   function writeImageFile(path: string, dataBase64: string, project: ProjectInput | null): Promise<string | null> {
+    // Noted now: when the write runs, another image may be open
+    const copy = stillCopy;
     // Checked when the write runs, not when it is queued: a write queued before a Move to Trash
     // started must not recreate the file while (or after) it goes to the Trash
-    const run = writeTail.then(() => {
-      if (trashingPaths.has(path)) throw new Error("The image is being moved to the Trash");
-      return invoke<string | null>("write_image_to_file", { path, dataBase64, project });
+    const run = writeTail.then(async () => {
+      if (copy && copy.path === null) {
+        if (trashingPaths.has(path)) throw new Error("The image is being moved to the Trash");
+        const made = await invoke<{ file_path: string; warning: string | null }>("save_still_copy", { dataBase64, project });
+        copy.path = made.file_path;
+        if (stillCopy === copy) filePath = made.file_path;
+        return made.warning;
+      }
+      // Two writes can be queued before the copy exists; the second one still names the animation
+      const target = copy?.path ?? path;
+      if (trashingPaths.has(target)) throw new Error("The image is being moved to the Trash");
+      return invoke<string | null>("write_image_to_file", { path: target, dataBase64, project });
     });
     writeTail = run.then(
       () => {},
@@ -1776,7 +1799,7 @@
         // The writer truncates the file before it writes, so a failed write (disk full ...) may have
         // destroyed what was there. Forget what the file was known to hold -- before the queue is
         // released -- so the next write-back writes again instead of trusting a damaged file
-        if (filePath === path) fileState = null;
+        if (filePath === (copy?.path ?? path)) fileState = null;
       },
     );
     return run;
@@ -2101,7 +2124,9 @@
 
   async function copyPath() {
     if (!filePath) return;
+    const generation = imageGeneration;
     await saveCompositeToFile();
+    if (imageGeneration !== generation) return;
     await writeText(filePath);
     copyPathSuccess = true;
     setTimeout(() => (copyPathSuccess = false), 3000);
@@ -2773,7 +2798,6 @@
     // Target the image at the moment this started. If a capture or paste replaces the image while waiting for rendering, write-back or downscaling,
     // put nothing in, so that old bytes and a new filePath are not mixed
     const generation = imageGeneration;
-    const path = filePath;
     const captured = imageFromCapture;
     const rendered = renderedState();
 
@@ -2786,7 +2810,8 @@
     if (imageGeneration !== generation) return;
     // If the setting is ON and it is a Retina 2x capture, put a copy scaled down to 1x on the clipboard
     // (the file was written at full size above). The source for downscaling is the current bytes; the file is not re-read
-    const share = path ? await prepareShareImage(path, captured, bytes) : null;
+    // filePath, not one noted before the write: the first write of an animation's frame changes it (`stillCopy`)
+    const share = filePath ? await prepareShareImage(filePath, captured, bytes) : null;
     if (imageGeneration !== generation) return;
     await writeImage(share?.data ? base64ToUint8(share.data) : bytes);
     copyImageSuccess = true;
@@ -3200,10 +3225,11 @@
     if (filePath) {
       // Target the image at the moment this started (same reason as copyImage)
       const generation = imageGeneration;
-      const path = filePath;
       const captured = imageFromCapture;
       await saveCompositeToFile();
       if (imageGeneration !== generation) return;
+      // Read after the write: the first write of an animation's frame changes it (`stillCopy`)
+      const path = filePath;
       // If the setting is ON and it is a Retina 2x capture, the file handed over is a downscaled copy (the saved file stays full size)
       const share = await prepareShareImage(path, captured);
       if (imageGeneration !== generation) return;
@@ -3446,7 +3472,8 @@
     sidebarDragPath = path;
     try {
       // If it is the image shown in the main view, burn in the annotations before handing it over, the same as the toolbar drag
-      if (path === filePath && !videoMode) await saveCompositeToFile();
+      // An animation that is open is handed over as it is: its annotations go to another file
+      if (path === filePath && !videoMode && stillCopy?.path !== null) await saveCompositeToFile();
       await startDrag({ item: [path], icon: path }, () => {
         // Whether onDragDropEvent for a drop onto our own window or this notification comes first
         // is not determined, so forget it after a short wait
@@ -3462,12 +3489,17 @@
 
   async function runShellCommand(command: ShellCommand) {
     if (!filePath) return;
-    const imagePath = filePath;
+    let imagePath = filePath;
+    const generation = imageGeneration;
     const label = shellCommandLabel(command);
     const toastId = toast.loading(`Running "${label}"...`);
     try {
       // Pass the version with annotations and cropping burned in to the command (same as copying the path)
       await saveCompositeToFile();
+      // Nothing was written for the image the command was started on
+      if (imageGeneration !== generation) throw new Error("Another image was opened meanwhile");
+      // The first write of an animation's frame changes the path (`stillCopy`)
+      imagePath = filePath;
       const result = await invoke<ShellRunResult>("run_shell_command", { id: command.id, imagePath });
       const action = { label: "View log", onClick: () => openShellLog(result.log_path) };
       if (result.success) {
