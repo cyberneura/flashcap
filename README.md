@@ -241,6 +241,60 @@ flashcap --capture-screen-text
 flashcap --capture
 ```
 
+### Capture an app from an AI agent or script (macOS)
+
+The automation CLI waits for a result and prints one JSON object to stdout. It launches
+Flashcap through macOS LaunchServices and **Flashcap itself** performs the capture. If Flashcap
+is already running, that process handles the request and its current permission context applies.
+This also works with the full executable path when the
+`flashcap` command has not been installed:
+
+```bash
+/Applications/Flashcap.app/Contents/MacOS/flashcap --automation-status
+flashcap --list-windows
+flashcap --capture-app Beckwell --output ./beckwell.png
+flashcap --capture-window 12345 --output './specific window.png'
+flashcap --automation-help
+```
+
+`--automation-status` reports `data.screen_recording_granted` without requesting permission.
+If it is false, a person must enable **Flashcap** in System Settings > Privacy & Security >
+Screen & System Audio Recording, then quit and reopen Flashcap from Finder. If Flashcap is
+absent from that list, open its normal editor and choose Capture once to display macOS's
+standard permission request. A process previously started directly from a terminal can retain
+that launcher's permission context; restart it from Finder before diagnosing its grant. Granting permission to a
+terminal, SSH or cron does not establish that a launchd agent has permission. These commands
+do not change permissions or bypass a denial. They require a logged-in macOS GUI session
+and a built `.app`; a bare development executable reports an error.
+
+`--list-windows` returns `data.windows`, with `id`, `pid`, `app`, `title` and bounds in
+Quartz points. Only visible, normal windows at least 50 x 50 points are included. Use the
+window ID to choose precisely. `--capture-app` matches the owner name exactly (ignoring case)
+and takes its largest listed window; it does not launch, activate or rearrange the target.
+If no window matches, it fails without capturing the whole screen. Bring minimized or
+off-screen windows into view first. Automation is available only through local CLI arguments,
+not `flashcap://` URLs or the AI chat's editor tools.
+
+Captures are PNGs without a window shadow. The output's parent directory must already exist;
+existing files and symlinks are never overwritten. A new file has owner-only permissions.
+The clipboard, annotations and chat are not used. A running Flashcap keeps its editor open.
+If the app is not running, it starts without an editor and stays in the background until you
+quit it. An ordinary launch later creates the editor and handles files/captures normally; there
+is no shutdown or relaunch between consecutive automation requests. An active capture or
+recording returns a `busy` error. Launching is capped at 10 seconds and the reply wait at 60 seconds.
+The OS-provided user temp directory is used regardless of shell `TMPDIR` overrides.
+
+Success example:
+
+```json
+{"ok":true,"data":{"path":"/Users/example/beckwell.png","width":1600,"height":1200,"window_id":12345,"app":"Beckwell"}}
+```
+
+Failures use `{"ok":false,"error":{"code":"screen_recording_denied","message":"..."}}`.
+Exit codes: 0 for success, 1 for a capture/launch/save failure, 2 for invalid arguments.
+Check `ok` and inspect the saved image before publishing it; the CLI does not redact secrets
+or send screenshots to an AI provider.
+
 ## Starting a capture with a hotkey
 
 Flashcap has no global hotkey setting of its own. Register the CLI (or the URL scheme) in a

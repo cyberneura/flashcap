@@ -84,6 +84,30 @@ pub fn relaunch() -> Result<(), String> {
     launch_app(Launch::Args(Vec::new()))
 }
 
+/// Automation must run as a LaunchServices application, even when the client used the full
+/// executable path. `-g` leaves the target app in front; `-n` forwards argv via single-instance.
+#[cfg(target_os = "macos")]
+pub(crate) fn launch_automation(request: &Path) -> Result<(), String> {
+    let bundle = running_app_bundle().ok_or("Automation requires a built Flashcap.app bundle")?;
+    let mut child = Command::new("/usr/bin/open")
+        .args(["-g", "-n"]).arg(bundle).arg("--args")
+        .arg("--automation-request").arg(request)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn().map_err(|e| format!("Failed to launch Flashcap: {e}"))?;
+    let start = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return if status.success() { Ok(()) } else { Err(format!("open exited with {status}")) },
+            Ok(None) if start.elapsed() < std::time::Duration::from_secs(10) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result { Err(e) => format!("Failed to wait for open: {e}"), _ => "LaunchServices did not respond within 10 seconds".into() });
+            }
+        }
+    }
+}
+
 fn launch_app(launch: Launch) -> Result<(), String> {
     let executable = std::env::current_exe()
         .and_then(|path| path.canonicalize())

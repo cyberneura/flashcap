@@ -1,3 +1,5 @@
+allowBuilds:
+  esbuild: false
 # @sveltejs/kit pins cookie@0.6.0, so even with the direct dependencies at their latest,
 # the known cookie vulnerability (GHSA-pxg6-pf52-xh8x: accepts name / path / domain containing
 # out-of-range characters) stays in pnpm audit. Only this one is raised to a patched

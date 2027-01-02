@@ -155,6 +155,8 @@ pub fn abort_recording(app: &tauri::AppHandle) {
 /// Coordinates are global Quartz points (the same coordinate system as screencapture -R / the overlays)
 #[derive(Debug, Serialize)]
 pub struct CaptureWindow {
+    pub id: u32,
+    pub pid: i32,
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -234,6 +236,8 @@ pub fn list_capture_windows() -> Vec<CaptureWindow> {
             continue;
         }
         out.push(CaptureWindow {
+            id: num_f64(&d, "kCGWindowNumber").unwrap_or(0.0) as u32,
+            pid: num_f64(&d, "kCGWindowOwnerPID").unwrap_or(0.0) as i32,
             x,
             y,
             width: w,

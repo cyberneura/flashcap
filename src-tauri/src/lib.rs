@@ -2,6 +2,8 @@
 #![allow(unexpected_cfgs)]
 
 mod about;
+#[cfg(target_os = "macos")]
+mod automation;
 mod agent_process;
 mod pin;
 mod auto_copy;
@@ -1549,6 +1551,10 @@ impl FrontendHandshake {
         self.lock().capture_pending = Some(CaptureKind::Interactive);
     }
 
+    fn reset_frontend(&self) {
+        self.lock().frontend_ready = false;
+    }
+
     fn is_ready(&self) -> bool {
         self.lock().frontend_ready
     }
@@ -1815,14 +1821,87 @@ fn install_cli(app: tauri::AppHandle) {
     });
 }
 
+/// All macOS callers run on the main thread, so lazy creation cannot race Opened/Reopen.
+fn handle_relaunch(app: &tauri::AppHandle, args: Vec<String>) {
+    if args.iter().any(|a| a == "--capture-screen-text") {
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move { ocr::run_headless_ocr(&handle, false).await; });
+        return;
+    }
+    if args.iter().any(|a| is_capture_arg(a)) {
+        request_capture(app, CaptureKind::Interactive);
+        #[cfg(target_os = "macos")]
+        if let Err(e) = ensure_editor_window(app) { eprintln!("[Flashcap] {e}"); }
+        return;
+    }
+    if args.iter().any(|a| is_capture_url(a)) && is_capture_in_progress() {
+        return;
+    }
+    let files = collect_image_args(args.iter().skip(1).cloned());
+    if !files.is_empty() && !args.iter().any(|a| is_capture_url(a)) {
+        request_open_files(app, files);
+        #[cfg(target_os = "macos")]
+        if let Err(e) = ensure_editor_window(app) { eprintln!("[Flashcap] {e}"); }
+        return;
+    }
+    let ready = app.state::<FrontendHandshake>().request_reactivate();
+    #[cfg(target_os = "macos")]
+    if let Err(e) = ensure_editor_window(app) { eprintln!("[Flashcap] {e}"); }
+    if ready {
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        let _ = app.emit("reactivate", ());
+    }
+}
+
+/// Automation can start without an editor. A later ordinary launch creates the usual window;
+/// the existing frontend-ready handshake then delivers held captures and files without a race.
+#[cfg(target_os = "macos")]
+fn ensure_editor_window(app: &tauri::AppHandle) -> Result<bool, String> {
+    if app.get_webview_window("main").is_some() {
+        return Ok(false);
+    }
+    let config = app.config().app.windows.iter().find(|w| w.label == "main")
+        .ok_or("Main window configuration is missing")?;
+    WebviewWindowBuilder::from_config(app, config).map_err(|e| e.to_string())?
+        .build().map_err(|e| e.to_string())?;
+    if let Err(e) = menu_bar::sync(app) { eprintln!("[Flashcap] {e}"); }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        let handshake = handle.state::<FrontendHandshake>();
+        if !handshake.is_ready() && !handshake.is_capture_pending() && !handshake.is_open_pending()
+            && !is_capturing_or_recording(&handle) && !headless_ocr_requested() {
+            if let Some(window) = handle.get_webview_window("main") { let _ = window.show(); }
+        }
+    });
+    Ok(true)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    if let Some(code) = automation::run_cli_if_requested() {
+        std::process::exit(code);
+    }
     // Launched from a terminal through the flashcap (symlink) on PATH: have LaunchServices launch it
     // again (cli_install.rs). The executable inside the .app that launchers run is not a symlink, so it
     // works as before
     #[cfg(target_os = "macos")]
     if cli_install::invoked_via_symlink() {
         std::process::exit(cli_install::run_client());
+    }
+
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if automation::internal_request(&std::env::args().skip(1).collect::<Vec<_>>()).is_some() {
+        // Keep the ordinary app alive, but create the editor lazily if a person opens it later.
+        for window in &mut context.config_mut().app.windows {
+            window.create = false;
+        }
     }
 
     tauri::Builder::default()
@@ -1841,60 +1920,39 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            // --capture-screen-text: run headless OCR in the existing instance
-            if args.iter().any(|a| a == "--capture-screen-text") {
-                let handle = app.clone();
-                tauri::async_runtime::spawn(async move {
-                    ocr::run_headless_ocr(&handle, false).await;
-                });
-                return;
-            }
-            // --capture: start a capture right away without flashing on relaunch
-            if args.iter().any(|a| is_capture_arg(a)) {
-                request_capture(app, CaptureKind::Interactive);
-                return;
-            }
-            // flashcap://capture (Windows): do not capture; bring the window forward and flash the
-            // capture button. The reason is in the comment on is_capture_url.
-            // **Do nothing while capturing (including the timer countdown and the wait after hide).**
-            // Showing here would put us into the capture of the whole monitor. URLs can be opened from
-            // outside at any time, so reject it the same way as the menu bar route (menu_bar.rs).
-            // When it arrives in the middle of a cold start (before frontend-ready), do not show the
-            // unpainted window and there is no listener either, so reserve it and leave it to the
-            // display on the frontend-ready side
-            if args.iter().any(|a| is_capture_url(a)) {
-                if is_capture_in_progress() {
+            #[cfg(target_os = "macos")]
+            {
+                if let Some(path) = automation::internal_request(&args[1..]) {
+                    automation::serve(app.clone(), path);
                     return;
                 }
-                if app.state::<FrontendHandshake>().request_reactivate() {
-                    if let Some(w) = app.get_webview_window("main") {
-                        let _ = w.show();
-                        let _ = w.set_focus();
-                    }
-                    let _ = app.emit("reactivate", ());
-                }
-                return;
+                // Serialize lazy window creation with Opened/Reopen on the main thread.
+                let handle = app.clone();
+                let _ = app.run_on_main_thread(move || handle_relaunch(&handle, args));
             }
-            // A launch command came again for an instance that is already running
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
-            // args[0] is the binary path. args[1..] are file paths
-            let file_paths = collect_image_args(args.iter().skip(1).cloned());
-            if !file_paths.is_empty() {
-                request_open_files(app, file_paths);
-            } else {
-                let _ = app.emit("reactivate", ());
-            }
+            #[cfg(not(target_os = "macos"))]
+            handle_relaunch(app, args);
         }))
         .setup(|app| {
+            // Automation starts the usual application in the background, keeping its normal
+            // file-open and capture handlers available. Only the initial show is suppressed.
+            #[cfg(target_os = "macos")]
+            let automation_start = automation::internal_request(&std::env::args().skip(1).collect::<Vec<_>>());
+            #[cfg(not(target_os = "macos"))]
+            let automation_start: Option<std::path::PathBuf> = None;
+            #[cfg(target_os = "macos")]
+            if let Some(path) = automation_start.clone() {
+                automation::serve(app.handle().clone(), path);
+            }
+            let automation_start = automation_start.is_some();
             // The downscaled images for sharing from last time ($TMPDIR/flashcap/share) are not needed,
             // so remove them
-            share_image::cleanup_share_dir();
+            if !automation_start {
+                share_image::cleanup_share_dir();
             // Editable projects that can no longer be restored (image gone / changed / older than 30 days).
             // Off the main thread: the save folder can be a slow or network folder
-            std::thread::spawn(projects::cleanup_current_save_dir);
+                std::thread::spawn(projects::cleanup_current_save_dir);
+            }
 
             // macOS native menu
             #[cfg(target_os = "macos")]
@@ -1935,12 +1993,14 @@ pub fn run() {
                 tauri::async_runtime::spawn(async move {
                     ocr::run_headless_ocr(&handle, true).await;
                 });
-            } else if let Err(e) = menu_bar::sync(app.handle()) {
+            } else if !automation_start {
+                if let Err(e) = menu_bar::sync(app.handle()) {
                 // If set to stay in the menu bar, put the icon here.
                 // Headless OCR exits the whole process as soon as it is done, so the icon would just flash
                 // and disappear. Even if it cannot be put, everything can be operated from the window, so
                 // startup is not stopped
                 eprintln!("[flashcap] {}", e);
+                }
             }
 
             // On a normal launch, show the main window and activate it
@@ -1978,8 +2038,9 @@ pub fn run() {
                 request_open_files(&handle, image_args_for_startup(std::env::args().skip(1)));
 
                 let handle_cb = handle.clone();
-                app.once_any("frontend-ready", move |_| {
+                app.listen_any("frontend-ready", move |_| {
                     let work = handle_cb.state::<FrontendHandshake>().mark_ready();
+                    let show_after_ready = !automation_start || !work.files.is_empty() || work.reactivate;
                     // Images held from "Open With" during the cold start.
                     // Showing the window is left to the same route as the capture check below
                     if !work.files.is_empty() {
@@ -1991,7 +2052,7 @@ pub fn run() {
                         // visible:false, so hide is a no-op. It is shown after the capture
                         // finishes. The window is not shown here.
                         let _ = handle_cb.emit("do-capture", kind.command());
-                    } else if !headless_ocr_requested() {
+                    } else if !headless_ocr_requested() && show_after_ready {
                         // Normal launch: show after waiting for the frontend to finish painting.
                         // Not shown during headless OCR (it would end up in the capture).
                         if let Some(w) = handle_cb.get_webview_window("main") {
@@ -2030,6 +2091,7 @@ pub fn run() {
                         && !handshake.is_capture_pending()
                         && !handshake.is_open_pending()
                         && !headless_ocr_requested()
+                        && !automation_start
                     {
                         if let Some(w) = handle.get_webview_window("main") {
                             let _ = w.show();
@@ -2060,6 +2122,8 @@ pub fn run() {
             // without the menu bar icon), close the pins too: they would keep the app running with no editor
             if let tauri::WindowEvent::Destroyed = event {
                 if window.label() == "main" {
+                    // A later lazy editor must hold work until its own listeners are ready.
+                    window.app_handle().state::<FrontendHandshake>().reset_frontend();
                     // The page that talked to the chat agent is gone
                     agent_process::stop_all_chats(window.app_handle());
                     pin::close_all(window.app_handle());
@@ -2069,7 +2133,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![config::config_get_all, config::config_set, shell_command::run_shell_command, shell_command::open_shell_log, shell_command::open_shell_log_dir, menu_bar::sync_menu_bar, open_preferences, licenses::third_party_notices, licenses::open_third_party_licenses, update::check_for_updates, about::about_info, take_screenshot_interactive, take_screenshot_timer, write_image_to_file, save_still_copy, load_image_file, fit_window_to_image, open_save_directory, get_default_save_directory, save_pasted_image, ocr::ocr_image, ocr::ocr_image_boxes, ocr::ocr_capture_region, ocr::show_notification, video::open_region_selector, video::cancel_region_selection, video::release_region_selector_for_countdown, video::broadcast_region_selecting, video::list_capture_windows, video::start_video_recording, video::stop_video_recording, video::export_video, video::save_original_recording, video::check_ffmpeg_available, region_capture::capture_region_preview, region_capture::capture_region_ready, region_capture::capture_region_finish, thumbnails::list_saved_images, thumbnails::saved_image_thumbnail, thumbnails::trash_saved_images, share_image::make_share_image, projects::load_image_project, pin::open_pin_window, pin::pin_image, pin::pin_start_drag, pin::pin_zoom, pin::pin_close, pin::pin_show_menu, agent_process::agent_reset, agent_process::agent_start, agent_process::agent_write, agent_process::agent_stop, leave::answer_leave_request])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building tauri application")
         .run(|app, event| {
             match event {
@@ -2086,6 +2150,9 @@ pub fn run() {
                 }
                 #[cfg(target_os = "macos")]
                 tauri::RunEvent::Reopen { .. } => {
+                    let ready = app.state::<FrontendHandshake>().request_reactivate();
+                    if let Err(e) = ensure_editor_window(app) { eprintln!("[Flashcap] {e}"); }
+                    if !ready { return; }
                     // Dock icon clicked: show and focus the window
                     if let Some(w) = app.get_webview_window("main") {
                         let _ = w.show();
@@ -2128,6 +2195,7 @@ pub fn run() {
                             // (the handshake inside request_capture prevents it from being dropped).
                             Some("capture") => {
                                 request_capture(app, CaptureKind::Interactive);
+                                if let Err(e) = ensure_editor_window(app) { eprintln!("[Flashcap] {e}"); }
                                 return;
                             }
                             _ => {}
@@ -2154,7 +2222,10 @@ pub fn run() {
                             }
                         })
                         .collect();
-                    request_open_files(app, file_paths);
+                    if !file_paths.is_empty() {
+                        request_open_files(app, file_paths);
+                        if let Err(e) = ensure_editor_window(app) { eprintln!("[Flashcap] {e}"); }
+                    }
                 }
                 _ => {}
             }
@@ -2165,6 +2236,20 @@ pub fn run() {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_recreated_editor_holds_work_until_its_own_frontend_is_ready() {
+        let handshake = FrontendHandshake::default();
+        handshake.mark_ready();
+        handshake.reset_frontend();
+        assert!(!handshake.is_ready());
+        assert!(handshake.request_open_files(vec!["demo.png".into()]).is_none());
+        assert!(!handshake.request_capture(CaptureKind::Interactive));
+        let work = handshake.mark_ready();
+        assert_eq!(work.files, vec!["demo.png"]);
+        assert!(matches!(work.capture, Some(CaptureKind::Interactive)));
+        assert!(handshake.mark_ready().files.is_empty());
+    }
 
     /// Temporary directory for tests. Removed on Drop.
     struct TempDir(std::path::PathBuf);
