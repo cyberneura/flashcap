@@ -158,8 +158,8 @@
     annotation_scale: number;
     /** This capture gets a border, and the auto-copy is left to the page (`finishBorderedImage`) */
     add_border: boolean;
-    /** Opened from an animation: `data` is its first frame, and writes go to a PNG of its own (`stillCopy`) */
-    animated: boolean;
+    /** The file holds several frames or pages: `data` is one of them, and writes go to a PNG of its own (`stillCopy`) */
+    several_images: boolean;
   }
 
   const SUPPORTED_IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "bmp", "webp", "tiff", "tif", "heic", "heif"];
@@ -1636,9 +1636,9 @@
     imageBase64 = base;
     imageUrl = `data:image/png;base64,${base}`;
     filePath = result.file_path;
-    stillCopy = result.animated ? { path: null } : null;
+    stillCopy = result.several_images ? { path: null } : null;
     if (stillCopy) {
-      toast.info("This is one frame of an animation. Edits are saved to a new PNG, not over it.", { duration: 8000 });
+      toast.info("This file has several frames or pages, and only one is shown. Edits are saved to a new PNG, not over it.", { duration: 8000 });
     }
     // A new image starts fitted to the window
     viewZoom = null;
@@ -1770,9 +1770,10 @@
   // was last known to hold, a capture skips its write-back -- and then the pending ⌘S lands the undone edit
   let writeTail: Promise<void> = Promise.resolve();
 
-  // Set while the image comes from an animation (GIF / WebP / PNG, CYBERNEURA-DEV-1766). Its file is never written:
-  // the first write makes a PNG in the save folder, and from then on that PNG is the image's file (`filePath`).
-  // Made on the first write, so that only looking at an animation leaves no file behind
+  // Set while the image comes from a file that holds several: an animation (GIF / WebP / PNG, CYBERNEURA-DEV-1766) or a
+  // TIFF with several pages (CYBERNEURA-DEV-1778). Its file is never written: the first write makes a PNG in the save
+  // folder, and from then on that PNG is the image's file (`filePath`).
+  // Made on the first write, so that only looking at such a file leaves no file behind
   let stillCopy: { path: string | null } | null = null;
 
   function writeImageFile(path: string, dataBase64: string, project: ProjectInput | null): Promise<string | null> {
@@ -1788,7 +1789,7 @@
         if (stillCopy === copy) filePath = made.file_path;
         return made.warning;
       }
-      // Two writes can be queued before the copy exists; the second one still names the animation
+      // Two writes can be queued before the copy exists; the second one still names the original
       const target = copy?.path ?? path;
       if (trashingPaths.has(target)) throw new Error("The image is being moved to the Trash");
       return invoke<string | null>("write_image_to_file", { path: target, dataBase64, project });
