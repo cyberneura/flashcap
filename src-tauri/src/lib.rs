@@ -47,9 +47,10 @@ pub struct ScreenshotResult {
     /// "Add a border to new images" is on for this capture (CYBERNEURA-DEV-1662): the page draws the border, writes the
     /// file and does the auto-copy. Always false for paste / file
     pub add_border: bool,
-    /// The file is an animation and `data` is only its first frame (CYBERNEURA-DEV-1766). The page must write to a new PNG
-    /// (`save_still_copy`), never back to `file_path`
-    pub animated: bool,
+    /// The file holds several images (an animation, or a TIFF with several pages) and `data` is only one of them
+    /// (CYBERNEURA-DEV-1766, CYBERNEURA-DEV-1778). The page must write to a new PNG (`save_still_copy`), never back to
+    /// `file_path`
+    pub several_images: bool,
 }
 
 /// Directory flashcap uses for temporary files and the default save folder ($TMPDIR/flashcap)
@@ -699,20 +700,20 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
             file_path: absolute_path,
             annotation_scale: 1,
             add_border: false,
-            animated: false,
+            several_images: false,
         });
     }
 
     let img_data = std::fs::read(&absolute_path)
         .map_err(|e| format!("Failed to read image: {}", e))?;
 
-    let animated = is_animated(std::io::Cursor::new(&img_data));
+    let several_images = holds_several_images(std::io::Cursor::new(&img_data));
     let img = image::load_from_memory(&img_data)
         .map_err(|e| format!("Failed to decode image: {}", e))?;
 
     // Re-encode formats other than PNG as PNG. An animated PNG is reduced to the frame that is shown too:
     // passed through, its frames would end up in the still copy
-    let png_data = if !animated && image::guess_format(&img_data).map(|f| f == image::ImageFormat::Png).unwrap_or(false) {
+    let png_data = if !several_images && image::guess_format(&img_data).map(|f| f == image::ImageFormat::Png).unwrap_or(false) {
         img_data
     } else {
         let mut buf = std::io::Cursor::new(Vec::new());
@@ -728,14 +729,15 @@ fn load_image_result(file_path: String) -> Result<ScreenshotResult, String> {
         file_path: absolute_path,
         annotation_scale: 1,
         add_border: false,
-        animated,
+        several_images,
     })
 }
 
-/// Whether the image is an animation: a GIF with a second frame, or a WebP / PNG that declares itself animated.
-/// Flashcap edits one frame, so writing such a file back would destroy it (CYBERNEURA-DEV-1766). Decided by the
-/// contents, not the extension. Anything that cannot be read as one of the three formats is not an animation
-fn is_animated<R: std::io::BufRead + std::io::Seek>(reader: R) -> bool {
+/// Whether one image cannot stand for the whole file: a GIF with a second frame, a WebP / PNG that declares itself
+/// animated, or a TIFF with a second page. Flashcap edits one image, so writing such a file back would destroy the
+/// rest (CYBERNEURA-DEV-1766, CYBERNEURA-DEV-1778). Decided by the contents, not the extension. Anything that cannot be
+/// read as one of these formats is false
+fn holds_several_images<R: std::io::BufRead + std::io::Seek>(reader: R) -> bool {
     use image::{AnimationDecoder, ImageDecoder};
 
     let Ok(reader) = image::ImageReader::new(reader).with_guessed_format() else {
@@ -758,6 +760,10 @@ fn is_animated<R: std::io::BufRead + std::io::Seek>(reader: R) -> bool {
             .unwrap_or(false),
         Some(image::ImageFormat::Png) => image::codecs::png::PngDecoder::new(reader)
             .and_then(|d| d.is_apng())
+            .unwrap_or(false),
+        // The image crate reads the first page only and does not say whether there are more
+        Some(image::ImageFormat::Tiff) => tiff::decoder::Decoder::new(reader)
+            .map(|d| d.more_images())
             .unwrap_or(false),
         _ => false,
     }
@@ -1173,7 +1179,7 @@ fn save_pasted_image(
         file_path,
         annotation_scale: 1,
         add_border: false,
-        animated: false,
+        several_images: false,
     })
 }
 
@@ -1236,8 +1242,8 @@ struct StillCopy {
     warning: Option<String>,
 }
 
-/// First write for an image opened from an animation (CYBERNEURA-DEV-1766): the frame goes to a new PNG in the save
-/// folder, and the animation stays as it is. Later writes go to the returned path with `write_image_to_file`
+/// First write for an image opened from a file that holds several (CYBERNEURA-DEV-1766): it goes to a new PNG in the
+/// save folder, and the original stays as it is. Later writes go to the returned path with `write_image_to_file`
 #[tauri::command]
 fn save_still_copy(
     app: tauri::AppHandle,
@@ -1298,13 +1304,13 @@ fn write_image_within(
     let bytes = STANDARD
         .decode(data_base64)
         .map_err(|e| format!("Failed to decode base64: {}", e))?;
-    // The page writes the annotations of an animation to a new PNG (save_still_copy). This is the last line of
-    // defense: whatever asks for it, one frame never replaces an animation
+    // For a file that holds several images the page writes to a new PNG (save_still_copy). This is the last line of
+    // defense: whatever asks for it, one image never replaces them all
     match std::fs::File::open(&target) {
         Ok(file) => {
-            if is_animated(std::io::BufReader::new(file)) {
+            if holds_several_images(std::io::BufReader::new(file)) {
                 return Err(format!(
-                    "'{}' is an animation; saving one frame over it would destroy it",
+                    "'{}' holds several images; saving one over it would destroy the rest",
                     target.display()
                 ));
             }
@@ -2636,9 +2642,55 @@ mod tests {
         out
     }
 
+    /// A TIFF with `pages` pages of different brightness
+    fn tiff_with_pages(pages: u8) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        let mut encoder = tiff::encoder::TiffEncoder::new(&mut out).unwrap();
+        for n in 0..pages {
+            encoder
+                .write_image::<tiff::encoder::colortype::RGB8>(4, 4, &[n; 4 * 4 * 3])
+                .unwrap();
+        }
+        out.into_inner()
+    }
+
+    #[test]
+    fn tiffs_with_several_pages_are_told_from_single_ones() {
+        let several = |bytes: &[u8]| holds_several_images(std::io::Cursor::new(bytes));
+        assert!(several(&tiff_with_pages(2)));
+        assert!(!several(&tiff_with_pages(1)));
+        // What Flashcap itself writes must stay writable
+        let written = encode_for_target_format(Path::new("scan.tif"), tiny_png()).unwrap();
+        assert!(!several(&written));
+    }
+
+    #[test]
+    fn a_tiff_with_several_pages_is_never_replaced_by_one() {
+        let tmp = TempDir::new("write-pages");
+        let save_dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let path = save_dir.join("scan.tiff");
+        let original = tiff_with_pages(3);
+        std::fs::write(&path, &original).unwrap();
+        let png = STANDARD.encode(tiny_png());
+
+        let err = write_image_within(&save_dir, &[], &path.to_string_lossy(), &png).unwrap_err();
+        assert!(err.contains("holds several images"), "unexpected error: {err}");
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let loaded = load_image_result(path.to_string_lossy().to_string()).unwrap();
+        assert!(loaded.several_images);
+        assert_eq!((loaded.width, loaded.height), (4, 4));
+
+        // A TIFF with one page is overwritten as before
+        std::fs::write(&path, tiff_with_pages(1)).unwrap();
+        assert!(!load_image_result(path.to_string_lossy().to_string()).unwrap().several_images);
+        write_image_within(&save_dir, &[], &path.to_string_lossy(), &png).unwrap();
+        assert_ne!(std::fs::read(&path).unwrap(), tiff_with_pages(1));
+    }
+
     #[test]
     fn animations_are_told_from_still_images() {
-        let animated = |bytes: &[u8]| is_animated(std::io::Cursor::new(bytes));
+        let animated = |bytes: &[u8]| holds_several_images(std::io::Cursor::new(bytes));
         assert!(animated(&gif_with_frames(2)));
         assert!(!animated(&gif_with_frames(1)));
         assert!(!animated(&tiny_png()));
@@ -2689,17 +2741,17 @@ mod tests {
         let png = STANDARD.encode(tiny_png());
 
         let err = write_image_within(&save_dir, &[], &path.to_string_lossy(), &png).unwrap_err();
-        assert!(err.contains("is an animation"), "unexpected error: {err}");
+        assert!(err.contains("holds several images"), "unexpected error: {err}");
         assert_eq!(std::fs::read(&path).unwrap(), original);
 
         // The page is told, and gets the first frame as a PNG
         let loaded = load_image_result(path.to_string_lossy().to_string()).unwrap();
-        assert!(loaded.animated);
+        assert!(loaded.several_images);
         assert_eq!((loaded.width, loaded.height), (4, 4));
 
         // A GIF with one frame is overwritten as before
         std::fs::write(&path, gif_with_frames(1)).unwrap();
-        assert!(!load_image_result(path.to_string_lossy().to_string()).unwrap().animated);
+        assert!(!load_image_result(path.to_string_lossy().to_string()).unwrap().several_images);
         write_image_within(&save_dir, &[], &path.to_string_lossy(), &png).unwrap();
         assert!(std::fs::read(&path).unwrap().starts_with(b"GIF8"));
     }
