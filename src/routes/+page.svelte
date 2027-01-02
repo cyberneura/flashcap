@@ -4,7 +4,7 @@
   import { listen, emit } from "@tauri-apps/api/event";
   import { Toaster, toast } from "svelte-sonner";
   import { writeText, writeImage, readImage } from "@tauri-apps/plugin-clipboard-manager";
-  import { confirm } from "@tauri-apps/plugin-dialog";
+  import { confirm, message } from "@tauri-apps/plugin-dialog";
   import { revealItemInDir } from "@tauri-apps/plugin-opener";
   import { startDrag } from "@crabnebula/tauri-plugin-drag";
   import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -231,6 +231,8 @@
   let videoMode = $state(false);
   let videoUrl = $state<string | null>(null);
   let videoPath = $state<string | null>(null);
+  // The recording on screen was exported, saved or given up, so replacing it loses nothing (releaseRecording)
+  let recordingSettled = true;
   let ffmpegAvailable = $state(true);
 
   // Recording state
@@ -967,9 +969,7 @@
 
   onMount(() => {
     // Check whether system ffmpeg is available (decides whether video export is possible)
-    invoke<boolean>("check_ffmpeg_available")
-      .then((available) => (ffmpegAvailable = available))
-      .catch(() => (ffmpegAvailable = false));
+    void checkFfmpeg();
 
     loadConfig()
       .then((config) => {
@@ -2025,6 +2025,13 @@
     try {
       await appWindow.hide();
       const result = await invoke<ScreenshotResult>(command);
+      if (recordingAtRisk()) {
+        // `flashcap --capture` while a recording was being stopped: the recording arrived meanwhile.
+        // The capture is in the save folder; the recording exists only here
+        toast.info("Saved the capture. The recording is still open.", { description: result.file_path });
+        sidebarRefresh++;
+        return;
+      }
       applyScreenshotResult(result, "capture");
     } catch (e) {
       const errorStr = String(e);
@@ -2085,8 +2092,14 @@
   // Stop recording → the finalized video goes to the trim view.
   // isRecording stays set until finalize completes to keep the UI busy,
   // preventing a race where another capture overwrites the state during the stop
-  async function stopRecording() {
+  let stopping: Promise<void> | null = null;
+
+  function stopRecording() {
     if (!isRecording || isStopping) return;
+    stopping = finishRecording().finally(() => (stopping = null));
+  }
+
+  async function finishRecording() {
     isStopping = true;
     stopRecordTimer();
     try {
@@ -2096,6 +2109,7 @@
       videoPath = result.file_path;
       videoUrl = convertFileSrc(result.file_path);
       videoMode = true;
+      recordingSettled = false;
     } catch (e) {
       console.error("Failed to stop recording:", e);
       notify("Flashcap", `Recording failed: ${e}`);
@@ -2105,8 +2119,79 @@
     }
   }
 
+  // Also behind the trim view's Check Again: ffmpeg may have been installed since
+  async function checkFfmpeg(): Promise<boolean> {
+    ffmpegAvailable = await invoke<boolean>("check_ffmpeg_available").catch(() => false);
+    return ffmpegAvailable;
+  }
+
+  let savingOriginal: Promise<string> | null = null;
+
+  // Copy the raw .mov into the save folder, without ffmpeg. Returns the path of the copy.
+  // While a copy is running the same one is returned (the button and the question below)
+  function saveOriginalRecording(input: string): Promise<string> {
+    savingOriginal ??= invoke<string>("save_original_recording", { input })
+      .then((saved) => {
+        if (videoPath === input) recordingSettled = true;
+        return saved;
+      })
+      .finally(() => (savingOriginal = null));
+    return savingOriginal;
+  }
+
+  function recordingAtRisk() {
+    return videoMode && videoPath !== null && !recordingSettled;
+  }
+
+  let releasing: Promise<boolean> | null = null;
+
+  // Before the recording on screen is replaced or the app ends: if it was neither exported nor saved,
+  // ask whether to save the original, discard it or stay (CYBERNEURA-DEV-1768). Nothing else leads
+  // back to it: the next recording deletes the file. false = stay.
+  // Asked once at a time: whatever else wants to replace it meanwhile gets the same answer
+  function releaseRecording(onFailure: WriteBackFailure = toastWriteBackFailure): Promise<boolean> {
+    releasing ??= askAboutRecording(onFailure).finally(() => (releasing = null));
+    return releasing;
+  }
+
+  async function askAboutRecording(onFailure: WriteBackFailure): Promise<boolean> {
+    // Not in the middle of a copy: the app could end with half a file. If it fails, the question follows
+    await savingOriginal?.catch(() => {});
+    const input = videoPath;
+    if (!recordingAtRisk() || input === null) return true;
+    const save = "Save Original (.mov)";
+    const discard = "Discard";
+    try {
+      // The dialog belongs to this window, which may be hidden (menu bar icon)
+      await getCurrentWindow().show();
+      const choice: string = await message(
+        "It has not been exported yet. Save the original .mov to the save folder, or discard it?",
+        {
+          title: "Save the Recording?",
+          kind: "warning",
+          buttons: { yes: save, no: discard, cancel: "Cancel" },
+        },
+      );
+      if (choice !== save && choice !== discard) return false;
+      // Exported or saved while the question was open
+      if (!recordingAtRisk()) return true;
+      if (choice === save) {
+        const saved = await saveOriginalRecording(input);
+        toast.success("Saved the recording", { description: saved });
+        return true;
+      }
+      // The view stays until something replaces it, e.g. when the capture is cancelled
+      recordingSettled = true;
+      return true;
+    } catch (e) {
+      onFailure("Could not save the recording", String(e));
+      return false;
+    }
+  }
+
   // Video export finished: reveal in Finder and notify
-  async function onVideoExported(outputPath: string) {
+  async function onVideoExported(outputPath: string, input: string) {
+    if (videoPath === input) recordingSettled = true;
     try {
       await revealItemInDir(outputPath);
     } catch (e) {
@@ -3320,7 +3405,8 @@
   }
 
   async function writeBackBeforeSwitching(onFailure: WriteBackFailure = toastWriteBackFailure): Promise<boolean> {
-    if (!imageUrl || videoMode) return true;
+    if (videoMode) return releaseRecording(onFailure);
+    if (!imageUrl) return true;
     try {
       await saveCompositeToFile();
       return true;
@@ -3345,6 +3431,21 @@
     const answer = (value: "saved" | "not-saved" | "discard" | "cancel") =>
       invoke<boolean>("answer_leave_request", { id, answer: value });
     toast.dismiss(LEAVE_TOAST_ID);
+    // A recording being finalized is not on screen yet; it has to be asked about too
+    await stopping;
+    if (recordingAtRisk()) {
+      // "not-saved" first: Rust shows the window and stops its timeout, as the user may take long to answer
+      try {
+        if (!(await answer("not-saved"))) return;
+        const leave =
+          (await releaseRecording()) &&
+          (await writeBackUntilSettled("The image kept changing; it was not saved"));
+        await answer(leave ? "discard" : "cancel");
+      } catch (e) {
+        console.error("Failed to answer the leave request:", e);
+      }
+      return;
+    }
     let title = "";
     let description: string | undefined;
     const saved = await writeBackUntilSettled("The image kept changing; it was not saved", (t, d) => {
@@ -3992,6 +4093,8 @@
         {videoPath}
         {ffmpegAvailable}
         onExported={onVideoExported}
+        onSaveOriginal={saveOriginalRecording}
+        onCheckFfmpeg={checkFfmpeg}
         onNotify={notify}
       />
     {:else if imageUrl}

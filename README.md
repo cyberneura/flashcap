@@ -25,7 +25,7 @@ Website: https://www.cyberneura.com/app/flashcap
 - **Saved-images sidebar.** Reopen earlier screenshots, optionally with their annotations still editable.
 - **Copy text on screen (macOS).** Read the text in an area and copy it, also without opening the window.
 - **Share fast.** Drag the image into Slack, copy the image or its path, or copy every new capture automatically.
-- **Screen recording (macOS).** Record an area and save it as MP4 or animated GIF.
+- **Screen recording (macOS).** Record an area and save it as MP4 or animated GIF, or keep the original .mov.
 
 ## Who it's for / goal
 

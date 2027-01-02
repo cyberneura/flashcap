@@ -46,15 +46,19 @@ fn cleanup_old_recordings(dir: &Path, keep: &Path) {
         if path == keep {
             continue;
         }
-        let is_recording = path.extension().and_then(|s| s.to_str()) == Some("mov")
-            && path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .map_or(false, |n| n.starts_with("rec-"));
-        if is_recording {
+        if is_recording_file(&path) {
             let _ = std::fs::remove_file(&path);
         }
     }
+}
+
+/// Whether the name is the one start_video_recording gives. Other working files are in the same directory
+fn is_recording_file(path: &Path) -> bool {
+    path.extension().and_then(|s| s.to_str()) == Some("mov")
+        && path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .map_or(false, |n| n.starts_with("rec-"))
 }
 
 /// Looks for an executable installed on the system
@@ -689,6 +693,49 @@ async fn run_ffmpeg(ffmpeg: &str, args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The real path of a recording, which has to be in the temp working directory (`temp_dir`, canonicalized)
+fn resolve_recording(temp_dir: &Path, input: &str) -> Result<PathBuf, String> {
+    let input_canon = std::fs::canonicalize(input)
+        .map_err(|e| format!("Failed to resolve input '{}': {}", input, e))?;
+    if !input_canon.starts_with(temp_dir) {
+        return Err("Input video is outside the working directory".to_string());
+    }
+    if !is_recording_file(&input_canon) {
+        return Err("The input is not a recording".to_string());
+    }
+    Ok(input_canon)
+}
+
+/// Copies the raw recording to the save directory as it is, without ffmpeg (CYBERNEURA-DEV-1768).
+/// No trimming or resizing. Returns the path of the copy
+#[tauri::command]
+pub async fn save_original_recording(
+    app: tauri::AppHandle,
+    input: String,
+) -> Result<String, String> {
+    let temp_dir = std::fs::canonicalize(video_temp_dir()?)
+        .map_err(|e| format!("Failed to resolve temp dir: {}", e))?;
+    let save_dir = std::fs::canonicalize(crate::prepare_save_directory(&app)?)
+        .map_err(|e| format!("Failed to resolve save directory: {}", e))?;
+    // A recording can be large, so the copy does not hold up the command thread
+    tokio::task::spawn_blocking(move || copy_recording(&temp_dir, &save_dir, &input))
+        .await
+        .map_err(|e| format!("Failed to save the recording: {}", e))?
+}
+
+fn copy_recording(temp_dir: &Path, save_dir: &Path, input: &str) -> Result<String, String> {
+    let source = resolve_recording(temp_dir, input)?;
+    let mut file =
+        std::fs::File::open(&source).map_err(|e| format!("Failed to read the recording: {}", e))?;
+    if file.metadata().map_or(true, |m| m.len() == 0) {
+        return Err("The recording is empty".to_string());
+    }
+    let stem = format!("flashcap-{}", Local::now().format("%Y%m%d-%H%M%S"));
+    let saved = crate::write_new_file(save_dir, &stem, "mov", &mut file)
+        .map_err(|e| format!("Failed to save the recording: {}", e))?;
+    Ok(saved.to_string_lossy().to_string())
+}
+
 /// Trims, converts and resizes the raw recording and exports it to the save directory
 #[allow(clippy::too_many_arguments)]
 #[tauri::command]
@@ -721,14 +768,9 @@ pub async fn export_video(
     }
     let duration = end_sec - start_sec;
 
-    // Restrict the input to the temp working directory
     let temp_dir = std::fs::canonicalize(video_temp_dir()?)
         .map_err(|e| format!("Failed to resolve temp dir: {}", e))?;
-    let input_canon = std::fs::canonicalize(&input)
-        .map_err(|e| format!("Failed to resolve input '{}': {}", input, e))?;
-    if !input_canon.starts_with(&temp_dir) {
-        return Err("Input video is outside the working directory".to_string());
-    }
+    let input_canon = resolve_recording(&temp_dir, &input)?;
     let input_str = input_canon.to_string_lossy().to_string();
 
     // Build the scale filter. setsar=1 normalizes the SAR and prevents
@@ -822,4 +864,47 @@ pub async fn export_video(
     }
 
     Ok(output_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recording_is_copied_as_it_is_and_only_from_the_working_directory() {
+        let base = std::fs::canonicalize(std::env::temp_dir())
+            .unwrap()
+            .join(format!("flashcap-test-recording-{}", std::process::id()));
+        let (temp, save) = (base.join("temp"), base.join("save"));
+        std::fs::create_dir_all(&temp).unwrap();
+        std::fs::create_dir_all(&save).unwrap();
+        let recording = temp.join("rec-1.mov");
+        std::fs::write(&recording, b"movie").unwrap();
+
+        let input = recording.to_string_lossy().to_string();
+        let first = copy_recording(&temp, &save, &input).unwrap();
+        // Saved again within the same second: a second file
+        let second = copy_recording(&temp, &save, &input).unwrap();
+        assert_ne!(first, second);
+        for saved in [&first, &second] {
+            assert!(Path::new(saved).starts_with(&save) && saved.ends_with(".mov"));
+            assert_eq!(std::fs::read(saved).unwrap(), b"movie");
+        }
+        assert!(recording.exists(), "the recording stays for the export");
+
+        let err = copy_recording(&temp, &save, &first).unwrap_err();
+        assert!(err.contains("outside the working directory"), "{err}");
+
+        // The shell command log and other files are in the same directory
+        for (name, contents, reason) in [
+            ("shell.log", &b"log"[..], "not a recording"),
+            ("rec-2.mov", b"", "empty"),
+        ] {
+            let path = temp.join(name);
+            std::fs::write(&path, contents).unwrap();
+            let err = copy_recording(&temp, &save, &path.to_string_lossy()).unwrap_err();
+            assert!(err.contains(reason), "{name}: {err}");
+        }
+        std::fs::remove_dir_all(&base).unwrap();
+    }
 }
